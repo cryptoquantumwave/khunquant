@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/calendar"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
@@ -24,6 +29,22 @@ const (
 	staleWindow          = 24 * time.Hour
 	staleRecoveredWindow = time.Hour
 	maxOutageCounter     = 9999
+
+	// staleResumeGrace is added to a source's expected period after a resume: a laptop
+	// that has just woken needs a moment to find its network before a poll can work.
+	staleResumeGrace = 2 * time.Minute
+	// staleSuspendFloor and staleSuspendFactor set how long a gap between two
+	// evaluations must be before it is taken for a suspension when the clock cannot tell
+	// (see suspendedFor): the larger of the floor and this many of the slowest watched
+	// source's periods.
+	staleSuspendFloor  = 30 * time.Minute
+	staleSuspendFactor = 3
+	// staleMonoSkew is the least difference between the wall clock and the monotonic
+	// clock that counts as a suspension; anything smaller is clock slewing.
+	staleMonoSkew = time.Minute
+
+	// staleErrRunes bounds the last error quoted in a notice.
+	staleErrRunes = 120
 )
 
 type staleState struct {
@@ -43,6 +64,66 @@ type dataStale struct {
 	// is never called quiet for time before it, whatever the restored world model
 	// says: after a restart every "last event" is as old as the downtime.
 	t0 atomic.Int64
+
+	// mu guards prev and resumeAt.
+	mu sync.Mutex
+	// prev is the time of the previous evaluation, as the clock gave it (monotonic
+	// reading included when it has one).
+	prev time.Time
+	// resumeAt is when this process was last seen to resume from a suspension (the
+	// host slept, or the process was stopped): zero if it never was. Like t0, a source
+	// is never called quiet for time before it, and it is given one expected period
+	// (plus staleResumeGrace) to speak after it.
+	resumeAt time.Time
+}
+
+// noteEvaluation records an evaluation at now and returns when the process last
+// resumed, if it ever did; this evaluation may be the one that shows it.
+func (t *dataStale) noteEvaluation(now time.Time, longest time.Duration) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.prev.IsZero() && now.After(t.prev) && suspendedFor(t.prev, now, longest) > 0 {
+		t.resumeAt = now
+	}
+	if t.prev.IsZero() || now.After(t.prev) {
+		t.prev = now
+	}
+	return t.resumeAt
+}
+
+// hasMono says whether t carries a monotonic clock reading (Round(0) strips it).
+func hasMono(t time.Time) bool { return t != t.Round(0) }
+
+// suspendedFor says how long the process was not running between two evaluations, or
+// zero when it was running (or nothing can be said).
+//
+// The reliable signal is the difference between the wall clock and the monotonic
+// clock. Go's monotonic reading on macOS (mach_absolute_time) and Linux
+// (CLOCK_MONOTONIC) does not advance while the machine sleeps, the wall clock does, so
+// for two readings that both carry one, wall elapsed minus monotonic elapsed is the
+// time slept: exact, whatever the cadence of the evaluations. A long gap whose two
+// clocks agree is a source that stayed quiet while the gateway was awake, and is
+// reported. (Where the monotonic clock does include sleep the skew is zero and the
+// suspension goes unseen: the outage notice then comes as it did before.)
+//
+// A clock with no monotonic reading (a simulated or replayed clock, or a time that
+// went through In/UTC/Round) cannot say. Then a gap longer than the larger of
+// staleSuspendFloor and staleSuspendFactor of the slowest watched period counts: the
+// events data_stale is evaluated on come at least that often while the gateway runs,
+// so such a gap is the gateway not running. A real outage that also silences every
+// event for that long is therefore reported one grace later, not lost.
+func suspendedFor(prev, now time.Time, longest time.Duration) time.Duration {
+	wall := now.Round(0).Sub(prev.Round(0))
+	if hasMono(prev) && hasMono(now) {
+		if skew := wall - now.Sub(prev); skew >= staleMonoSkew {
+			return skew
+		}
+		return 0
+	}
+	if wall > max(staleSuspendFloor, staleSuspendFactor*longest) {
+		return wall
+	}
+	return 0
 }
 
 func staleFactory(cfg PortfolioConfig) Factory {
@@ -85,6 +166,18 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 	if len(srcs) > maxStaleSources {
 		srcs = srcs[:maxStaleSources]
 	}
+	var longest time.Duration
+	for _, src := range srcs {
+		longest = max(longest, src.ExpectedEvery)
+	}
+	// resumeAt: the host slept (or the process was stopped) since the last evaluation.
+	// That time is the gateway's own gap, not a source's silence; the poller has not
+	// had a chance to run yet.
+	resumeAt := t.noteEvaluation(now, longest)
+	floor := t0
+	if resumeAt.After(floor) {
+		floor = resumeAt
+	}
 	slices.SortFunc(srcs, func(a, b StaleSource) int {
 		switch {
 		case a.Name < b.Name:
@@ -121,13 +214,25 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			continue // a closed market is not an outage; the state stays as it was
 		}
 		quiet, unreadable := false, false
-		silent := now.Sub(t0)
-		if h, ok := v.Source(src.Name); ok {
+		silent := now.Sub(floor)
+		h, hok := v.Source(src.Name)
+		if hok {
 			ref := h.LastEventAt
-			if ref.Before(t0) {
-				ref = t0
+			if ref.Before(floor) {
+				ref = floor
 			}
 			silent = now.Sub(ref)
+		}
+		sv, _ := v.SourceState(src.Name)
+		// heard: since the last resume the source has said something that was not a
+		// failure. Until it has, silence measured from the resume proves nothing.
+		heard := resumeAt.IsZero() || (hok && !sv.Degraded && heardSince(h, sv, resumeAt))
+		if !heard && now.Sub(resumeAt) < src.ExpectedEvery+staleResumeGrace {
+			// Just resumed and the source has not spoken yet: it has had no chance. No
+			// new outage is announced, and one announced before the suspension is
+			// neither renewed nor cleared on no news.
+			s.S[src.Name] = cur
+			continue
 		}
 		limit := time.Duration(float64(src.ExpectedEvery) * t.p.Factor)
 		quiet = silent > limit
@@ -135,7 +240,7 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		if src.UnreadableAfter > 0 {
 			need = src.UnreadableAfter
 		}
-		if ss, ok := v.SourceState(src.Name); ok && ss.Degraded && ss.ConsecutiveDegraded >= need {
+		if sv.Degraded && sv.ConsecutiveDegraded >= need {
 			unreadable = true
 		}
 		bad := quiet || unreadable
@@ -145,9 +250,9 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			if cur.N < maxOutageCounter {
 				cur.N++
 			}
-			out = append(out, t.staleCandidate(src, cur.N, silent, unreadable, now))
+			out = append(out, t.staleCandidate(src, cur.N, silent, unreadable, now, v))
 			t.cfg.stats().StaleFired.Add(1)
-		case !bad && cur.Stale:
+		case !bad && cur.Stale && heard:
 			cur.Stale = false
 			out = append(out, t.recoveredCandidate(src, cur.N, now))
 			t.cfg.stats().StaleRecovered.Add(1)
@@ -162,11 +267,48 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 
 func minutes(d time.Duration) string { return fmtNumber(float64(int(d / time.Minute))) }
 
-func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration, unreadable bool, at time.Time) proactive.Candidate {
+// heardSince says whether the source has worked since at: it spoke without a failure
+// report, at or after at, so the silence since a resume is over.
+func heardSince(h perception.SourceHealth, sv worldmodel.SourceView, at time.Time) bool {
+	ok := sv.LastOKAt
+	if ok.IsZero() {
+		ok = h.LastEventAt
+	}
+	return !ok.Before(at)
+}
+
+// staleNextStep is the one thing the owner can do about a source that is not
+// answering, or "" when nothing is known for the source.
+func staleNextStep(name string, thai bool) string {
+	switch name {
+	case "portfolio", "futures", "market":
+		if thai {
+			return "ตรวจการเชื่อมต่อกับกระดานเทรดและ API key ในคอนโซล หรือรัน khunquant status"
+		}
+		return "Check the exchange connection and API keys in the console, or run `khunquant status`."
+	}
+	return ""
+}
+
+func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration, unreadable bool, at time.Time, v worldmodel.View) proactive.Candidate {
 	thai := t.cfg.isThai()
 	reason := "quiet"
 	if unreadable {
 		reason = "unreadable"
+	}
+	sv, _ := v.SourceState(src.Name)
+	h, _ := v.Source(src.Name)
+	// When it last worked. A failure report also moves "last event", so for an unreadable
+	// source only a real success counts; a quiet one falls back to the last thing it said.
+	lastOK := sv.LastOKAt
+	if lastOK.IsZero() && !unreadable {
+		lastOK = h.LastEventAt
+	}
+	// The last error it reported, unless a success came after it (then it is not why the
+	// source is quiet now).
+	lastErr := ""
+	if e := firstNonEmpty(sv.Reason, h.LastError); e != "" && (sv.Degraded || lastOK.IsZero() || !h.LastErrorAt.Before(lastOK)) {
+		lastErr = cleanNoticeText(e, staleErrRunes)
 	}
 	var title, detail string
 	switch {
@@ -183,21 +325,111 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 		title = "Data source quiet: " + src.Name
 		detail = "Nothing received for " + minutes(silent) + " min · expected every " + minutes(src.ExpectedEvery) + " min"
 	}
+	if lastErr != "" {
+		if thai {
+			detail += "\nข้อผิดพลาดล่าสุด: " + lastErr
+		} else {
+			detail += "\nLast error: " + lastErr
+		}
+	}
+	switch {
+	case !lastOK.IsZero() && thai:
+		detail += "\nทำงานได้ล่าสุดเมื่อ: " + localStamp(lastOK, at)
+	case !lastOK.IsZero():
+		detail += "\nLast worked: " + localStamp(lastOK, at)
+	case thai:
+		detail += "\nยังไม่เคยอ่านได้สำเร็จตั้งแต่เริ่มระบบ"
+	default:
+		detail += "\nNot read successfully since the gateway started."
+	}
+	if step := staleNextStep(src.Name, thai); step != "" {
+		if thai {
+			detail += "\nสิ่งที่ควรทำ: " + step
+		} else {
+			detail += "\nNext step: " + step
+		}
+	}
 	if thai {
 		detail += "\nการแจ้งเตือนที่ใช้ข้อมูลนี้จะไม่ทำงานจนกว่าจะกลับมา"
 	} else {
 		detail += "\nAlerts that rely on this data are not being judged until it returns."
 	}
+	ev := map[string]any{
+		"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
+		"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
+	}
+	if lastErr != "" {
+		ev["last_error"] = lastErr
+	}
+	if !lastOK.IsZero() {
+		ev["last_ok_unix"] = lastOK.Unix()
+	}
 	return proactive.Candidate{
 		DedupKey: StaleKey(src.Name, n),
 		Severity: proactive.SeverityWarning, Salience: 0.6, Subject: "source:" + cleanKeyToken(src.Name),
 		Title: title, Detail: detail,
-		Evidence: map[string]any{
-			"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
-			"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
-		},
-		Trust: proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleWindow, At: at,
+		Evidence: ev,
+		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleWindow, At: at,
 	}
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// localStamp is a time in the clock's own zone: the hour and minute for today, with the
+// date before it for any other day.
+func localStamp(t, now time.Time) string {
+	t = t.In(now.Location())
+	if y, m, d := t.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+		return t.Format("15:04")
+	}
+	return t.Format("2 Jan 15:04")
+}
+
+// secretAssign matches a credential-named key with its value ("api_key=..", "token: ..")
+// and secretBearer an authorization scheme with its credential, for a source error that
+// quotes its request.
+var (
+	secretAssign = regexp.MustCompile(`(?i)\b(api[-_ ]?key|secret|token|passphrase|password|signature|authorization)\b(\s*[=:]\s*)("[^"]*"|\S+)`)
+	secretBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+\S+`)
+)
+
+// cleanNoticeText makes text from outside fit in one line of a notice: registered
+// secrets are redacted the way logs redact them, credential-looking pairs are masked,
+// control characters and runs of space become one space, and the result is cut at
+// limit runes.
+func cleanNoticeText(s string, limit int) string {
+	s = logger.Redact(s)
+	s = secretBearer.ReplaceAllString(s, "$1 ***")
+	s = secretAssign.ReplaceAllString(s, "$1$2***")
+	var b strings.Builder
+	space := false
+	n := 0
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			r = ' '
+		}
+		if r == ' ' {
+			if space || b.Len() == 0 {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		if n >= limit {
+			return strings.TrimSpace(b.String()) + "…"
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func (t *dataStale) recoveredCandidate(src StaleSource, n int, at time.Time) proactive.Candidate {

@@ -784,6 +784,16 @@ func staleRig(t *testing.T, mod func(*PortfolioConfig)) *rig {
 	})
 }
 
+// keepRunning evaluates fn at every step after from, up to and including to: the
+// gateway going on while a source stays silent. data_stale reads a long gap between two
+// evaluations as the host sleeping, so a test of a real outage keeps evaluating.
+func (r *rig) keepRunning(from, to time.Time, step time.Duration, fn func(at time.Time)) {
+	r.t.Helper()
+	for at := from.Add(step); !at.After(to); at = at.Add(step) {
+		fn(at)
+	}
+}
+
 func (r *rig) says(at time.Time, last time.Time) []proactive.Candidate {
 	if r.v.src == nil {
 		r.v.src = map[string]perception.SourceHealth{}
@@ -832,7 +842,9 @@ func TestDataStale_OnlyWhenMarketOpen(t *testing.T) {
 	if cs := r.says(back.Add(time.Minute), back); len(cs) != 0 {
 		t.Fatalf("%v", keys(cs))
 	}
-	// a second outage is a new message
+	// a second outage is a new message (the gateway keeps evaluating while it is silent: a
+	// gap of an hour between two evaluations would be read as the host sleeping)
+	r.keepRunning(back, back.Add(45*time.Minute), 10*time.Minute, func(at time.Time) { r.says(at, back) })
 	c = mustOne(t, r.says(back.Add(50*time.Minute), back))
 	if c.DedupKey != "data_stale:portfolio:stale2" {
 		t.Fatalf("%+v", c)
@@ -876,11 +888,13 @@ func TestDataStale_FuturesWatchedOnlyWithPositions(t *testing.T) {
 	r.v.src = map[string]perception.SourceHealth{"futures": {LastEventAt: noon.Add(-time.Hour)}}
 	r.eval(events.KindPerceptionClockSession, noon)
 	r.positions("okx/main") // flat: the source is allowed to be silent
-	if cs := r.eval(events.KindPerceptionClockSession, noon.Add(time.Hour)); len(cs) != 0 {
-		t.Fatalf("%v", keys(cs))
-	}
+	r.keepRunning(noon, noon.Add(time.Hour), 10*time.Minute, func(at time.Time) {
+		if cs := r.eval(events.KindPerceptionClockSession, at); len(cs) != 0 {
+			t.Fatalf("%v", keys(cs))
+		}
+	})
 	r.positions("okx/main", longPos(noon, "BTC/USDT:USDT", 5, 0.01, 100, 50))
-	c := mustOne(t, r.eval(events.KindPerceptionClockSession, noon.Add(2*time.Hour)))
+	c := mustOne(t, r.eval(events.KindPerceptionClockSession, noon.Add(65*time.Minute)))
 	if c.DedupKey != "data_stale:futures:stale1" {
 		t.Fatalf("%+v", c)
 	}

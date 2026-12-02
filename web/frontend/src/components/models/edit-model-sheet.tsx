@@ -32,6 +32,8 @@ interface EditForm {
   maxTokensField: string
   requestTimeout: string
   thinkingLevel: string
+  contextWindow: string
+  maxTokens: string
 }
 
 interface EditModelSheetProps {
@@ -59,6 +61,8 @@ export function EditModelSheet({
     maxTokensField: "",
     requestTimeout: "",
     thinkingLevel: "",
+    contextWindow: "",
+    maxTokens: "",
   })
   const [saving, setSaving] = useState(false)
   const [setAsDefault, setSetAsDefault] = useState(false)
@@ -79,6 +83,8 @@ export function EditModelSheet({
           ? String(model.request_timeout)
           : "",
         thinkingLevel: model.thinking_level ?? "",
+        contextWindow: model.context_window ? String(model.context_window) : "",
+        maxTokens: model.max_tokens ? String(model.max_tokens) : "",
       })
       setSetAsDefault(model.is_default)
       setError("")
@@ -109,6 +115,9 @@ export function EditModelSheet({
           ? Number(form.requestTimeout)
           : undefined,
         thinking_level: form.thinkingLevel || undefined,
+        // 0 clears the value; the server keeps a stored value only when the key is absent.
+        context_window: form.contextWindow ? Number(form.contextWindow) : 0,
+        max_tokens: form.maxTokens ? Number(form.maxTokens) : 0,
       })
       if (setAsDefault && !model.is_default) {
         await setDefaultModel(model.model_name)
@@ -234,6 +243,32 @@ export function EditModelSheet({
                   value={form.requestTimeout}
                   onChange={setField("requestTimeout")}
                   placeholder="60"
+                  type="number"
+                  min={0}
+                />
+              </Field>
+
+              <Field
+                label={t("models.field.contextWindow")}
+                hint={t("models.field.contextWindowHint")}
+              >
+                <Input
+                  value={form.contextWindow}
+                  onChange={setField("contextWindow")}
+                  placeholder="131072"
+                  type="number"
+                  min={0}
+                />
+              </Field>
+
+              <Field
+                label={t("models.field.maxTokens")}
+                hint={t("models.field.maxTokensHint")}
+              >
+                <Input
+                  value={form.maxTokens}
+                  onChange={setField("maxTokens")}
+                  placeholder="8192"
                   type="number"
                   min={0}
                 />

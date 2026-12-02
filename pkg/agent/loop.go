@@ -1659,23 +1659,37 @@ func (al *AgentLoop) runAgentLoop(
 	// rather than waiting for a 400 context-length error.
 	if !opts.NoHistory {
 		toolDefs := agent.Tools.ToProviderDefsFor(tools.WithToolContext(ctx, opts.Channel, opts.ChatID))
-		if isOverContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens) {
-			logger.WarnCF("agent", "Proactive compression: context budget exceeded before LLM call",
-				map[string]any{"session_key": opts.SessionKey})
+		before := measureContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens)
+		after := before
+		dropped := 0
+		if before.Over() {
+			// What the history may cost: the window less everything else the
+			// request carries (system prompt, tools, output reserve, the new
+			// user turn, and the note a trim adds to the summary).
+			oldHistoryTokens := 0
+			for _, m := range history {
+				oldHistoryTokens += estimateMessageTokens(m)
+			}
+			room := before.HistoryRoom() - (before.History - oldHistoryTokens) - summaryNoteMargin
 			_ = al.contextManager.Compact(ctx, &CompactRequest{
-				SessionKey: opts.SessionKey,
-				Reason:     ContextCompressReasonProactive,
-				Budget:     agent.ContextWindow,
+				SessionKey:  opts.SessionKey,
+				Reason:      ContextCompressReasonProactive,
+				Budget:      agent.ContextWindow,
+				FitHistory:  true,
+				HistoryRoom: max(room, 0),
 			})
 			newHistory := agent.Sessions.GetHistory(opts.SessionKey)
 			newSummary := agent.Sessions.GetSummary(opts.SessionKey)
+			dropped = len(history) - len(newHistory)
 			messages = agent.ContextBuilder.BuildMessagesWithOptions(
 				newHistory, newSummary, opts.UserMessage,
 				opts.Media, opts.Channel, opts.ChatID,
 				opts.promptBuildOptions(),
 			)
 			messages = resolveMediaRefs(messages, al.mediaStore, maxMediaSize)
+			after = measureContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens)
 		}
+		logContextBudget(opts.SessionKey, before, after, dropped)
 	}
 
 	// 2. Save user message to session
@@ -2824,6 +2838,9 @@ func (al *AgentLoop) buildCommandsRuntime(agent *AgentInstance, opts *processOpt
 			agent.Provider = nextProvider
 			agent.Candidates = nextCandidates
 			agent.ThinkingLevel = parseThinkingLevel(modelCfg.ThinkingLevel)
+			// The window and output limit belong to the model: take the new
+			// model's own, not the startup model's.
+			agent.MaxTokens, agent.ContextWindow = resolveContextSizing(&cfg.Agents.Defaults, modelCfg)
 
 			if oldProvider != nil && oldProvider != nextProvider {
 				if stateful, ok := oldProvider.(providers.StatefulProvider); ok {

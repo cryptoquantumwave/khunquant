@@ -38,6 +38,14 @@
       "auth_method": "oauth"
     },
     {
+      "_comment": "Local model: context_window (input tokens) and max_tokens (output tokens requested, and reserved out of the window) override agents.defaults for this model only. Leave them out to use the defaults (max_tokens 32768, window 4x that).",
+      "model_name": "local-gemma",
+      "model": "mlx_lm/gemma-4-26b",
+      "api_base": "http://localhost:8080/v1",
+      "context_window": 131072,
+      "max_tokens": 8192
+    },
+    {
       "model_name": "deepseek",
       "model": "deepseek/deepseek-chat",
       "api_key": "sk-your-deepseek-key"

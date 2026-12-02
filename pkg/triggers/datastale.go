@@ -75,6 +75,8 @@ type dataStale struct {
 	// is never called quiet for time before it, and it is given one expected period
 	// (plus staleResumeGrace) to speak after it.
 	resumeAt time.Time
+	// since is when each source with an Active func first became active (see activeSince).
+	since activeSince
 }
 
 // noteEvaluation records an evaluation at now and returns when the process last
@@ -201,7 +203,9 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			continue
 		}
 		cur := s.S[src.Name]
-		if src.Active != nil && !src.Active(v) {
+		active := src.Active == nil || src.Active(v)
+		base := notQuietBefore(floor, t.since.note(src.Name, src.SilenceFromActive && src.Active != nil, active, now))
+		if !active {
 			cur.Stale = false // nothing depends on it now: no outage, and nothing to announce
 			s.S[src.Name] = cur
 			continue
@@ -214,12 +218,12 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			continue // a closed market is not an outage; the state stays as it was
 		}
 		quiet, unreadable := false, false
-		silent := now.Sub(floor)
+		silent := now.Sub(base)
 		h, hok := v.Source(src.Name)
 		if hok {
 			ref := h.LastEventAt
-			if ref.Before(floor) {
-				ref = floor
+			if ref.Before(base) {
+				ref = base
 			}
 			silent = now.Sub(ref)
 		}

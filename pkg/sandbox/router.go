@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 )
@@ -77,7 +78,9 @@ func BuildRouter(store *Store, responders ...Responder) http.HandlerFunc {
 				w.Header().Set(k, v)
 			}
 			w.WriteHeader(fixture.Response.Status)
-			writeResponseBody(w, &fixture.Response)
+			// A recorded ticker is played back with the current time on it (see fresh_time.go).
+			//simclock:wall the developer sandbox has no simulated clock; the locked lab never reaches this branch
+			writeResponseBody(w, freshResponse(venue, path, &fixture.Response, time.Now()))
 			return
 		}
 

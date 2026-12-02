@@ -168,7 +168,7 @@ func (t *SetPriceAlertTool) createAlert(ctx context.Context, args map[string]any
 }
 
 func (t *SetPriceAlertTool) listAlerts(ctx context.Context) *ToolResult {
-	return listAlertsAll(ctx, t.cronService, t.triggers)
+	return listAlertsAll(ctx, t.cronService, t.triggers, t.cfg)
 }
 
 func (t *SetPriceAlertTool) cancelAlert(ctx context.Context, id string) *ToolResult {
@@ -192,6 +192,7 @@ func (t *SetPriceAlertTool) createTriggerAlert(ctx context.Context, at AlertTrig
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
 	}
-	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s",
-		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote))
+	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s%s",
+		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote,
+		notWatchedNote(marketWatchProblem(t.cfg, providerID, account))))
 }

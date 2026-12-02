@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 )
@@ -140,7 +141,7 @@ func describeSpec(s triggers.Spec) string {
 // listAlertsAll renders the cron alerts exactly as before, and, when the registry holds
 // alerts that belong in the list, a second, labelled section for them. With none it
 // is the old text, byte for byte.
-func listAlertsAll(ctx context.Context, cs *cron.CronService, f AlertTriggersFunc) *ToolResult {
+func listAlertsAll(ctx context.Context, cs *cron.CronService, f AlertTriggersFunc, cfg *config.Config) *ToolResult {
 	var cronAlerts []cron.CronJob
 	for _, j := range cs.ListJobs(false) {
 		if strings.HasPrefix(j.Name, "price_alert:") || strings.HasPrefix(j.Name, "indicator_alert:") {
@@ -193,6 +194,7 @@ func listAlertsAll(ctx context.Context, cs *cron.CronService, f AlertTriggersFun
 	for _, s := range specs {
 		sb.WriteString(fmt.Sprintf("%-26s  %-8s  %s\n", s.ID, specStatus(s, live), describeSpec(s)))
 	}
+	sb.WriteString(notWatchedSection(cfg, specs))
 	if !live {
 		for _, s := range specs {
 			if specStatus(s, live) == "inactive" {

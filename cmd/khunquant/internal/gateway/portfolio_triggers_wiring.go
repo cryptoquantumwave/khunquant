@@ -82,6 +82,8 @@ func portfolioConfig(d assemblyDeps) triggers.PortfolioConfig {
 			// failed polls, then backs off and says nothing more until the provider
 			// answers: one report already is an outage, and a second never comes.
 			UnreadableAfter: 1,
+			// It makes no request before the first demand: its silence counts from then.
+			SilenceFromActive: true,
 		}}
 		if len(accounts) == 0 {
 			return out // no exchange account: neither money source exists

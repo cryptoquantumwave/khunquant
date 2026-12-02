@@ -47,6 +47,10 @@ const (
 
 	// sourceName is the source's name for the Manager, health and event sources.
 	sourceName = "market"
+
+	// warnEvery is the least time between two WARN lines about the same series for the
+	// same reason (see warnSeries).
+	warnEvery = 10 * time.Minute
 )
 
 // Errors a MarketReaders implementation returns to say why it has no reader. Both
@@ -263,6 +267,7 @@ type MarketSource struct {
 	series    map[seriesKey]*seriesState
 	providers map[string]*providerState
 	noted     map[string]struct{}
+	warned    map[warnKey]time.Time
 	lastEvent time.Time
 	lastErr   string
 	lastErrAt time.Time
@@ -300,6 +305,7 @@ func NewMarketSource(readers MarketReaders, d perception.DemandSource, opts Mark
 		series:    map[seriesKey]*seriesState{},
 		providers: map[string]*providerState{},
 		noted:     map[string]struct{}{},
+		warned:    map[warnKey]time.Time{},
 	}
 }
 
@@ -479,6 +485,11 @@ func (s *MarketSource) release(wants map[seriesKey]*want) {
 			delete(s.providers, name)
 		}
 	}
+	for k := range s.warned {
+		if _, ok := wants[k.series]; !ok {
+			delete(s.warned, k) // nobody demands it now: a new demand is told afresh
+		}
+	}
 }
 
 // pollProvider reads what is due for one provider.
@@ -495,7 +506,7 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 	var due []item
 	s.mu.Lock()
 	ps := s.providerLocked(provider)
-	backedOff := now.Before(ps.until)
+	backedOff, backoffUntil := now.Before(ps.until), ps.until
 	for _, k := range keys {
 		st := s.series[k]
 		if st == nil {
@@ -512,6 +523,10 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 	}
 	if backedOff {
 		s.skipBackoff.Add(uint64(len(due)))
+		for _, it := range due {
+			s.warnSeries(it.key, warnBackoff, "the exchange pushed back on earlier reads; the provider is left alone until "+
+				backoffUntil.Format(time.RFC3339))
+		}
 		return
 	}
 	sort.SliceStable(due, func(i, j int) bool {
@@ -546,12 +561,14 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 		var reader MarketReader
 		var account string
 		var skipped bool
+		var lastErr error
 		for _, acc := range it.w.accounts {
 			r, err := resolve(acc)
 			if err == nil {
 				reader, account = r, acc
 				break
 			}
+			lastErr = err
 			if errors.Is(err, ErrNotPermitted) || errors.Is(err, ErrUnsupported) {
 				skipped = true
 				continue
@@ -564,6 +581,7 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 			if skipped && firstErr == nil {
 				s.skipPermission.Add(1)
 			}
+			s.warnSeries(it.key, warnNoReader, "no demanded account can be read: "+errLabel(lastErr))
 			continue
 		}
 		t := target{reader: reader, account: account, key: it.key, w: it.w}
@@ -727,6 +745,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 	if len(ts) > 1 && !noBatch {
 		if !r.take() {
 			r.skip(len(ts))
+			r.warnEach(ts, warnBudget, "the provider's read budget is spent for this poll")
 			return
 		}
 		r.request(kindTicker)
@@ -741,6 +760,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 				tk, found := res[t.key.symbol]
 				if !found {
 					s.missingFromBatch.Add(1)
+					s.warnSeries(t.key, warnMissing, "the exchange's batch answer did not list the symbol")
 					continue
 				}
 				r.tick(t, tk, fetched)
@@ -753,6 +773,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 			s.mu.Unlock()
 		default:
 			r.fail(err)
+			r.warnEach(ts, warnReadFailed, errLabel(err))
 			return
 		}
 	}
@@ -764,6 +785,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 		}
 		if !r.take() {
 			r.skip(len(ts) - i)
+			r.warnEach(ts[i:], warnBudget, "the provider's read budget is spent for this poll")
 			return
 		}
 		r.request(kindTicker)
@@ -772,6 +794,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 		cancel()
 		if err != nil {
 			r.fail(err)
+			s.warnSeries(t.key, warnReadFailed, errLabel(err))
 			continue
 		}
 		r.ok++
@@ -791,6 +814,7 @@ func (r *providerRun) tick(t target, tk ccxt.Ticker, fetched time.Time) {
 	askV, askOK := optionalPrice(tk.Ask)
 	if !ok || !bidOK || !askOK {
 		s.droppedBad.Add(1)
+		s.warnSeries(t.key, warnBadPrice, "the exchange's price is missing, not finite, zero or negative")
 		return
 	}
 
@@ -803,6 +827,8 @@ func (r *providerRun) tick(t target, tk ccxt.Ticker, fetched time.Time) {
 		exAt = time.UnixMilli(*tk.Timestamp).UTC()
 		if exAt.After(fetched.Add(2 * eff)) {
 			s.droppedBad.Add(1) // from the future: its clock or its number is wrong
+			s.warnSeries(t.key, warnBadPrice, "the exchange's timestamp is "+exAt.Sub(fetched).Round(time.Second).String()+
+				" ahead of this machine's clock")
 			return
 		}
 		if fetched.Sub(exAt) > 2*eff {
@@ -810,6 +836,8 @@ func (r *providerRun) tick(t target, tk ccxt.Ticker, fetched time.Time) {
 			// it would fire on a market that has moved. It is dropped and counted;
 			// the series stays due, so the next poll tries again.
 			s.droppedStale.Add(1)
+			s.warnSeries(t.key, warnStalePrice, "the exchange's timestamp is "+fetched.Sub(exAt).Round(time.Second).String()+
+				" old, more than the "+(2*eff).String()+" allowed; the price is not used")
 			return
 		}
 	}

@@ -73,7 +73,7 @@ func (t *SetIndicatorAlertTool) Execute(ctx context.Context, args map[string]any
 	switch action {
 	case "list":
 		// The price alert tool's list logic — same job prefix pattern.
-		return listAlertsAll(ctx, t.cronService, t.triggers)
+		return listAlertsAll(ctx, t.cronService, t.triggers, t.cfg)
 	case "cancel":
 		id, _ := args["alert_id"].(string)
 		if id == "" {
@@ -250,6 +250,7 @@ func (t *SetIndicatorAlertTool) createTriggerAlert(ctx context.Context, at Alert
 	if period > 0 && ind != "MACD" {
 		label = fmt.Sprintf("%s(%d)", ind, period)
 	}
-	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s %s(%s) %s %.4g\n  Timeframe: %s  Recurring: %v\n  Judged on closed candles only.\n%s",
-		spec.ID, symbol, label, timeframe, condition, threshold, timeframe, recurring, liveDeliveryNote))
+	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s %s(%s) %s %.4g\n  Timeframe: %s  Recurring: %v\n  Judged on closed candles only.\n%s%s",
+		spec.ID, symbol, label, timeframe, condition, threshold, timeframe, recurring, liveDeliveryNote,
+		notWatchedNote(marketWatchProblem(t.cfg, p.Provider, p.Account))))
 }

@@ -55,7 +55,7 @@ func marketRig(t *testing.T, d perception.DemandSource) *rig {
 		c.StaleSources = func() []StaleSource {
 			return []StaleSource{{
 				Name: "market", ExpectedEvery: PriceCrossPollInterval, Market: calendar.Crypto,
-				Active: AnyCryptoMarketDemand(d), UnreadableAfter: 1,
+				Active: AnyCryptoMarketDemand(d), UnreadableAfter: 1, SilenceFromActive: true,
 			}}
 		}
 	})

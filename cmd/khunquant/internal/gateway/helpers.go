@@ -42,7 +42,6 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral"
 	"github.com/cryptoquantumwave/khunquant/pkg/devices"
 	"github.com/cryptoquantumwave/khunquant/pkg/devmcp"
-	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
 	_ "github.com/cryptoquantumwave/khunquant/pkg/exchanges/binance"
 	_ "github.com/cryptoquantumwave/khunquant/pkg/exchanges/binanceth"
 	_ "github.com/cryptoquantumwave/khunquant/pkg/exchanges/bitkub"
@@ -440,7 +439,10 @@ func handleConfigReload(
 		logger.Errorf("  ⚠ Error creating new provider: %v", err)
 		logger.Warn("  Attempting to restart services with old provider and config...")
 		// Try to restart services with old configuration
-		if restartErr := reloadServices(al, services, shared, msgBus); restartErr != nil {
+		restartErr := reloadServices(al, services, shared, msgBus)
+		// The rebuild may have started the sandbox on another port.
+		resetExchangeClients()
+		if restartErr != nil {
 			logger.Errorf("  ⚠ Failed to restart services: %v", restartErr)
 		}
 		return fmt.Errorf("error creating new provider: %w", err)
@@ -463,7 +465,10 @@ func handleConfigReload(
 			cp.Close()
 		}
 		logger.Warn("  Attempting to restart services with old provider and config...")
-		if restartErr := reloadServices(al, services, shared, msgBus); restartErr != nil {
+		restartErr := reloadServices(al, services, shared, msgBus)
+		// The rebuild may have started the sandbox on another port.
+		resetExchangeClients()
+		if restartErr != nil {
 			logger.Errorf("  ⚠ Failed to restart services: %v", restartErr)
 		}
 		return fmt.Errorf("error reloading agent loop: %w", err)
@@ -472,17 +477,19 @@ func handleConfigReload(
 	// Update local provider reference only after successful atomic reload
 	*providerRef = newProvider
 
-	// Drop cached exchange clients so edited credentials, regions and
-	// proxies take effect with the reload instead of only after a restart:
-	// exchanges.CreateExchangeForAccount caches by (exchange, account), so
-	// a client built from the previous config would otherwise outlive it
-	// for the whole process lifetime. The web launcher does the same after
-	// its own config saves (web/backend/api/config.go).
-	exchanges.ResetInstanceCache()
-
 	// Handle sandbox enable/disable toggle. Locked, the sandbox server is
 	// process-lifetime: it is never stopped, disabled or rebuilt here.
 	syncSandboxForReload(services, newCfg.Debug.Sandbox.Enabled, locked)
+
+	// Drop cached exchange clients so edited credentials, regions and proxies, and a
+	// sandbox that restarts on another port, take effect with the reload instead of
+	// only after a restart. It goes after the sandbox has been stopped or disarmed:
+	// from here until the next server starts, a client build fails closed (armed, no
+	// URL), so nothing built from the previous endpoint can enter the caches again.
+	// Both caches go: the broker's (market, order and futures tools, perception) and
+	// exchanges' (snapshots, balances). A caller that already holds a client keeps
+	// using it to the end of its call; only the next lookup builds a fresh one.
+	resetExchangeClients()
 
 	// Restart all services with new config
 	logger.Info("  Restarting all services with new configuration...")

@@ -220,6 +220,11 @@ type indicatorCross struct {
 	intent intentRef
 }
 
+// indicatorSubject names what crossed: "RSI(14) 1h of BTC/USDT".
+func (t *indicatorCross) indicatorSubject(thai bool) string {
+	return t.p.label() + say(thai, " of ", " ของ ") + t.p.Symbol
+}
+
 func (t *indicatorCross) ID() string { return t.id }
 
 func (t *indicatorCross) Kinds() []events.Kind {
@@ -284,7 +289,11 @@ func (t *indicatorCross) Evaluate(_ context.Context, v worldmodel.View, d worldm
 
 func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
 	thai := t.cfg.isThai()
-	thr, now := fmtThreshold(t.p.Threshold), fmtNumber(value)
+	thr := fmtThreshold(t.p.Threshold) // the key's form: no separators
+	shownThr, now := fmtExact(t.p.Threshold), fmtPrice(value)
+	if t.p.Indicator != IndRSI { // every other indicator is in the pair's quote currency
+		shownThr, now = withBaht(t.p.Symbol, shownThr), withBaht(t.p.Symbol, now)
+	}
 	msg := CleanAlertMessage(t.p.Message)
 	ev := map[string]any{
 		"value": value, "threshold": t.p.Threshold, "direction": t.p.Direction,
@@ -296,8 +305,8 @@ func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v world
 	}
 	key := IndicatorCrossKey(t.p.Provider, t.p.Symbol, t.p.Timeframe, t.p.Indicator, t.p.Period, t.p.Direction, thr)
 	c := crossCandidate(key, t.p.Symbol,
-		crossTitle(thai, t.p.Symbol+" "+t.p.label(), t.p.Direction == DirAbove, thr, now),
-		crossDetail(thai, t.p.Provider, thr, now), msg, thai,
+		crossTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now),
+		"", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindIndicatorCross, t.p.Symbol, thai, c)

@@ -165,17 +165,17 @@ func (t *timeAt) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Dif
 
 func (t *timeAt) candidate(due perception.TimerDue, v worldmodel.View, missed bool) proactive.Candidate {
 	thai := t.cfg.isThai()
-	when := due.Due.In(t.loc).Format("2006-01-02 15:04 MST")
+	when := whenText(thai, due.Due.In(t.loc), v.Now())
 	var title, detail string
 	switch {
 	case missed && thai:
-		title, detail = "พลาดการเตือนความจำ", "ถึงกำหนดเมื่อ "+when+" แต่ระบบไม่ได้ทำงานในเวลานั้น"
+		title = "ขออภัยครับ การเตือนความจำของ " + when + " พลาดไป เพราะระบบไม่ได้ทำงานในเวลานั้น"
 	case missed:
-		title, detail = "Reminder missed", "It was due "+when+", while the assistant was not running"
+		title = "I missed your reminder for " + when + " — I wasn't running at that time."
 	case thai:
-		title, detail = "เตือนความจำ", "ถึงกำหนด "+when
+		title = "ถึงเวลาเตือนความจำของคุณแล้วครับ (ตั้งไว้ " + when + ")"
 	default:
-		title, detail = "Reminder", "Due "+when
+		title = "Here's your reminder, set for " + when + "."
 	}
 	key := TimeAtKey(t.intentID, due.Due.UnixMilli())
 	if missed {

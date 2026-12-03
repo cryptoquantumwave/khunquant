@@ -167,7 +167,9 @@ func (t *priceCross) Evaluate(_ context.Context, v worldmodel.View, d worldmodel
 
 func (t *priceCross) candidate(price float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
 	thai := t.cfg.isThai()
-	thr, now := fmtThreshold(t.p.Threshold), fmtNumber(price)
+	thr := fmtThreshold(t.p.Threshold) // the key's form: no separators
+	shownThr := withBaht(t.p.Symbol, fmtExact(t.p.Threshold))
+	now := withBaht(t.p.Symbol, fmtPrice(price))
 	msg := CleanAlertMessage(t.p.Message)
 	ev := map[string]any{
 		"price": price, "threshold": t.p.Threshold, "direction": t.p.Direction,
@@ -176,8 +178,8 @@ func (t *priceCross) candidate(price float64, trust proactive.Trust, v worldmode
 	c := crossCandidate(
 		PriceCrossKey(t.p.Provider, t.p.Symbol, t.p.Direction, thr),
 		t.p.Symbol,
-		crossTitle(thai, t.p.Symbol, t.p.Direction == DirAbove, thr, now),
-		crossDetail(thai, t.p.Provider, thr, now), msg, thai,
+		crossTitle(thai, t.p.Symbol, t.p.Direction == DirAbove, t.p.Provider, shownThr, now),
+		"", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindPriceCross, t.p.Symbol, thai, c)

@@ -265,7 +265,21 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 	return out, nil
 }
 
-func minutes(d time.Duration) string { return fmtNumber(float64(int(d / time.Minute))) }
+func minutes(d time.Duration) string { return fmtFixed(float64(int(d/time.Minute)), 0) }
+
+// sourceNoun is how the owner calls a data source the gateway wires; any other name (a
+// clean token built from the source's own name) is "the <name> data".
+func sourceNoun(thai bool, name string) string {
+	switch name {
+	case "market":
+		return say(thai, "Market data", "ข้อมูลตลาด")
+	case "portfolio":
+		return say(thai, "Portfolio data", "ข้อมูลพอร์ต")
+	case "futures":
+		return say(thai, "Futures data", "ข้อมูลฟิวเจอร์ส")
+	}
+	return say(thai, "The "+name+" data", "ข้อมูล "+name)
+}
 
 // heardSince says whether the source has worked since at: it spoke without a failure
 // report, at or after at, so the silence since a resume is over.
@@ -310,50 +324,42 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 	if e := firstNonEmpty(sv.Reason, h.LastError); e != "" && (sv.Degraded || lastOK.IsZero() || !h.LastErrorAt.Before(lastOK)) {
 		lastErr = cleanNoticeText(e, staleErrRunes)
 	}
-	var title, detail string
+	who := sourceNoun(thai, src.Name)
+	silentFor, every := minutes(silent), minutes(src.ExpectedEvery)
+	var title string
 	switch {
+	case thai && unreadable && silentFor == "0":
+		title = who + " อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง"
 	case thai && unreadable:
-		title = "แหล่งข้อมูลอ่านไม่ได้: " + src.Name
-		detail = "รายงานว่าอ่านข้อมูลไม่ได้ต่อเนื่อง · เงียบมา " + minutes(silent) + " นาที · ปกติทุก " + minutes(src.ExpectedEvery) + " นาที"
+		title = who + " อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง และไม่มีข้อมูลเข้ามา " + silentFor + " นาทีแล้ว"
 	case thai:
-		title = "แหล่งข้อมูลเงียบผิดปกติ: " + src.Name
-		detail = "ไม่มีข้อมูลมา " + minutes(silent) + " นาที · ปกติทุก " + minutes(src.ExpectedEvery) + " นาที"
+		title = who + " เงียบไปครับ ไม่มีข้อมูลเข้ามา " + silentFor + " นาทีแล้ว ทั้งที่ปกติอัปเดตทุก " + every + " นาที"
+	case unreadable && silentFor == "0":
+		title = who + " can't be read: it keeps reporting an error."
 	case unreadable:
-		title = "Data source unreadable: " + src.Name
-		detail = "It keeps reporting that it cannot read its data · silent " + minutes(silent) + " min · expected every " + minutes(src.ExpectedEvery) + " min"
+		title = who + " can't be read: it keeps reporting an error, and nothing has come through for " + silentFor + " min."
 	default:
-		title = "Data source quiet: " + src.Name
-		detail = "Nothing received for " + minutes(silent) + " min · expected every " + minutes(src.ExpectedEvery) + " min"
+		title = who + " has gone quiet: nothing has come through for " + silentFor + " min, when it normally updates every " + every + " min."
 	}
+	// The detail is what #286 added (the last error, when it last worked, what to try), in
+	// sentences, then what the silence means for the owner's alerts.
+	var lines []string
 	if lastErr != "" {
-		if thai {
-			detail += "\nข้อผิดพลาดล่าสุด: " + lastErr
-		} else {
-			detail += "\nLast error: " + lastErr
-		}
+		lines = append(lines, say(thai, "The last error it reported was: "+lastErr, "ข้อผิดพลาดล่าสุดที่รายงานคือ: "+lastErr))
 	}
 	switch {
-	case !lastOK.IsZero() && thai:
-		detail += "\nทำงานได้ล่าสุดเมื่อ: " + localStamp(lastOK, at)
 	case !lastOK.IsZero():
-		detail += "\nLast worked: " + localStamp(lastOK, at)
-	case thai:
-		detail += "\nยังไม่เคยอ่านได้สำเร็จตั้งแต่เริ่มระบบ"
+		lines = append(lines, say(thai, "It last worked at "+localStamp(lastOK, at)+".", "ทำงานได้ล่าสุดเมื่อ "+localStamp(lastOK, at)+" ครับ"))
 	default:
-		detail += "\nNot read successfully since the gateway started."
+		lines = append(lines, say(thai, "It hasn't been read successfully since I started.", "ยังไม่เคยอ่านได้สำเร็จตั้งแต่เริ่มระบบครับ"))
 	}
 	if step := staleNextStep(src.Name, thai); step != "" {
-		if thai {
-			detail += "\nสิ่งที่ควรทำ: " + step
-		} else {
-			detail += "\nNext step: " + step
-		}
+		lines = append(lines, say(thai, "What to try: "+step, "สิ่งที่ลองทำได้: "+step))
 	}
-	if thai {
-		detail += "\nการแจ้งเตือนที่ใช้ข้อมูลนี้จะไม่ทำงานจนกว่าจะกลับมา"
-	} else {
-		detail += "\nAlerts that rely on this data are not being judged until it returns."
-	}
+	lines = append(lines, say(thai,
+		"Alerts that rely on it aren't being checked until it's back.",
+		"การแจ้งเตือนที่ใช้ข้อมูลนี้จะยังไม่ถูกตรวจจนกว่าจะกลับมาครับ"))
+	detail := strings.Join(lines, "\n")
 	ev := map[string]any{
 		"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
 		"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
@@ -433,10 +439,8 @@ func cleanNoticeText(s string, limit int) string {
 }
 
 func (t *dataStale) recoveredCandidate(src StaleSource, n int, at time.Time) proactive.Candidate {
-	title := "Data source back: " + src.Name
-	if t.cfg.isThai() {
-		title = "แหล่งข้อมูลกลับมาแล้ว: " + src.Name
-	}
+	thai := t.cfg.isThai()
+	title := sourceNoun(thai, src.Name) + say(thai, " is back.", " กลับมาแล้วครับ")
 	return proactive.Candidate{
 		DedupKey: StaleClearKey(src.Name, n),
 		Severity: proactive.SeverityInfo, Salience: 0.2, Subject: "source:" + cleanKeyToken(src.Name),

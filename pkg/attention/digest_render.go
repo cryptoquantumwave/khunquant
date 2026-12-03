@@ -150,7 +150,12 @@ func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 	c := d.Candidate
 	switch {
 	case strings.HasPrefix(c.DedupKey, kindPrefixExternal):
-		name := oneLine(c.Title, maxDigestSubject)
+		// The name is the candidate's Subject (the validated name of the request). An item
+		// queued by an older build has the name as its Title and no Subject.
+		name := oneLine(c.Subject, maxDigestSubject)
+		if name == "" {
+			name = externalNameOf(c.Title)
+		}
 		if name == "" {
 			name = oneLine(strings.TrimPrefix(c.DedupKey, kindPrefixExternal), maxDigestSubject)
 		}
@@ -166,7 +171,13 @@ func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 		if thai {
 			heading = "ข่าว"
 		}
-		text = strings.TrimPrefix(titleLine(c), "News: ")
+		text = titleLine(c)
+		for _, prefix := range []string{"News on ", "ข่าวเกี่ยวกับ ", "News: "} { // the trigger's sentence; "News: " is an older build's
+			if rest, ok := strings.CutPrefix(text, prefix); ok {
+				text = rest
+				break
+			}
+		}
 		return "\x00news", heading, text + delayedNote(d, thai) + heldNote(d.Reason, thai)
 	}
 	subject := oneLine(c.Subject, maxDigestSubject)
@@ -177,6 +188,16 @@ func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 		}
 	}
 	return "s:" + subject, subject, titleLine(c) + delayedNote(d, thai) + heldNote(d.Reason, thai)
+}
+
+// externalNameOf reads the name out of the title of an external alert: the sentence the
+// trigger writes about it, or a bare name.
+func externalNameOf(title string) string {
+	title = oneLine(title, maxDigestSubject)
+	for _, suffix := range []string{" sent you an alert.", " ส่งการแจ้งเตือนมาครับ"} {
+		title = strings.TrimSuffix(title, suffix)
+	}
+	return title
 }
 
 func titleLine(c proactive.Candidate) string {

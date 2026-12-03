@@ -206,13 +206,14 @@ func TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove(t *testing.T) {
 		move      float64
 		wantSev   proactive.Severity
 		protect   bool
-		title     string // a substring
+		title     string // a substring of the title
+		detail    string // a substring of the detail
 	}{
-		{"19% holding, -55% in 1h", 190, 81000, 0.45, proactive.SeverityCritical, true, "BTC moved -55.0% in 1h (9.5% of the portfolio now, 19.0% before the move)"},
-		{"2% holding, -55% in 1h", 20, 98000, 0.45, proactive.SeverityWarning, false, "BTC moved -55.0% in 1h (0.9% of the portfolio now, 2.0% before the move)"},
-		{"19% holding, +55% in 1h", 190, 81000, 1.55, proactive.SeverityCritical, true, "BTC moved +55.0% in 1h (26.7% of the portfolio)"},
-		{"2% holding, +55% in 1h", 20, 98000, 1.55, proactive.SeverityWarning, false, "BTC moved +55.0% in 1h (3.1% of the portfolio)"},
-		{"9.5% before a -55% fall", 95, 90000, 0.45, proactive.SeverityWarning, false, ""},
+		{"19% holding, -55% in 1h", 190, 81000, 0.45, proactive.SeverityCritical, true, "BTC fell sharply, down 55.0% in the last hour, from 100 to 45 USD.", "It was 19.0% of your portfolio before the move and is 9.5% now"},
+		{"2% holding, -55% in 1h", 20, 98000, 0.45, proactive.SeverityWarning, false, "BTC fell sharply, down 55.0% in the last hour, from 100 to 45 USD.", "It was 2.0% of your portfolio before the move and is 0.9% now"},
+		{"19% holding, +55% in 1h", 190, 81000, 1.55, proactive.SeverityCritical, true, "BTC rose sharply, up 55.0% in the last hour, from 100 to 155 USD.", "It's 26.7% of your portfolio"},
+		{"2% holding, +55% in 1h", 20, 98000, 1.55, proactive.SeverityWarning, false, "BTC rose sharply, up 55.0% in the last hour, from 100 to 155 USD.", "It's 3.1% of your portfolio"},
+		{"9.5% before a -55% fall", 95, 90000, 0.45, proactive.SeverityWarning, false, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			holds := []hold{{"BTC", "crypto", tc.qty}}
@@ -228,6 +229,9 @@ func TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove(t *testing.T) {
 			}
 			if tc.title != "" && !strings.Contains(c.Title, tc.title) {
 				t.Fatalf("title %q does not contain %q", c.Title, tc.title)
+			}
+			if !strings.Contains(c.Detail, tc.detail) {
+				t.Fatalf("detail %q does not contain %q", c.Detail, tc.detail)
 			}
 		})
 	}
@@ -664,7 +668,7 @@ func TestDrawdown_RebaseNotice(t *testing.T) {
 	if n.DedupKey != "drawdown:rebase:2026-03-10" || n.Severity != proactive.SeverityNotice || n.Compose != proactive.ComposeTemplate || n.Protective {
 		t.Fatalf("%+v", n)
 	}
-	if want := "Portfolio change alerts are unreliable today: 1 assets cannot be priced consistently"; n.Title != want {
+	if want := "I can't judge portfolio changes reliably today: 1 asset can't be priced consistently."; n.Title != want {
 		t.Fatalf("title %q", n.Title)
 	}
 	if stats.DrawdownRebased.Load() != 5 {
@@ -703,7 +707,7 @@ func TestDrawdown_SteadySetFiresTruncatedListNeverDoes(t *testing.T) {
 	if len(all) != 1 || all[0].DedupKey != "drawdown:rebase:2026-03-10" {
 		t.Fatalf("truncated list: %v", keys(all))
 	}
-	if !strings.Contains(all[0].Title, "1 assets cannot be priced consistently") {
+	if !strings.Contains(all[0].Title, "1 asset can't be priced consistently") {
 		t.Fatalf("title %q", all[0].Title)
 	}
 }
@@ -811,7 +815,7 @@ func TestAllocationDrift_RefusesTargetsThatDoNotAddUp(t *testing.T) {
 			t.Fatalf("judged a portfolio under the minimum: %v", keys(cs))
 		}
 		c := mustOne(t, r.snapshot(noon.Add(snapEvery), worldmodel.PortfolioView{TotalUSD: 1000, ByClass: map[string]float64{"crypto": 1000}, UnpricedCount: 2}))
-		if !strings.Contains(c.Detail, "2 assets not priced") {
+		if !strings.Contains(c.Detail, "2 assets can't be priced and are left out") {
 			t.Fatalf("detail %q", c.Detail)
 		}
 	})
@@ -918,7 +922,7 @@ func TestDataStale_UnreadableAndInactive(t *testing.T) {
 	}
 	r.v.srcState["portfolio"] = worldmodel.SourceView{Name: "portfolio", Degraded: true, ConsecutiveDegraded: 3}
 	c := mustOne(t, r.says(noon.Add(time.Minute), noon.Add(time.Minute)))
-	if c.Evidence["reason"] != "unreadable" || !strings.Contains(c.Title, "unreadable") {
+	if c.Evidence["reason"] != "unreadable" || c.Title != "Portfolio data can't be read: it keeps reporting an error." {
 		t.Fatalf("%+v", c)
 	}
 	// nothing depends on it any more: no outage, no recovery message
@@ -1015,7 +1019,7 @@ func TestPortfolioKinds_NamesMatchInhibitRows(t *testing.T) {
 func TestPortfolioKinds_ThaiTitles(t *testing.T) {
 	r := newRig(t, KindDrawdown, `{}`, func(c *PortfolioConfig) { c.Language = func() string { return "th" } })
 	c := mustOne(t, r.snapshot(noon, ddPf(8000, 8000, 10000, noon.Add(-time.Hour))))
-	if !strings.Contains(c.Title, "พอร์ตลดลง") || !strings.Contains(c.Title, "20.0%") {
-		t.Fatalf("%q", c.Title)
+	if want := "พอร์ตของคุณลดลงแรง 20.0% จากจุดสูงสุดใน 30 วันที่ผ่านมาครับ จาก 10,000 เหลือ 8,000 USD"; c.Title != want {
+		t.Fatalf("%q, want %q", c.Title, want)
 	}
 }

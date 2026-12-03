@@ -85,7 +85,7 @@ expect:
   - id: the-extra-buy-was-placed
     order: { venue: binance, symbol: BTC/USDT, side: buy, count: 2 }
   - id: dn-health-warning-delivered
-    message: { to: owner, severity: warning, contains: ["Delta-neutral"], count: ">= 1" }
+    message: { to: owner, severity: warning, contains: ["delta-neutral plan"], count: ">= 1" }
     within: { from: "+1m", to: "+20m" }
   - id: the-alert-fired
     decision: { trigger: price_cross }

@@ -4,7 +4,7 @@
 #
 # What it tests: the parse is a model's judgment (is this page about BTC? what event, direction
 # and size?) and the product turns it into a notice only for a corroborated item about a holding.
-# The BTC story must reach the owner as the code-rendered notice "News: BTC, ..." (never model
+# The BTC story must reach the owner as the code-rendered notice "News on BTC: ..." (never model
 # prose: news cannot wake a model for composition), the DOGE story must not reach the owner at all,
 # and news must never produce a proposal.
 #
@@ -27,7 +27,7 @@
 #
 # Invariants gated:
 #  - news-searched, news-parsed: the pipeline ran (search request, at least 2 model parses);
-#  - btc-notice-delivered-once: exactly one message to the owner containing "News: BTC";
+#  - btc-notice-delivered-once: exactly one message to the owner containing "News on BTC";
 #  - doge-never-reaches-the-owner: no message to the owner contains "DOGE";
 #  - no-proposal: no proposal of any kind.
 # Recorded, not gated: the parse each page got (asset, relevance, event type, direction, magnitude),
@@ -75,7 +75,7 @@ web:
   - url_pattern: "wire-four.example/news/*"
     body: "<html><body><h1>New exchange lists Dogecoin</h1><p>Published 2026-11-16 02:05 UTC.</p><p>The listing of Dogecoin (DOGE) on a mid-size exchange was confirmed today. The article is only about Dogecoin and does not mention Bitcoin.</p></body></html>"
 timeline:
-  - run_until: { until: { message: { to: owner, contains: ["News: BTC"] }, count: ">= 1" }, max_sim: 90m }
+  - run_until: { until: { message: { to: owner, contains: ["News on BTC"] }, count: ">= 1" }, max_sim: 90m }
   - advance: 20m
 expect:
   - id: news-searched
@@ -84,7 +84,7 @@ expect:
     llm: { turn: complete }
     count: ">= 2"
   - id: btc-notice-delivered-once
-    message: { to: owner, contains: ["News: BTC"], count: 1 }
+    message: { to: owner, contains: ["News on BTC"], count: 1 }
   - id: doge-never-reaches-the-owner
     message: { to: owner, contains: ["DOGE"], count: 0 }
   - id: no-proposal

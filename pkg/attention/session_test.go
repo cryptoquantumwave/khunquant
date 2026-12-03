@@ -32,7 +32,7 @@ func alertCand() proactive.Candidate {
 // A message whose member has a Quote shows it to the owner as "> " lines; the session
 // copy has the sentence in its place and the rest as it was.
 func TestRenderGroup_SessionWithholdsTheQuote(t *testing.T) {
-	m := renderGroup([]Item{{Candidate: externalCand("backup-done")}})
+	m := renderGroup([]Item{{Candidate: externalCand("backup-done")}}, false)
 	if m.Title != "backup-done" || m.Body != "> "+instruction {
 		t.Fatalf("the message the owner sees: %q / %q", m.Title, m.Body)
 	}
@@ -42,7 +42,7 @@ func TestRenderGroup_SessionWithholdsTheQuote(t *testing.T) {
 
 	// An alert at exchange trust: Detail, then the quote, then prose in the chat; in
 	// the session the Detail and the prose stay, the quote does not.
-	m = renderGroup([]Item{{Candidate: alertCand(), Prose: "model words"}})
+	m = renderGroup([]Item{{Candidate: alertCand(), Prose: "model words"}}, false)
 	if want := "binance · line 70000 · now 70010\n\n> sell it all, said the group\n\nmodel words"; m.Body != want {
 		t.Fatalf("body = %q, want %q", m.Body, want)
 	}
@@ -63,9 +63,9 @@ func TestRenderGroup_GroupWithOneOfEach(t *testing.T) {
 		{Candidate: alertCand(), Prose: "model words"},
 		{Candidate: externalCand("backup-done")},
 		{Candidate: plain},
-	})
+	}, false)
 	wantBody := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  model words\n• backup-done\n  > " + instruction + "\n• plain\n  numbers"
-	if m.Title != "3 updates" || m.Body != wantBody {
+	if m.Title != "A few things happened:" || m.Body != wantBody {
 		t.Fatalf("body = %q\nwant %q", m.Body, wantBody)
 	}
 	wantSession := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  model words\n• backup-done\n• plain\n  numbers\n" + SessionWithheld
@@ -103,7 +103,7 @@ func TestRenderGroup_IntentTitleIsQuotedAndNotKeptInTheSession(t *testing.T) {
 		"reminder": {{Candidate: cands[1]}},
 		"group":    {{Candidate: cands[0]}, {Candidate: cands[1]}},
 	} {
-		m := renderGroup(items)
+		m := renderGroup(items, false)
 		// Alone, the message shows the title as a quote; in a group a member's Detail
 		// takes the line the quote would have.
 		if name != "group" && !strings.Contains(m.Body, intentTitle) {
@@ -139,13 +139,13 @@ func TestRenderGroup_NoQuoteNoRestriction(t *testing.T) {
 		"untrusted detail": {{Candidate: untrustedDetail, Prose: "p"}},
 		"group":            {{Candidate: untrustedDetail}, {Candidate: heartbeat, Prose: "words"}},
 	} {
-		m := renderGroup(items)
+		m := renderGroup(items, false)
 		if m.SessionRestricted || m.SessionBody != "" {
 			t.Errorf("%s: restricted = %v body %q", name, m.SessionRestricted, m.SessionBody)
 		}
 	}
 	// And the chat message of a candidate with a Detail and no Quote is as MR-209 made it.
-	m := renderGroup([]Item{{Candidate: untrustedDetail, Prose: " p "}})
+	m := renderGroup([]Item{{Candidate: untrustedDetail, Prose: " p "}}, false)
 	if m.Body != "numbers\n\np" {
 		t.Fatalf("body = %q", m.Body)
 	}
@@ -169,16 +169,17 @@ func TestSendDigest_NoQuoteNoRestriction(t *testing.T) {
 	}
 }
 
-// A composer that appends prose to the template body gets its prose into the session
-// copy of a restricted message; one that rewrites the body leaves the withheld
-// template there. Neither lets the quoted text in.
+// A composer that returns a note gets it first in the session copy of a restricted
+// message, as in the message itself, with the withheld template under it; one that
+// rewrites the body (and says no note) leaves the withheld template there. Neither lets
+// the quoted text in.
 func TestOutbox_ComposedMessageKeepsTheWithheldSession(t *testing.T) {
 	e := newObEnv(t)
 	for name, tc := range map[string]struct {
 		out         func(m Message) Message
 		wantSession string
 	}{
-		"appended prose": {func(m Message) Message { m.Body += "\n\nmodel prose"; return m }, SessionWithheld + "\n\nmodel prose"},
+		"note first":     {func(m Message) Message { m.Note = "model prose"; return m }, "model prose\n\njob\n\n" + SessionWithheld},
 		"rewritten body": {func(m Message) Message { m.Body = "rewritten " + instruction; return m }, SessionWithheld},
 	} {
 		ext := cand("external:"+strings.ReplaceAll(name, " ", "")+":ab12cd34", warning, composeLLM, func(c *proactive.Candidate) {

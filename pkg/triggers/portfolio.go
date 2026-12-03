@@ -3,7 +3,6 @@ package triggers
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -572,8 +571,6 @@ func clamp01(v float64) float64 {
 }
 
 func pctOf(part, whole float64) float64 { return part / whole * 100 }
-
-func usd(v float64) string { return fmtNumber(math.Round(v*100)/100) + " USD" }
 
 func sortedKeys[V any](m map[string]V) []string {
 	ks := make([]string, 0, len(m))

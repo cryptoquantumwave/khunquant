@@ -18,12 +18,12 @@ const (
 	// composeProseRunes caps the prose a model turn may add to a message.
 	composeProseRunes = 600
 
-	// NoteLabel is the label every model-written note carries, on the same line as
-	// the note: model text reaches the owner only where it is marked as the
-	// model's, so it cannot pass for the alert's own text, a system line or a card.
-	// Alert messages are not localised (no language reaches the renderer), so
-	// there is one English label.
-	NoteLabel = "Assistant's note: "
+	// NoteLabelEN and NoteLabelTH are the label every model-written note carries, on the
+	// same line as the note, in the owner's language: model text reaches the owner only
+	// where it is marked as the model's, so it cannot pass for the alert's own text, a system
+	// line or a card. The note leads the message, so the label reads as its opening words.
+	NoteLabelEN = "From your assistant: "
+	NoteLabelTH = "ความเห็นจากผู้ช่วย: "
 
 	// maxForcedSkills and maxSkillNameRunes bound the skills a compose turn
 	// carries in full.
@@ -99,12 +99,13 @@ type ComposerStats struct {
 }
 
 // Composer is the attention outbox's Composer for groups that contain an
-// escalate decision. It asks one proactive turn to explain the group and adds the
-// answer, as prose, under the message the code rendered.
+// escalate decision. It asks one proactive turn to explain the group and hands the
+// answer back as a note (Message.Note), which the outbox puts first, with the sentences
+// the code rendered under it.
 //
 // What stays with the code: the title, the evidence, the severity, the dedup key,
 // the intervention ID and the decisions of the message. The model's text is
-// a note, nothing else: labelled "Assistant's note:" on the same line, validated
+// a note, nothing else: labelled "From your assistant:" (or its Thai form) on the same line, validated
 // as one plain paragraph and capped, and refused (not repaired) when it fails.
 //
 // Every way the turn can fail leaves the template message to be delivered, so
@@ -125,6 +126,11 @@ type ComposerStats struct {
 // One turn runs at a time: a second group waits for the first (and gives up if its
 // context ends first), whichever goroutine of the outbox it comes from.
 type Composer struct {
+	// Thai, when set, says whether the owner's profile asks for Thai, at the time a note is
+	// labelled: the label is Thai then. Nil means English. It must be cheap and do no I/O.
+	// Set it before the composer is used.
+	Thai func() bool
+
 	run TurnRunner
 	sem chan struct{}
 
@@ -196,13 +202,11 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		c.silent.Add(1)
 		return m, nil // the template stands; see the type comment
 	}
-	note := NoteLabel + prose // the label shares the line with the text
-	out := m                  // title, severity, key and the rest stay exactly as rendered
-	if strings.TrimSpace(m.Body) == "" {
-		out.Body = note
-	} else {
-		out.Body = m.Body + "\n\n" + note
-	}
+	// The note is handed back as Message.Note, labelled, with the title and body as
+	// rendered: the outbox puts it first and the code's sentences under it (see
+	// attention.LeadWithNote). The label shares the line with the text.
+	out := m
+	out.Note = c.label() + prose
 	c.composed.Add(1)
 	return out, nil
 }
@@ -286,4 +290,12 @@ func cleanNote(s string) (string, error) {
 		}
 	}
 	return s, nil
+}
+
+// label is the label of a note, in the owner's language.
+func (c *Composer) label() string {
+	if c.Thai != nil && c.Thai() {
+		return NoteLabelTH
+	}
+	return NoteLabelEN
 }

@@ -67,7 +67,7 @@ expect:
     count: 5
     within: { from: "+75m", to: "+120m" }
   - id: the-alert-was-delivered-once-as-the-template
-    message: { to: owner, severity: warning, contains: ["BTC moved -10.0%"] }
+    message: { to: owner, severity: warning, contains: ["BTC fell sharply, down 10.0% in the last hour"] }
     count: 1
     within: { from: "+75m", to: "+120m" }
   - id: the-loops-own-text-is-not-sent-to-the-owner

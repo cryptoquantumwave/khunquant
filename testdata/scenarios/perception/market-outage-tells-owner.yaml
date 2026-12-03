@@ -55,7 +55,7 @@ timeline:
   - run_until: "+70m"
 expect:
   - id: owner-is-told-the-market-source-is-quiet
-    message: { to: owner, contains: ["market"] }
+    message: { to: owner, contains: ["Market data"] }
     count: ">= 1"
     within: { from: "+1m", to: "+45m" }
   - id: the-fault-fired-on-the-ticker-reads

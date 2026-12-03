@@ -119,7 +119,8 @@ func TestEngine_EscalationAddsProseWhenTheTurnSucceeds(t *testing.T) {
 	c.Severity, c.Compose = proactive.SeverityWarning, proactive.ComposeLLM
 	p.eng.Emitter().Emit(candEvent(c))
 	waitFor(t, "the message", func() bool { return len(p.del.messages()) == 1 })
-	if m := p.del.messages()[0]; m.Title != "title esc" || m.Body != "Assistant's note: Funding flipped negative." {
+	// The model leads: its note first, then the code's headline, under it; no separate title.
+	if m := p.del.messages()[0]; m.Title != "" || m.Note != "" || m.Body != "From your assistant: Funding flipped negative.\n\ntitle esc" {
 		t.Fatalf("message = %+v", m)
 	}
 }

@@ -219,7 +219,7 @@ func TestExternalTrigger_ActiveHoursOneMessageToTheOwner(t *testing.T) {
 		t.Fatalf("the message took %s", el)
 	}
 	m := p.del.messages()[0]
-	if m.Title != "backup-done" || m.Body != "> NAS backup finished with 2 errors\n> see the log" ||
+	if m.Title != "backup-done sent you an alert." || m.Body != "> NAS backup finished with 2 errors\n> see the log" ||
 		m.Severity != proactive.SeverityNotice || m.Digest || m.Silent {
 		t.Fatalf("message = %+v", m)
 	}
@@ -332,14 +332,14 @@ func TestPriceAlert_TheNoteIsNotKeptInTheOwnersSession(t *testing.T) {
 
 	waitFor(t, "the delivery", func() bool { return len(sender.Sent()) == 1 })
 	chat := sender.Sent()[0].Content
-	if !strings.Contains(chat, "BTC/USDT crossed above 60000") || !strings.Contains(chat, "line 60000 · now 61000") ||
-		!strings.Contains(chat, "> "+note) {
+	if !strings.Contains(chat, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+		!strings.Contains(chat, "Your note (set with the alert):") || !strings.Contains(chat, "> "+note) {
 		t.Fatalf("the owner was sent %q", chat)
 	}
 	waitFor(t, "the session write", func() bool { return len(appender.Appends()) == 1 })
 	got := appender.Appends()[0].Content
-	if !strings.Contains(got, "BTC/USDT crossed above 60000") || !strings.Contains(got, "line 60000 · now 61000") ||
-		!strings.Contains(got, attention.SessionWithheld) {
+	if !strings.Contains(got, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+		!strings.Contains(got, "Your note (set with the alert):") || !strings.Contains(got, attention.SessionWithheld) {
 		t.Fatalf("session = %q", got)
 	}
 	for _, word := range strings.Fields(note) {
@@ -370,12 +370,12 @@ func TestExternalTrigger_TheTextIsNotKeptInTheOwnersSession(t *testing.T) {
 	p.eng.Emitter().Emit(externalEvent("backup-done", text, "warning", noon))
 
 	waitFor(t, "the delivery", func() bool { return len(sender.Sent()) == 1 })
-	if got := sender.Sent()[0].Content; got != "backup-done\n\n> "+text {
+	if got := sender.Sent()[0].Content; got != "backup-done sent you an alert.\n\n> "+text {
 		t.Fatalf("the owner was sent %q", got)
 	}
 	waitFor(t, "the session write", func() bool { return len(appender.Appends()) == 1 })
 	got := appender.Appends()[0].Content
-	if !strings.Contains(got, "backup-done") || !strings.Contains(got, attention.SessionWithheld) {
+	if !strings.Contains(got, "backup-done sent you an alert.") || !strings.Contains(got, attention.SessionWithheld) {
 		t.Fatalf("session = %q", got)
 	}
 	for _, word := range strings.Fields(text) {

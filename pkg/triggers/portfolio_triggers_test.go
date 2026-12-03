@@ -193,6 +193,60 @@ func TestMoveVsVol_ProtectiveAt15Pct10Weight(t *testing.T) {
 	}
 }
 
+// TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove: a holding of 19% that falls 55% is
+// 9.5% of the portfolio afterwards; it is judged on the 19% it was, so it is a protective
+// Critical. The same move in a 2% holding is not. A rise is judged by the same rule: a
+// 55% rise in a 19% holding is protective today (the rule takes the size of the move, up
+// or down) and stays so; the larger of the two weights is the current one then.
+func TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove(t *testing.T) {
+	flat := func(int) float64 { return 100 }
+	for _, tc := range []struct {
+		name      string
+		qty, cash float64 // at 100: weight = qty*100/(qty*100+cash)
+		move      float64
+		wantSev   proactive.Severity
+		protect   bool
+		title     string // a substring
+	}{
+		{"19% holding, -55% in 1h", 190, 81000, 0.45, proactive.SeverityCritical, true, "BTC moved -55.0% in 1h (9.5% of the portfolio now, 19.0% before the move)"},
+		{"2% holding, -55% in 1h", 20, 98000, 0.45, proactive.SeverityWarning, false, "BTC moved -55.0% in 1h (0.9% of the portfolio now, 2.0% before the move)"},
+		{"19% holding, +55% in 1h", 190, 81000, 1.55, proactive.SeverityCritical, true, "BTC moved +55.0% in 1h (26.7% of the portfolio)"},
+		{"2% holding, +55% in 1h", 20, 98000, 1.55, proactive.SeverityWarning, false, "BTC moved +55.0% in 1h (3.1% of the portfolio)"},
+		{"9.5% before a -55% fall", 95, 90000, 0.45, proactive.SeverityWarning, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holds := []hold{{"BTC", "crypto", tc.qty}}
+			r := newRig(t, KindMoveVsVol, `{}`, nil)
+			start := noon.Add(-time.Duration(warmSteps) * snapEvery)
+			last := warm(r, start, warmSteps, tc.cash, holds, func(k int) map[string]float64 { return map[string]float64{"BTC": flat(k)} })
+			c := mustOne(t, r.snapshot(last.Add(snapEvery), pfOf(tc.cash, map[string]float64{"BTC": 100 * tc.move}, holds...)))
+			if c.Severity != tc.wantSev || c.Protective != tc.protect {
+				t.Fatalf("sev=%s protective=%v; %+v", c.Severity, c.Protective, c)
+			}
+			if tc.protect && (c.Compose != proactive.ComposeTemplate || c.Detail == "") {
+				t.Fatalf("a protective alert is a template with its evidence: %+v", c)
+			}
+			if tc.title != "" && !strings.Contains(c.Title, tc.title) {
+				t.Fatalf("title %q does not contain %q", c.Title, tc.title)
+			}
+		})
+	}
+}
+
+func TestWeightBeforeMove(t *testing.T) {
+	if got := weightBeforeMove(30870, -0.55, 324208); got < 0.1895 || got > 0.1897 {
+		t.Fatalf("19%% holding after a 55%% fall: %v", got)
+	}
+	for _, ret := range []float64{-1, -1.5, math.NaN(), math.Inf(1)} {
+		if got := weightBeforeMove(100, ret, 1000); got != 0 {
+			t.Fatalf("ret %v gives %v, want 0 (fall back to the current weight)", ret, got)
+		}
+	}
+	if got := weightBeforeMove(math.NaN(), -0.5, 1000); got != 0 {
+		t.Fatalf("a NaN value gives %v", got)
+	}
+}
+
 // TestMoveVsVol_ProtectiveKeyDiffersFromWarning: the tier-3 Warning and the protective
 // Critical that follows it on the same move (an equity: tier 3 from 9%, protective
 // from 15%) carry different dedup keys, so an exact

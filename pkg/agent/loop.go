@@ -1923,6 +1923,18 @@ func (al *AgentLoop) runLLMIteration(
 			})
 		}
 
+		// A job that named a kind to give way to (the heartbeat sweep, to a compose
+		// turn) stands down here: the previous call has returned and its tool results
+		// are in the transcript, and the next call has not been sent, so nothing is
+		// cut mid-response and no tool call is left without its result. The scheduler
+		// never interrupts a running job; this is the only point it is asked to.
+		if iteration > 1 && cognition.ShouldYield(ctx) {
+			logger.InfoCF("agent", "Turn yields the model to a waiting job", map[string]any{
+				"agent_id": agent.ID, "iteration": iteration, "session_key": opts.SessionKey,
+			})
+			return "", iteration - 1, false, cognition.ErrYielded
+		}
+
 		// Inject ephemeral steering messages (nudge) into context only — not saved to session.
 		if len(ephemeralMessages) > 0 {
 			for _, pm := range ephemeralMessages {

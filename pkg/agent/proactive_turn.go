@@ -355,6 +355,15 @@ func (al *AgentLoop) runProactiveTurn(
 	}
 
 	res.FinalText = final
+	if len(collector.Decisions()) == 0 {
+		// Free text that is a model's own markup is not a notice. The loop already
+		// fails such a reply; this is the second lock on the same door.
+		if tok := proactive.MarkupToken(final); tok != "" {
+			logger.WarnCF("agent", "Proactive turn ended in chat-template markup; nothing to deliver",
+				map[string]any{"token": tok, "text_len": len(final)})
+			return res, fmt.Errorf("proactive turn: %w", errMalformedModelOutput)
+		}
+	}
 	res.Decisions, res.ContractViolated = settleDecisions(collector, final)
 	if res.Decisions == nil {
 		// Out of iterations with nothing declared: no decision to act on.

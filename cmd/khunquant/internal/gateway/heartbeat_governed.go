@@ -241,6 +241,9 @@ func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why stri
 	}
 
 	text := strings.TrimSpace(d.Text)
+	if tok := proactive.MarkupToken(text + "\n" + d.Question); tok != "" {
+		return attention.Item{}, false, "text contains model markup (" + tok + ")"
+	}
 	question := ""
 	if d.Kind == proactive.DecideAsk {
 		question = strings.TrimSpace(d.Question)

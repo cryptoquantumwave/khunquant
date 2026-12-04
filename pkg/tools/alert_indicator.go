@@ -49,7 +49,7 @@ func (t *SetIndicatorAlertTool) Parameters() map[string]any {
 			"period":           map[string]any{"type": "integer", "description": "Lookback period for SMA/EMA/RSI (e.g. 9, 20, 50, 200, 350). Ignored for MACD (uses 12/26/9). Defaults: SMA=20, EMA=20, RSI=14."},
 			"condition":        map[string]any{"type": "string", "enum": []string{"above", "below"}, "description": "Fire when indicator is above or below threshold."},
 			"threshold":        map[string]any{"type": "number", "description": "Indicator value threshold."},
-			"message":          map[string]any{"type": "string", "description": "Custom alert message."},
+			"message":          map[string]any{"type": "string", "description": "A note the owner asked to have shown with the alert. Leave it empty unless the owner asked for a specific note; then pass their words. Never write a prediction or a market observation here: it is shown at fire time labelled as the note set with the alert, long after it was written."},
 			"channel":          map[string]any{"type": "string", "description": "Optional: target notification channel (e.g. line, telegram). Defaults to the current channel."},
 			"chat_id":          map[string]any{"type": "string", "description": "Optional: target chat/user ID for the notification. Required when specifying a custom channel."},
 			"recurring":        map[string]any{"type": "boolean", "description": "If true, keep alert active after firing."},

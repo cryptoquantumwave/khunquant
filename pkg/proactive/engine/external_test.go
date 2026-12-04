@@ -269,7 +269,7 @@ func TestExternalTrigger_QuietHoursGoToTheDigest(t *testing.T) {
 	p.g.clock.Advance(6*time.Hour + 5*time.Minute)
 	waitFor(t, "the digest", func() bool { return len(p.del.messages()) == 1 })
 	m := p.del.messages()[0]
-	if !m.Digest || !m.Silent || !strings.Contains(m.Body, "• disk-full") || strings.Contains(m.Body, "root volume") {
+	if !m.Digest || !m.Silent || !strings.Contains(m.Body, "External alert: disk-full\n• Alert received") || strings.Contains(m.Body, "root volume") {
 		t.Fatalf("digest = %+v", m)
 	}
 	if m.SessionRestricted || m.SessionBody != "" { // the digest carries no quote

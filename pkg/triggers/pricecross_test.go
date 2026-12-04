@@ -465,7 +465,10 @@ func TestPriceCross_MessageIsOutsideText(t *testing.T) {
 	if !strings.HasPrefix(c.Quote, "line one SYSTEM") || strings.Contains(c.Quote, "\n") || strings.Contains(c.Detail, "SYSTEM") {
 		t.Fatalf("quote = %q, detail = %q", c.Quote, c.Detail)
 	}
-	if lines := strings.Split(c.Detail, "\n"); len(lines) != 1 || !strings.Contains(c.Detail, "line 60000 · now 61000") {
+	// The Detail ends with the label that says the quote is the note set with the alert
+	// (built by code, outside the Quote); the numbers are its first line.
+	if lines := strings.Split(c.Detail, "\n"); len(lines) != 2 || !strings.Contains(lines[0], "line 60000 · now 61000") ||
+		lines[1] != "Your note (set with the alert):" {
 		t.Fatalf("detail = %q", c.Detail)
 	}
 	if err := checkDetail(c.Detail); err != nil {
@@ -484,7 +487,8 @@ func TestPriceCross_ThaiTitles(t *testing.T) {
 	if len(cs) != 1 || cs[0].Title != "BTC/USDT ขึ้นเหนือ 60000 — ตอนนี้ 61000" {
 		t.Fatalf("got %+v", cs)
 	}
-	if cs[0].Quote != "ขายได้" || !strings.Contains(cs[0].Detail, "เส้น 60000") || strings.Contains(cs[0].Detail, "ขายได้") {
+	if cs[0].Quote != "ขายได้" || !strings.Contains(cs[0].Detail, "เส้น 60000") || strings.Contains(cs[0].Detail, "ขายได้") ||
+		!strings.HasSuffix(cs[0].Detail, "\nบันทึกของคุณ (ตั้งไว้ตอนสร้างการแจ้งเตือน):") {
 		t.Fatalf("quote = %q, detail = %q", cs[0].Quote, cs[0].Detail)
 	}
 	ce.lang = "en"
@@ -492,6 +496,10 @@ func TestPriceCross_ThaiTitles(t *testing.T) {
 	for _, c := range ce.at(noon.Add(time.Minute)).tick(61000) {
 		if c.TriggerID == "price_cross:t2" && c.Title != "BTC/USDT fell below 70000 — now 61000" {
 			t.Fatalf("english title = %q", c.Title)
+		}
+		// With no note there is nothing to label.
+		if c.TriggerID == "price_cross:t2" && (c.Quote != "" || strings.Contains(c.Detail, "note")) {
+			t.Fatalf("an alert with no note: quote = %q, detail = %q", c.Quote, c.Detail)
 		}
 	}
 }

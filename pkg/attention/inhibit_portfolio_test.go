@@ -58,6 +58,16 @@ func TestInhibit_PortfolioTriggerKeys(t *testing.T) {
 	expect(t, e.decide(cand("move_vs_vol:SOL:24h:tier1", notice, onSubject("SOL"), asset("SOL"))),
 		proactive.DispDrop, inhibitedBy("drawdown:portfolio:day:tier2"))
 
+	// The live case: a drawdown message is active, a 55% crash in a 19% holding arrives as
+	// a protective Critical and is delivered; the same move without the flag is dropped
+	// (inhibited_by drawdown), which is what used to happen to it.
+	e = newEnv(t)
+	e.send(cand("drawdown:portfolio:peak:tier1", warning, onSubject("portfolio")))
+	expect(t, e.decide(cand("move_vs_vol:BTC:1h:tier4", critical, protective, onSubject("BTC"), asset("BTC"))),
+		proactive.DispNotify, ReasonProtective)
+	expect(t, e.decide(cand("move_vs_vol:BTC:1h:tier3", warning, onSubject("BTC"), asset("BTC"))),
+		proactive.DispDrop, inhibitedBy("drawdown:portfolio:peak:tier1"))
+
 	// The re-base notice shares the kind but is not the drawdown inhibitor's prefix.
 	e = newEnv(t)
 	e.send(cand("drawdown:rebase:2026-03-10", notice, onSubject("portfolio")))

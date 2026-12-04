@@ -268,7 +268,9 @@ func (t *moveVsVol) oneHourTol() time.Duration {
 // Per asset the larger of the 1-hour and 24-hour tiers is judged, escalate-only inside
 // 24 hours. A protective Critical is a template message, for a move of
 // protective_move_pct or more in a holding of protective_weight_pct or more of the
-// portfolio.
+// portfolio. The holding's weight is the larger of its weight now and its weight before
+// the move (see weightBeforeMove): a crash shrinks the holding, so judging it on its
+// post-move size would make the biggest crashes the least protective.
 func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Diff, st *State) ([]proactive.Candidate, error) {
 	pf, ok := t.cfg.snapshotOf(v, d)
 	if !ok {
@@ -311,7 +313,11 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 			continue
 		}
 		weight := h.value / pf.TotalUSD
-		protective := hit.tier >= 3 && math.Abs(hit.ret)*100 >= t.p.ProtectiveMovePct && weight*100 >= t.p.ProtectiveWeightPct
+		before := weightBeforeMove(h.value, hit.ret, pf.TotalUSD)
+		// A holding is judged on the larger of its size before the move and now: a crash
+		// shrinks the holding, so its weight after the move understates what was at stake.
+		judged := math.Max(weight, before)
+		protective := hit.tier >= 3 && math.Abs(hit.ret)*100 >= t.p.ProtectiveMovePct && judged*100 >= t.p.ProtectiveWeightPct
 		rank := hit.tier
 		if protective {
 			rank = moveProtectiveRank
@@ -320,7 +326,7 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 			continue
 		}
 		s.L[h.name] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
-		out = append(out, t.candidate(h, hit, price, weight, protective, MinInputTrust(d, pf.Trust), v.Now()))
+		out = append(out, t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now()))
 		stats.MoveFired.Add(1)
 	}
 	for k := range s.A {
@@ -377,19 +383,47 @@ func (t *moveVsVol) best(a *moveAsset, at time.Time, price float64, class string
 	return best, found
 }
 
-func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, protective bool, trust proactive.Trust, at time.Time) proactive.Candidate {
+// weightBeforeMove is the holding's share of the portfolio at the reference price of the
+// hit, the rest of the portfolio being as it is now: its value then is value/(1+ret) and
+// the total then is total - value + that. It returns 0 when the return makes no sense
+// (1+ret <= 0, not finite) or the totals do not, so the caller falls back to the current
+// weight.
+func weightBeforeMove(value, ret, total float64) float64 {
+	r := 1 + ret
+	if !finite(ret) || !finite(value) || !finite(total) || r <= 0 {
+		return 0
+	}
+	pre := value / r
+	tot := total - value + pre
+	if !finite(pre) || !finite(tot) || tot <= 0 {
+		return 0
+	}
+	return pre / tot
+}
+
+func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before float64, protective bool, trust proactive.Trust, at time.Time) proactive.Candidate {
 	thai := t.cfg.isThai()
 	sign := "+"
 	if hit.ret < 0 {
 		sign = "-"
 	}
 	mv := sign + pct1(math.Abs(hit.ret)*100)
+	judged := math.Max(weight, before)
+	// The title shows the weight now; when the holding was larger before the move (a fall)
+	// it shows that too, so a crash in a 19% holding does not read as a 9.5% one.
+	showBefore := before*100 >= weight*100+0.05
 	asset := cleanKeyToken(h.name)
 	var title string
 	if thai {
 		title = asset + " เคลื่อนไหว " + mv + " ใน " + hit.window + " (น้ำหนักในพอร์ต " + pct1(weight*100) + ")"
+		if showBefore {
+			title = asset + " เคลื่อนไหว " + mv + " ใน " + hit.window + " (น้ำหนักในพอร์ต " + pct1(weight*100) + " ตอนนี้, " + pct1(before*100) + " ก่อนเคลื่อนไหว)"
+		}
 	} else {
 		title = asset + " moved " + mv + " in " + hit.window + " (" + pct1(weight*100) + " of the portfolio)"
+		if showBefore {
+			title = asset + " moved " + mv + " in " + hit.window + " (" + pct1(weight*100) + " of the portfolio now, " + pct1(before*100) + " before the move)"
+		}
 	}
 	if hit.sigmaW > 0 {
 		mult := math.Abs(hit.ret) / hit.sigmaW
@@ -407,6 +441,9 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, p
 		"asset": asset, "class": h.class, "window": hit.window, "return_pct": hit.ret * 100, "tier": hit.tier,
 		"weight_pct": weight * 100, "value_usd": h.value, "price_usd": price, "reference_usd": hit.refP,
 		"reference_age_minutes": int(at.Sub(hit.refTime) / time.Minute), "floor_pct": t.floorPct(h.class), "k": t.p.K,
+	}
+	if before > 0 {
+		ev["weight_before_pct"] = before * 100
 	}
 	if b := baseAssetOf(h.name); b != "" {
 		ev["base_asset"] = b
@@ -432,7 +469,7 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, p
 		c.Severity, c.Protective, c.Compose, c.Salience = proactive.SeverityCritical, true, proactive.ComposeTemplate, math.Max(c.Salience, 0.9)
 	case hit.tier >= 2:
 		c.Severity = proactive.SeverityWarning
-		if weight*100 >= t.p.ProtectiveWeightPct {
+		if judged*100 >= t.p.ProtectiveWeightPct {
 			c.Compose = proactive.ComposeLLM
 		}
 	default:

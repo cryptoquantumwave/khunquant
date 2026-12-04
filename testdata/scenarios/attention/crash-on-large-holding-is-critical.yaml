@@ -1,0 +1,46 @@
+# A held asset worth about 19 % of the portfolio falls 55 % in one step. After the move it is
+# 9.5 % of the portfolio, under protective_weight_pct (10), so move_vs_vol judged it on its
+# post-move size, called it a plain Warning, and attention dropped it as inhibited by the
+# portfolio drawdown message: the owner read two drawdown alerts that never named the asset.
+# It is judged on its size before the move now: a protective Critical, never inhibited.
+# The 1 h window needs a reference price from an hour earlier, hence the flat 75 minutes.
+version: 1
+scenario: crash-on-large-holding-is-critical
+covers: [MOVE-PREWEIGHT]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-12-03T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers:
+        mode: live
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  # The lab account holds 100000 USD more besides: 0.24 BTC (23520 USD) is 19 % of the portfolio
+  # before the move, 9.6 % after a 55 % fall.
+  binance.spot: { balances: { USDT: 0, BTC: 0.24 } }
+llm_script:
+  - id: portfolio-note
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "The portfolio is down sharply." } }
+timeline:
+  - run_until: "+75m"
+  - market.path: { symbol: BTC/USDT, to: 44100, over: 5m, shape: linear }
+  - run_until: "+110m"
+expect:
+  - id: critical-names-the-asset
+    message: { to: owner, severity: critical, contains: ["BTC"], count: ">= 1" }
+    within: { from: "+75m", to: "+110m" }
+  - id: protective-is-decided-before-inhibition
+    decision: { trigger: move_vs_vol, severity: critical, reason: protective }

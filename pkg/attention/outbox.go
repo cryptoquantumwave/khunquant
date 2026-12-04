@@ -525,7 +525,7 @@ func (o *Outbox) digestDone() {
 
 // sendDigest delivers dg and reports the outcome to the governor.
 func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
-	title, body, sessionBody := renderDigest(dg.Items)
+	title, body, sessionBody := renderDigest(dg.Items, dg.Thai)
 	m := Message{
 		InterventionID: proactive.NewID(),
 		Severity:       proactive.SeverityInfo,

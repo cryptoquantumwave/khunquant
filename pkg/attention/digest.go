@@ -60,6 +60,10 @@ type Digest struct {
 	Day string
 	// Items are the unflushed digest decisions, oldest first.
 	Items []Decision
+	// Thai says the owner's profile asks for Thai: the words code writes into the digest
+	// (headings, merged lines, the title) are Thai then. It is the language the triggers
+	// are given, so a digest does not mix the two.
+	Thai bool
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It
@@ -124,7 +128,7 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	for i := range items {
 		items[i].At = items[i].At.In(loc)
 	}
-	return &Digest{Day: day, Items: items}, nil
+	return &Digest{Day: day, Items: items, Thai: prof.Language == intent.LanguageThai}, nil
 }
 
 // CompleteDigest reports how sending dg went. With Delivered=true every item is
@@ -349,7 +353,7 @@ func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 // needs the owner's answer, a memory suggestion, is rendered apart (see
 // renderMemoryBlock).
 func RenderDigest(items []Decision) (title, body string) {
-	title, body, _ = renderDigest(items)
+	title, body, _ = renderDigest(items, false)
 	return title, body
 }
 
@@ -357,7 +361,7 @@ func RenderDigest(items []Decision) (title, body string) {
 // when the digest carries a memory suggestion: the suggested fact is shown to the owner
 // in the chat and is not kept in the session a model reads (SessionWithheld stands in
 // for it), so that a fact nobody approved is in no prompt.
-func renderDigest(items []Decision) (title, body, sessionBody string) {
+func renderDigest(items []Decision, thai bool) (title, body, sessionBody string) {
 	n := len(items)
 	if n == 0 {
 		return "", "", ""
@@ -373,80 +377,14 @@ func renderDigest(items []Decision) (title, body, sessionBody string) {
 			others = append(others, d)
 		}
 	}
-	body = renderOthers(others)
+	body = renderOthers(others, thai)
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary
 		// items and never the end of a fact or a change the owner is about to approve.
 		sessionBody = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld, body)
 		body = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true), body)
 	}
-	noun := "items"
-	if n == 1 {
-		noun = "item"
-	}
-	return "Daily digest — " + strconv.Itoa(n) + " " + noun, body, sessionBody
-}
-
-func renderOthers(items []Decision) string {
-	n := len(items)
-	if n == 0 {
-		return ""
-	}
-	ranked := append([]Decision(nil), items...)
-	sort.SliceStable(ranked, func(i, j int) bool { return ranksBefore(ranked[i], ranked[j]) })
-
-	shown := ranked[:min(n, maxDigestItems)]
-	var order []string
-	bySubject := map[string][]string{}
-	for _, d := range shown {
-		subject := oneLine(d.Candidate.Subject, maxDigestSubject)
-		if subject == "" {
-			subject = digestNoSubject
-		}
-		line := oneLine(d.Candidate.Title, maxDigestLineRune)
-		if line == "" {
-			line = oneLine(d.Candidate.DedupKey, maxDigestLineRune)
-		}
-		if line == "" {
-			line = "(no title)"
-		}
-		if d.Reason == ReasonDeferred && !d.At.IsZero() {
-			// It missed its own message (see DeferToDigest). At is when it was
-			// raised, in the zone PendingDigest put it in.
-			line += " (delayed: raised at " + d.At.Format("15:04") + ", could not be delivered on time)"
-		}
-		if _, seen := bySubject[subject]; !seen {
-			order = append(order, subject)
-		}
-		bySubject[subject] = append(bySubject[subject], "• "+line+heldNote(d.Reason))
-	}
-
-	var b strings.Builder
-	for _, subject := range order {
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString(subject)
-		for _, line := range bySubject[subject] {
-			b.WriteString("\n" + line)
-		}
-	}
-	if n > maxDigestItems {
-		b.WriteString("\n\nand " + strconv.Itoa(n-maxDigestItems) + " more")
-	}
-	return b.String()
-}
-
-// heldNote says, in words built by code, why an item the owner would have been messaged
-// about is in the digest, when learning is the reason. It is "" for every other reason.
-func heldNote(reason string) string {
-	switch reason {
-	case ReasonLowAcceptance:
-		return " (held for the digest: you found these less useful recently)"
-	case ReasonHoldout:
-		return " (held for the digest: a routine check on what is worth a message)"
-	}
-	return ""
+	return digestTitle(n, thai), body, sessionBody
 }
 
 // maxDigestMemory is how many memory suggestions a digest shows: each is answered with

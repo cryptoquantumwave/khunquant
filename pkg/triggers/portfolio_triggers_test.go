@@ -118,7 +118,7 @@ func TestMoveVsVol_FloorOnlyUntilEnoughSamples(t *testing.T) {
 	last := warm(r, start, steps, 20000, holds, func(k int) map[string]float64 { return map[string]float64{"COIN": coin(k)} })
 	cs := r.snapshot(last.Add(snapEvery), pfOf(20000, map[string]float64{"COIN": coin(steps-1) * 1.06}, holds...))
 	c := mustOne(t, cs)
-	if c.Severity != proactive.SeverityNotice || !strings.HasSuffix(c.DedupKey, "1h:tier1") {
+	if c.Severity != proactive.SeverityNotice || !strings.HasSuffix(c.DedupKey, "1h:up:tier1") {
 		t.Fatalf("%+v", c)
 	}
 	if r.stats.MoveFloorOnly.Load() == 0 {
@@ -265,7 +265,7 @@ func TestMoveVsVol_ProtectiveKeyDiffersFromWarning(t *testing.T) {
 	if warn.Severity != proactive.SeverityWarning || warn.Protective || crit.Severity != proactive.SeverityCritical || !crit.Protective {
 		t.Fatalf("warn %+v crit %+v", warn, crit)
 	}
-	if warn.DedupKey != MoveKey("COIN", "1h", 3) || crit.DedupKey != MoveKey("COIN", "1h", moveProtectiveRank) {
+	if warn.DedupKey != MoveKey("COIN", "1h", "up", 3) || crit.DedupKey != MoveKey("COIN", "1h", "up", moveProtectiveRank) {
 		t.Fatalf("keys: warning %q critical %q", warn.DedupKey, crit.DedupKey)
 	}
 	if warn.DedupKey == crit.DedupKey || strings.HasPrefix(crit.DedupKey, warn.DedupKey) || strings.HasPrefix(warn.DedupKey, crit.DedupKey) {
@@ -287,7 +287,8 @@ func TestMoveVsVol_TiersEscalateOnly(t *testing.T) {
 			fired = append(fired, fmt.Sprintf("%.1f:%s", p, c.DedupKey[strings.LastIndex(c.DedupKey, ":")+1:]))
 		}
 	}
-	want := "105.5:tier1 111.0:tier2 116.0:tier3"
+	// The last price is a fall after a rise: a new event in the other direction.
+	want := "105.5:tier1 111.0:tier2 116.0:tier3 100.0:tier1"
 	if got := strings.Join(fired, " "); got != want {
 		t.Fatalf("fired %q, want %q", got, want)
 	}

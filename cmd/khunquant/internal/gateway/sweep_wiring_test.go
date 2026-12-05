@@ -321,8 +321,8 @@ func TestSweepTopicSubject_RealKeyFormatsOfAllTenKinds(t *testing.T) {
 		key, logAsset string
 		asset, plan   string
 	}{
-		triggers.KindMoveVsVol:            {triggers.MoveKey("BTC", "1h", 1), "BTC", "BTC", ""},
-		triggers.KindMoveVsVol + "/key":   {triggers.MoveKey("AAPL", "1h", 2), "", "AAPL", ""},
+		triggers.KindMoveVsVol:            {triggers.MoveKey("BTC", "1h", "up", 1), "BTC", "BTC", ""},
+		triggers.KindMoveVsVol + "/key":   {triggers.MoveKey("AAPL", "1h", "down", 2), "", "AAPL", ""},
 		triggers.KindPriceCross:           {triggers.PriceCrossKey("binance", "BTC/USDT", "above", "70000"), "BTC", "BTC", ""},
 		triggers.KindPriceCross + "/key":  {triggers.PriceCrossKey("binance", "SOL/USDT", "below", "100"), "", "SOL", ""},
 		triggers.KindIndicatorCross:       {triggers.IndicatorCrossKey("binance", "ETH/USDT", "1h", "rsi", 14, "above", "70"), "", "ETH", ""},

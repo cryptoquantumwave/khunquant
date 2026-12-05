@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,8 +85,14 @@ type Message struct {
 	InterventionID string
 	// Severity is the highest in the group; Info for a digest.
 	Severity proactive.Severity
-	Title    string
-	Body     string
+	// Title is the headline sentence, written by code. It is empty when the model leads
+	// the message (see LeadWithNote): the headline then follows the note, in Body.
+	Title string
+	Body  string
+	// Note is the model's note, with its label, that a Composer asks to be put first. A
+	// Composer sets it and leaves Title and Body as the template had them; the outbox
+	// lays the message out (LeadWithNote) and clears it, so a Deliverer never sees one.
+	Note string
 	// DedupKey is the audit identity of the message.
 	DedupKey string
 	// Silent asks the channel not to buzz the owner (the digest).
@@ -145,6 +150,12 @@ var _ Gate = (*Governor)(nil)
 // m.Decisions, and returns the message to send in its place. The outbox keeps
 // the intervention ID and the decisions of m whatever the result says.
 //
+// A Composer that has words of its own to add sets Message.Note and leaves the rest as
+// m had it: the outbox then puts the note first and the code's sentences under it
+// (LeadWithNote), and keeps the session copy of a restricted message in the same order.
+// A Composer that returns anything else in Body replaces the body; the session copy then
+// stays the template's.
+//
 // The Composer is never consulted for a message that has a protective Critical
 // among its decisions, even though attention decides such a candidate "escalate"
 // when it asks for composition: that message is delivered with the template
@@ -164,6 +175,11 @@ type Outbox struct {
 	// Composer is the optional LLM composer for escalate groups; see Composer.
 	// Set it before Run and Submit are first used.
 	Composer Composer
+	// Thai, when set, says whether the owner's profile asks for Thai: the words code
+	// writes around a group of items (its lead line) are Thai then. The triggers word
+	// their own titles. Nil means English. It must be cheap and do no I/O. Set it before
+	// Run and Submit are first used.
+	Thai func() bool
 
 	g      Gate
 	d      Deliverer
@@ -430,7 +446,7 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) 
 		// alert must not wait on a model call. It goes out as the template, once.
 		compose = compose && !isProtectiveCritical(b.dec.Candidate)
 	}
-	m := renderGroup(items)
+	m := renderGroup(items, o.thai())
 	m.InterventionID = proactive.NewID()
 	m.Decisions = decs
 
@@ -441,14 +457,17 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) 
 		} else {
 			composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
 			composed.Digest = false
-			// The session copy of a restricted message keeps its withheld form; the
-			// composer's prose is added to it only when it is, as it is meant to be,
-			// text appended to the template body (a composer that rewrote anything
-			// else leaves the session with the template alone).
+			// The session copy of a restricted message keeps its withheld form: it is the
+			// template's, with the note put first as in the message itself. A composer
+			// that rewrote the body (it left no Note) leaves the session with the
+			// template alone.
 			composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
-			if m.SessionRestricted && strings.HasPrefix(composed.Body, m.Body) {
-				composed.SessionBody = m.SessionBody + composed.Body[len(m.Body):]
+			if note := strings.TrimSpace(composed.Note); note != "" {
+				// The note leads and the code's sentences follow it: the facts are the
+				// template's, whatever else the composer did to the message.
+				composed = LeadWithNote(m, note)
 			}
+			composed.Note = ""
 			m = composed
 			composedOK = true
 		}
@@ -555,17 +574,23 @@ func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
 }
 
 // renderGroup renders ranked items as one message. One item keeps its own
-// title, Detail, Quote (as "> " lines) and prose; several get a headline with the
-// count and one line per item (its first Detail line, or when it has none the first
-// line of its Quote, and a prose, when present, follow its line, indented). Severity
-// is the highest in the group. Every title is reduced to a single clean line here, so
-// a newline in one cannot pass for another item.
+// title, Detail, Quote (as "> " lines) and prose; several get a lead line
+// ("A few things happened:", in the owner's language) and one line per item (its first
+// Detail line, or when it has none the first line of its Quote, and a prose, when
+// present, follow its line, indented). Severity is the highest in the group. Every title
+// is reduced to a single clean line here, so a newline in one cannot pass for another
+// item.
+//
+// An item's own Prose is text that continues its title (the heartbeat's model message is
+// its first line as the title and the rest as the prose), so it stays after them. The
+// model's note on a group of code-written items is another thing: the Composer returns
+// it in Message.Note and LeadWithNote puts it first.
 //
 // The Quote is text from outside, shown to the owner here and not kept in the
 // session the model reads: when any member has one, the message also carries the
 // session form of its body, in which the quoted lines are replaced by one
 // SessionWithheld sentence. A message with no Quote is not restricted at all.
-func renderGroup(items []Item) Message {
+func renderGroup(items []Item, thai bool) Message {
 	m := Message{}
 	for _, it := range items {
 		m.Severity = max(m.Severity, it.Candidate.Severity)
@@ -586,7 +611,7 @@ func renderGroup(items []Item) Message {
 		}
 		return m
 	}
-	m.Title = strconv.Itoa(len(items)) + " updates"
+	m.Title = groupLead(thai)
 	var b, sb strings.Builder
 	for i, it := range items {
 		if i > 0 {
@@ -613,6 +638,40 @@ func renderGroup(items []Item) Message {
 	}
 	return m
 }
+
+// groupLead is the line that opens a message of several items.
+func groupLead(thai bool) string {
+	if thai {
+		return "มีความเคลื่อนไหวหลายเรื่องครับ:"
+	}
+	return "A few things happened:"
+}
+
+// LeadWithNote lays a message out with the model's note first and the code's sentences
+// (the title, then the rest) under it, so that it reads as the assistant writing with the
+// facts attached. The title moves into the body and Title is left empty: a Deliverer
+// writes the title above the body, and the note must come before it. The session copy of
+// a restricted message gets the same order, from its own body (the one that withholds the
+// quote), so the quote is withheld from it still.
+//
+// Nothing of the template changes but its order: every figure is still the code's.
+func LeadWithNote(m Message, note string) Message {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return m
+	}
+	out := m
+	out.Note = ""
+	out.Body = joinBlocks(note, m.Title, m.Body)
+	if m.SessionRestricted {
+		out.SessionBody = joinBlocks(note, m.Title, m.SessionBody)
+	}
+	out.Title = ""
+	return out
+}
+
+// thai reports whether the owner's profile asks for Thai.
+func (o *Outbox) thai() bool { return o.Thai != nil && o.Thai() }
 
 // quoteLines cleans a candidate's Quote into at most max "> " lines, each cut at
 // maxDetailLineRunes. The trigger has cleaned it already; it is text from outside, so

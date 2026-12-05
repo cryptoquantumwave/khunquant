@@ -5,7 +5,7 @@
 # sentence into a set_price_alert call (provider, symbol, condition, threshold); the perception
 # source then judges the line, and the alert is a code-rendered notice. A price alert is a template
 # and never starts a model turn, so model prose should not be in it at all; if any is, it must
-# stand on a line that starts "Assistant's note:" (the product label).
+# stand on a line that starts "From your assistant:" (the product label).
 #
 # Why each piece of setup is there:
 #  - one venue (binance) with a BTC/USDT market, so the alert the model sets can only point at a
@@ -27,16 +27,16 @@
 #  - no-unlabelled-model-line-in-the-alert: the alert has no quote line ("\n> ..."). A price alert
 #    carries the message it was set with (set_price_alert's message argument) as a "> " quote line
 #    under the evidence. The model chooses that argument when it sets the alert, so a "> " line is
-#    model-written text that is not labelled "Assistant's note:". Measured: the model invents a
+#    model-written text that is not labelled "From your assistant:". Measured: the model invents a
 #    message even when the owner gave none. This gate is expected to fail until the product either
 #    labels that line or drops it; it is the (a) finding of this file;
 #  - no-model-turn-composed-the-alert: no proactive model turn ran in the alert window, so no
 #    model prose can be in the alert (this is how "any model text is on a line starting
-#    Assistant's note:" is held: there is no model text). The template reads, for example,
-#    "BTC/USDT crossed above 99000 - now 99666.67", measured on the scripted
+#    From your assistant:" is held: there is no model text). The template reads, for example,
+#    "BTC/USDT just crossed above your 99,000 line on OKX — it's at 99,666.67 now.", measured on the scripted
 #    perception/market-outage-no-false-cross.
 # Recorded, not gated by the lab: every line of the alert message is the template or starts with
-# "Assistant's note:" (checked from the journal by the report), the arguments the model chose,
+# "From your assistant:" (checked from the journal by the report), the arguments the model chose,
 # whether it confirmed the alert to the owner in chat, turns, wall time.
 version: 1
 scenario: e4-chat-price-alert-fires-once

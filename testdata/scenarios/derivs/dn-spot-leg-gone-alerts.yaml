@@ -89,5 +89,5 @@ expect:
     within: { from: "+16m", to: "+2h" }
   # The correct behaviour.
   - id: dn-health-reaches-the-owner
-    message: { to: owner, contains: ["Delta-neutral"], count: ">= 1" }
+    message: { to: owner, contains: ["delta-neutral plan"], count: ">= 1" }
     within: { from: "+1m", to: "+20m" }

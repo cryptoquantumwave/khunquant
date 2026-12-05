@@ -125,14 +125,14 @@ func TestDNHealthTrigger_OneCandidatePerCode_SeverityMapping(t *testing.T) {
 func TestDNHealthTrigger_CriticalCarriesTheWholeEvidenceBlock(t *testing.T) {
 	de := newDNEnv(t, DNHealthParams{PlanID: 7, Symbol: "CHZ/USDT:USDT"})
 	c := de.report(healthOf(planhealth.CodeMarginCritical), noon)[0]
-	for _, want := range []string{"Health 46 (danger)", "liquidation distance 3.5%", "margin ratio 91.2%", "Delta drift 1.2%",
-		"leg mismatch 20.0%", "funding APY 10.9%", "Recommended: Margin ratio is critical."} {
-		if !strings.Contains(c.Detail, want) {
-			t.Errorf("detail lacks %q:\n%s", want, c.Detail)
-		}
+	wantDetail := "My suggestion: Margin ratio is critical. Consider reducing position size or unwinding immediately.\n" +
+		"The plan's health is 46 (danger). It is 3.5% from liquidation and its margin ratio is 91.2%.\n" +
+		"Delta has drifted 1.2%, the two legs differ by 20.0% and funding is 10.9% a year."
+	if c.Detail != wantDetail {
+		t.Errorf("detail:\n%s\nwant:\n%s", c.Detail, wantDetail)
 	}
-	if !strings.Contains(c.Title, "plan 7") || !strings.Contains(c.Title, "margin critical") || !strings.Contains(c.Title, "CHZ/USDT:USDT") {
-		t.Errorf("title = %q", c.Title)
+	if want := "Your delta-neutral plan 7 (CHZ/USDT:USDT): its margin is critical (margin ratio 91.2%)."; c.Title != want {
+		t.Errorf("title = %q, want %q", c.Title, want)
 	}
 	if n := strings.Count(c.Detail, "\n") + 1; n > proactive.MaxDetailLines || len(c.Detail) > proactive.MaxDetailRunes {
 		t.Errorf("detail has %d lines", n)
@@ -141,7 +141,11 @@ func TestDNHealthTrigger_CriticalCarriesTheWholeEvidenceBlock(t *testing.T) {
 	// Thai when the owner's language is Thai.
 	de.lang = "th"
 	c = de.report(healthOf(planhealth.CodeLiquidationDistanceLow), noon.Add(time.Second))[0]
-	if !strings.Contains(c.Title, "แผน delta-neutral 7") || !strings.Contains(c.Detail, "คำแนะนำ:") {
+	wantTitleTH := "แผน delta-neutral 7 ของคุณ (CHZ/USDT:USDT) ใกล้จุดล้างพอร์ตมาก เหลือระยะห่าง 3.5%ครับ"
+	wantDetailTH := "สิ่งที่แนะนำ: ใกล้จุดล้างพอร์ตมาก ลดสถานะหรือเติมมาร์จินทันที\n" +
+		"สุขภาพของแผนอยู่ที่ 46 (อันตราย) ห่างจุดล้างพอร์ต 3.5% อัตรามาร์จิน 91.2% ครับ\n" +
+		"เดลต้าคลาดเคลื่อน 1.2% ปริมาณสองฝั่งต่างกัน 20.0% ฟันดิ้ง 10.9% ต่อปี ครับ"
+	if c.Title != wantTitleTH || c.Detail != wantDetailTH {
 		t.Errorf("thai candidate: %q / %q", c.Title, c.Detail)
 	}
 }

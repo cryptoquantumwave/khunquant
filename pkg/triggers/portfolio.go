@@ -3,7 +3,6 @@ package triggers
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -81,6 +80,11 @@ type StaleSource struct {
 	// Active says whether anything depends on the source right now (the futures
 	// source matters only while a position is open). Nil means yes.
 	Active func(v worldmodel.View) bool
+	// SilenceFromActive makes the source's silence count from the first moment it was
+	// Active (when that is later than the start): a source that makes no request while
+	// nothing demands it (the market source) is quiet by design until then. The futures
+	// source is not one: it is expected to have spoken before a position opened.
+	SilenceFromActive bool
 	// UnreadableAfter is how many degraded reports in a row make the source
 	// "unreadable". Zero means the default (3). A source that reports degraded only
 	// once, after it has failed several reads itself and then backs off (the market
@@ -572,8 +576,6 @@ func clamp01(v float64) float64 {
 }
 
 func pctOf(part, whole float64) float64 { return part / whole * 100 }
-
-func usd(v float64) string { return fmtNumber(math.Round(v*100)/100) + " USD" }
 
 func sortedKeys[V any](m map[string]V) []string {
 	ks := make([]string, 0, len(m))

@@ -61,6 +61,7 @@ func (r *providerRun) candle(ctx context.Context, t target) {
 
 	if !r.take() {
 		r.skip(1)
+		s.warnSeries(k, warnBudget, "the provider's read budget is spent for this poll")
 		return
 	}
 	r.request(kindOHLCV)
@@ -69,6 +70,7 @@ func (r *providerRun) candle(ctx context.Context, t target) {
 	cancel()
 	if err != nil {
 		r.fail(err)
+		s.warnSeries(k, warnReadFailed, errLabel(err))
 		return
 	}
 	r.ok++

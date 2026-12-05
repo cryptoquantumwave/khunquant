@@ -62,7 +62,7 @@ func putLang(t *testing.T, st *intent.Store, lang string) {
 }
 
 func isThaiTitle(s string) bool {
-	return strings.Contains(s, "ขึ้นเหนือ") && !strings.Contains(s, "crossed above")
+	return strings.Contains(s, "ขึ้นทะลุระดับ") && !strings.Contains(s, "crossed above")
 }
 
 // A profile change made while the gateway runs reaches the alert titles within the

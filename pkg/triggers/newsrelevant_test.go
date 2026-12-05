@@ -217,7 +217,7 @@ func TestNewsTrigger_SummaryOnlyInQuote(t *testing.T) {
 	if strings.Contains(strings.ToLower(string(b)), "zzmark") {
 		t.Errorf("text from the article is outside the quote: %s", b)
 	}
-	if c.Title != "News: SOL, hack (high impact, likely down)" || c.Subject != "SOL" || c.Detail != "" {
+	if c.Title != "News on SOL: a hack that looks negative (high impact)." || c.Subject != "SOL" || c.Detail != "" {
 		t.Errorf("title %q subject %q detail %q", c.Title, c.Subject, c.Detail)
 	}
 	if got := c.Evidence["corroboration"]; got != 2 || c.Evidence["weight_pct"] != 20.0 || c.Evidence["held"] != true {

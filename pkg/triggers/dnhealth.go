@@ -257,64 +257,51 @@ func (c DNHealthConfig) isThai() bool {
 
 // dnMarginText is the margin ratio, or "unknown": an unknown ratio is never shown as 0.0%.
 func dnMarginText(thai bool, h planhealth.Health) string {
-	switch {
-	case h.MarginIsKnown():
-		return pct1(h.MarginRatioPct)
-	case thai:
-		return "ไม่ทราบ"
+	if h.MarginIsKnown() {
+		return pctText(h.MarginRatioPct)
 	}
-	return "unknown"
+	return say(thai, "unknown", "ไม่ทราบ")
 }
 
-func pct1(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) + "%" }
-
-// dnTitle is the headline: the plan, the finding and the figure that matters.
+// dnTitle is the headline, one sentence: the plan, the finding and the figure that matters.
 func dnTitle(thai bool, plan, symbol, code string, h planhealth.Health) string {
-	who := "Delta-neutral plan " + plan
-	if thai {
-		who = "แผน delta-neutral " + plan
-	}
+	who := say(thai, "Your delta-neutral plan "+plan, "แผน delta-neutral "+plan+" ของคุณ")
 	if symbol != "" {
 		who += " (" + symbol + ")"
 	}
 	finding := dnFinding(thai, code)
 	switch code {
 	case planhealth.CodeLiquidationDistanceLow:
-		if thai {
-			finding += " — ห่างจุดล้างพอร์ต " + pct1(h.LiquidationDistancePct)
-		} else {
-			finding += " — " + pct1(h.LiquidationDistancePct) + " from liquidation"
-		}
+		finding += say(thai, " ("+pctText(h.LiquidationDistancePct)+" away)", " เหลือระยะห่าง "+pctText(h.LiquidationDistancePct))
 	case planhealth.CodeMarginCritical, planhealth.CodeMarginDanger:
-		if thai {
-			finding += " — อัตรามาร์จิน " + dnMarginText(true, h)
-		} else {
-			finding += " — margin ratio " + dnMarginText(false, h)
-		}
+		finding += say(thai, " (margin ratio "+dnMarginText(false, h)+")", " (อัตรามาร์จิน "+dnMarginText(true, h)+")")
 	case planhealth.CodeDeltaDriftHigh:
-		finding += " — " + pct1(h.DeltaDriftPct)
+		finding += say(thai, " (by "+pctText(h.DeltaDriftPct)+")", " ไป "+pctText(h.DeltaDriftPct))
 	case planhealth.CodeLegMismatch:
-		finding += " — " + pct1(h.LegMismatchPct)
+		finding += say(thai, " (by "+pctText(h.LegMismatchPct)+")", " ต่างกัน "+pctText(h.LegMismatchPct))
 	}
-	return who + ": " + finding
+	if thai {
+		return clipTitle(who + " " + finding + "ครับ")
+	}
+	return clipTitle(who + ": " + finding + ".")
 }
 
 var dnFindingsEN = map[string]string{
-	planhealth.CodeDataUnavailable:        "data unavailable, the plan cannot be read",
-	planhealth.CodeMarginCritical:         "margin critical",
-	planhealth.CodeLiquidationDistanceLow: "liquidation distance low",
-	planhealth.CodeFundingNegative:        "funding rate negative",
-	planhealth.CodeFundingReversal:        "funding rates reversing",
-	planhealth.CodeMarginDanger:           "margin in danger",
-	planhealth.CodeDeltaDriftHigh:         "delta drift high",
-	planhealth.CodeFundingUnavailable:     "funding rate unavailable",
-	planhealth.CodeFundingBelowMin:        "funding below the minimum",
-	planhealth.CodeExitSpreadTargetMet:    "exit spread target met",
-	planhealth.CodeLegMismatch:            "spot and futures quantities differ",
-	planhealth.CodeRecoveryRequired:       "recovery required",
-	planhealth.CodeMaxDrawdownBreached:    "drawdown limit breached",
-	planhealth.CodeProfitTargetMet:        "profit target met",
-	planhealth.CodeSpotLegNotVisible:      "spot leg not visible: sold, or in an earn product the API cannot read",
+	planhealth.CodeDataUnavailable:        "I can't read its data",
+	planhealth.CodeMarginCritical:         "its margin is critical",
+	planhealth.CodeLiquidationDistanceLow: "it is close to liquidation",
+	planhealth.CodeFundingNegative:        "the funding rate has turned negative",
+	planhealth.CodeFundingReversal:        "funding rates are reversing",
+	planhealth.CodeMarginDanger:           "its margin is in danger",
+	planhealth.CodeDeltaDriftHigh:         "its delta has drifted",
+	planhealth.CodeFundingUnavailable:     "I can't get its funding rate",
+	planhealth.CodeFundingBelowMin:        "funding is below your minimum",
+	planhealth.CodeExitSpreadTargetMet:    "the exit spread target is met",
+	planhealth.CodeLegMismatch:            "the spot and futures quantities differ",
+	planhealth.CodeRecoveryRequired:       "it needs recovering",
+	planhealth.CodeMaxDrawdownBreached:    "its loss limit has been passed",
+	planhealth.CodeProfitTargetMet:        "it has reached its profit target",
+	planhealth.CodeSpotLegNotVisible:      "I can't see its spot leg (sold, or in an earn product the API can't read)",
 }
 
 var dnFindingsTH = map[string]string{
@@ -343,6 +330,13 @@ var dnActionsTH = map[string]string{
 	planhealth.CodeRecoveryRequired:       "แผนต้องกู้คืน: การดำเนินการยังไม่เสร็จ ตรวจสอบแต่ละฝั่งแล้วทำให้เสร็จหรือปิดแผนด้วยตนเอง",
 	planhealth.CodeMaxDrawdownBreached:    "ขาดทุนของแผนเกินขีดจำกัด ตรวจสอบและพิจารณาปิดแผน",
 	planhealth.CodeProfitTargetMet:        "ถึงเป้ากำไรของแผนแล้ว พิจารณาปิดแผนเพื่อล็อกกำไร",
+	planhealth.CodeFundingNegative:        "สุขภาพของแผนลดลง ตรวจสอบสถานะและพิจารณาปิดหรือปรับสมดุลแผน",
+	planhealth.CodeFundingUnavailable:     "สุขภาพของแผนลดลง ตรวจสอบสถานะและพิจารณาปิดหรือปรับสมดุลแผน",
+	planhealth.CodeMarginDanger:           "สุขภาพของแผนลดลง ตรวจสอบสถานะและพิจารณาปิดหรือปรับสมดุลแผน",
+	planhealth.CodeDeltaDriftHigh:         "เดลต้าเกินเกณฑ์ที่กำหนด ปรับสมดุลสถานะเพื่อให้การป้องกันความเสี่ยงกลับมาสมบูรณ์",
+	planhealth.CodeFundingReversal:        "ฟันดิ้งเรตกำลังกลับด้าน ติดตามอย่างใกล้ชิด และพิจารณาปิดแผนหากยังกลับด้านต่อเนื่อง",
+	planhealth.CodeFundingBelowMin:        "ฟันดิ้งเรตปัจจุบันต่ำกว่าขั้นต่ำที่กำหนด ผลตอบแทนของแผนกำลังลดลง",
+	planhealth.CodeExitSpreadTargetMet:    "ส่วนต่างราคาออกถึงเป้าแล้ว พิจารณาปิดแผนเพื่อล็อกกำไรจากการลู่เข้าของเบซิส",
 	planhealth.CodeSpotLegNotVisible:      "มองไม่เห็นฝั่ง spot: ขายไปแล้ว หรืออยู่ในผลิตภัณฑ์ earn ที่ API อ่านไม่ได้ ตรวจสอบยอด spot ถ้าขายไปแล้ว ฝั่ง short จะไม่มีตัวป้องกัน ระบบไม่ทำอะไรให้อัตโนมัติ",
 }
 
@@ -366,6 +360,12 @@ func dnAction(thai bool, code string) string {
 	return planhealth.ActionText(code)
 }
 
+// dnHealthLabelTH is the Thai word for a health label.
+var dnHealthLabelTH = map[string]string{
+	planhealth.LabelExcellent: "ดีเยี่ยม", planhealth.LabelHealthy: "ปกติดี", planhealth.LabelWatch: "ต้องจับตา",
+	planhealth.LabelDanger: "อันตราย", planhealth.LabelCritical: "วิกฤต",
+}
+
 // dnDetail is the evidence block: the recommended action first (a message that groups
 // several candidates shows only the first line of each), then the health and the
 // figures the finding rests on. It is complete without any model text, because a
@@ -373,22 +373,24 @@ func dnAction(thai bool, code string) string {
 func dnDetail(thai bool, h planhealth.Health, code string) string {
 	var lines []string
 	if thai {
+		label := h.Label()
+		if l, ok := dnHealthLabelTH[label]; ok {
+			label = l
+		}
 		lines = append(lines,
-			"คำแนะนำ: "+dnAction(true, code),
-			"สุขภาพแผน "+strconv.Itoa(h.Score)+" ("+h.Label()+") · ห่างจุดล้างพอร์ต "+pct1(h.LiquidationDistancePct)+" · อัตรามาร์จิน "+dnMarginText(true, h),
-			"เดลต้าคลาดเคลื่อน "+pct1(h.DeltaDriftPct)+" · ปริมาณไม่ตรงกัน "+pct1(h.LegMismatchPct)+" · ฟันดิ้ง APY "+pct1(h.FundingAPYPct))
+			"สิ่งที่แนะนำ: "+dnAction(true, code),
+			"สุขภาพของแผนอยู่ที่ "+strconv.Itoa(h.Score)+" ("+label+") ห่างจุดล้างพอร์ต "+pctText(h.LiquidationDistancePct)+" อัตรามาร์จิน "+dnMarginText(true, h)+" ครับ",
+			"เดลต้าคลาดเคลื่อน "+pctText(h.DeltaDriftPct)+" ปริมาณสองฝั่งต่างกัน "+pctText(h.LegMismatchPct)+" ฟันดิ้ง "+pctText(h.FundingAPYPct)+" ต่อปี ครับ")
 	} else {
 		lines = append(lines,
-			"Recommended: "+dnAction(false, code),
-			"Health "+strconv.Itoa(h.Score)+" ("+h.Label()+") · liquidation distance "+pct1(h.LiquidationDistancePct)+" · margin ratio "+dnMarginText(false, h),
-			"Delta drift "+pct1(h.DeltaDriftPct)+" · leg mismatch "+pct1(h.LegMismatchPct)+" · funding APY "+pct1(h.FundingAPYPct))
+			"My suggestion: "+dnAction(false, code),
+			"The plan's health is "+strconv.Itoa(h.Score)+" ("+h.Label()+"). It is "+pctText(h.LiquidationDistancePct)+" from liquidation and its margin ratio is "+dnMarginText(false, h)+".",
+			"Delta has drifted "+pctText(h.DeltaDriftPct)+", the two legs differ by "+pctText(h.LegMismatchPct)+" and funding is "+pctText(h.FundingAPYPct)+" a year.")
 	}
 	if h.PnLKnown {
-		if thai {
-			lines = append(lines, "กำไร/ขาดทุน "+fmtNumber(h.PnLUSDT)+" USDT")
-		} else {
-			lines = append(lines, "P&L "+fmtNumber(h.PnLUSDT)+" USDT")
-		}
+		lines = append(lines, say(thai,
+			"The plan's P&L is "+fmtMoney(h.PnLUSDT)+" USDT.",
+			"กำไร/ขาดทุนของแผน "+fmtMoney(h.PnLUSDT)+" USDT ครับ"))
 	}
 	return strings.Join(lines, "\n")
 }

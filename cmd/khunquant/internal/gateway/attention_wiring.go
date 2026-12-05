@@ -7,6 +7,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/engine"
@@ -132,11 +133,19 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 	window := time.Duration(max(acfg.GroupWindowSeconds, 0)) * time.Second
 	ob := attention.NewOutbox(gov, attentionDeliverer{svc: svc}, window, d.nowFn())
 	ob.SetTimerClock(d.Shared.simClock()) // nil on the wall clock: the outbox keeps its ticker
+	// The words around a group of items (its lead line) and the label of the model's note
+	// follow the owner's language, asked at send time the way the triggers' own titles ask
+	// ownerLanguage (which is as live as that helper is).
+	lang := ownerLanguage(d)
+	ownerIsThai := func() bool { return lang() == intent.LanguageThai }
+	ob.Thai = ownerIsThai
 	// The composer for escalated groups exists only when the perception pipeline
 	// does (nothing else produces an escalate), and is set here, before the Run
 	// loop below starts, because the field is read by it.
 	if eff.Perception && d.AgentLoop != nil {
-		ob.Composer = engine.NewComposer(agentTurnRunner{run: d.AgentLoop})
+		comp := engine.NewComposer(agentTurnRunner{run: d.AgentLoop})
+		comp.Thai = ownerIsThai
+		ob.Composer = comp
 	}
 
 	if !live {

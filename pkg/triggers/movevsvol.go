@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
@@ -403,40 +404,58 @@ func weightBeforeMove(value, ret, total float64) float64 {
 
 func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before float64, protective bool, trust proactive.Trust, at time.Time) proactive.Candidate {
 	thai := t.cfg.isThai()
-	sign := "+"
-	if hit.ret < 0 {
-		sign = "-"
-	}
-	mv := sign + pct1(math.Abs(hit.ret)*100)
+	fell := hit.ret < 0
 	judged := math.Max(weight, before)
 	// The title shows the weight now; when the holding was larger before the move (a fall)
 	// it shows that too, so a crash in a 19% holding does not read as a 9.5% one.
 	showBefore := before*100 >= weight*100+0.05
 	asset := cleanKeyToken(h.name)
+	// The tier chooses a word, never a number.
+	sharp := hit.tier >= 2
+	mag := pctText(math.Abs(hit.ret) * 100)
+	over := windowText(thai, hit.window)
+	span := say(thai, "from "+fmtMoney(hit.refP)+" to "+moneyUSD(price)+".", "จาก "+fmtMoney(hit.refP)+" เป็น "+moneyUSD(price))
+	if thai && fell {
+		span = "จาก " + fmtMoney(hit.refP) + " เหลือ " + moneyUSD(price)
+	}
 	var title string
-	if thai {
-		title = asset + " เคลื่อนไหว " + mv + " ใน " + hit.window + " (น้ำหนักในพอร์ต " + pct1(weight*100) + ")"
-		if showBefore {
-			title = asset + " เคลื่อนไหว " + mv + " ใน " + hit.window + " (น้ำหนักในพอร์ต " + pct1(weight*100) + " ตอนนี้, " + pct1(before*100) + " ก่อนเคลื่อนไหว)"
-		}
-	} else {
-		title = asset + " moved " + mv + " in " + hit.window + " (" + pct1(weight*100) + " of the portfolio)"
-		if showBefore {
-			title = asset + " moved " + mv + " in " + hit.window + " (" + pct1(weight*100) + " of the portfolio now, " + pct1(before*100) + " before the move)"
-		}
+	switch {
+	case thai && fell && sharp:
+		title = asset + " ร่วงแรง " + mag + " " + over + "ครับ " + span
+	case thai && fell:
+		title = asset + " ลดลง " + mag + " " + over + "ครับ " + span
+	case thai && sharp:
+		title = asset + " พุ่งขึ้นแรง " + mag + " " + over + "ครับ " + span
+	case thai:
+		title = asset + " เพิ่มขึ้น " + mag + " " + over + "ครับ " + span
+	case fell && sharp:
+		title = asset + " fell sharply, down " + mag + " " + over + ", " + span
+	case fell:
+		title = asset + " fell " + mag + " " + over + ", " + span
+	case sharp:
+		title = asset + " rose sharply, up " + mag + " " + over + ", " + span
+	default:
+		title = asset + " rose " + mag + " " + over + ", " + span
+	}
+	var lines []string
+	switch {
+	case thai && showBefore:
+		lines = append(lines, "ก่อนเคลื่อนไหวคิดเป็น "+pctText(before*100)+" ของพอร์ต ตอนนี้ "+pctText(weight*100)+" (มูลค่า "+moneyUSD(h.value)+") ครับ")
+	case thai:
+		lines = append(lines, "คิดเป็น "+pctText(weight*100)+" ของพอร์ต (มูลค่า "+moneyUSD(h.value)+") ครับ")
+	case showBefore:
+		lines = append(lines, "It was "+pctText(before*100)+" of your portfolio before the move and is "+pctText(weight*100)+" now ("+moneyUSD(h.value)+").")
+	default:
+		lines = append(lines, "It's "+pctText(weight*100)+" of your portfolio ("+moneyUSD(h.value)+").")
 	}
 	if hit.sigmaW > 0 {
-		mult := math.Abs(hit.ret) / hit.sigmaW
-		if finite(mult) {
-			title += " · " + fmtNumber(math.Round(mult*10)/10) + "σ"
+		if mult := math.Abs(hit.ret) / hit.sigmaW; finite(mult) {
+			lines = append(lines, say(thai,
+				"That's about "+fmtFixed(math.Round(mult*10)/10, 1)+" times its usual swing over that time.",
+				"ประมาณ "+fmtFixed(math.Round(mult*10)/10, 1)+" เท่าของการแกว่งตัวปกติในช่วงเวลานั้นครับ"))
 		}
 	}
-	detail := "Was " + fmtNumber(hit.refP) + " → now " + fmtNumber(price) + " USD over " + hit.window +
-		" · value " + usd(h.value) + " · tier " + strconv.Itoa(hit.tier)
-	if thai {
-		detail = "จาก " + fmtNumber(hit.refP) + " → ตอนนี้ " + fmtNumber(price) + " USD ใน " + hit.window +
-			" · มูลค่า " + usd(h.value) + " · ระดับ " + strconv.Itoa(hit.tier)
-	}
+	detail := strings.Join(lines, "\n")
 	ev := map[string]any{
 		"asset": asset, "class": h.class, "window": hit.window, "return_pct": hit.ret * 100, "tier": hit.tier,
 		"weight_pct": weight * 100, "value_usd": h.value, "price_usd": price, "reference_usd": hit.refP,

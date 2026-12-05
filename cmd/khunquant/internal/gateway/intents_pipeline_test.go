@@ -319,7 +319,7 @@ func TestIntentReminder_FiresAtItsTimeAndSurvivesARestart(t *testing.T) {
 	rt := f.services.Perception
 	advanceUntil(t, clk, 2*time.Hour+time.Minute, func() bool { return rt.clock.Stats().TimerEvents >= 1 })
 	d := waitDecision(t, fixtureDB(t, f), "time_at:"+id+":%")
-	if d.Shadow || d.Disposition != string(proactive.DispNotify) || d.Candidate.Title != "Reminder" {
+	if d.Shadow || d.Disposition != string(proactive.DispNotify) || !strings.HasPrefix(d.Candidate.Title, "Here's your reminder, set for ") {
 		t.Fatalf("decision = %+v", d)
 	}
 	if !d.Candidate.OwnerRequested {
@@ -365,7 +365,7 @@ func TestReminder_FiresAtTimeInProfileTZ(t *testing.T) {
 	rt := f.services.Perception
 	advanceUntil(t, clk, 90*time.Minute+time.Minute, func() bool { return rt.clock.Stats().TimerEvents >= 1 })
 	d := waitDecision(t, fixtureDB(t, f), "time_at:"+id+":%")
-	if d.Candidate.Title != "Reminder" || !strings.Contains(d.Candidate.Detail, local.Format("2006-01-02 15:04")+" JST") {
+	if want := "Here's your reminder, set for " + local.Format("2 Jan 15:04 MST") + "."; d.Candidate.Title != want {
 		t.Fatalf("candidate = %+v: the due time is shown in the owner's zone", d.Candidate)
 	}
 }

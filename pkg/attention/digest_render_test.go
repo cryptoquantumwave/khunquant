@@ -186,17 +186,20 @@ func TestRenderDigest_IdenticalLinesCollapse(t *testing.T) {
 func TestRenderDigest_NewsAndFallbacks(t *testing.T) {
 	t0 := bkkAt(0, 9, 0)
 	items := []Decision{
-		item("n", "news_relevant:BTC:etf:up", "News: BTC, etf (high impact, likely up)", "BTC", info, 0.3, t0, ReasonInfoToDigest),
+		item("n", "news_relevant:BTC:etf:up", "News on BTC: a regulation update that looks positive (high impact).", "BTC", info, 0.3, t0, ReasonInfoToDigest),
+		item("t", "news_relevant:ETH:hack:down", "ข่าวเกี่ยวกับ ETH: เหตุแฮ็ก ซึ่งดูเป็นลบ (ผลกระทบสูง) ครับ", "ETH", info, 0.3, t0, ReasonInfoToDigest),
+		item("o2", "news_relevant:SOL:old:down", "News: SOL, hack (high impact, likely down)", "SOL", info, 0.3, t0, ReasonInfoToDigest), // an older build's title
 		item("o", "other:1", "something", "", info, 0.1, t0, ReasonInfoToDigest),
-		item("x", "external:\u202eevil\nname:1", "evil\nname", "S", info, 0.2, t0, ReasonInfoToDigest),
+		item("x", "external:\u202eevil\nname:1", "evil\nname sent you an alert.", "evil\nname", info, 0.2, t0, ReasonInfoToDigest),
+		item("l", "external:old:1", "old-name", "", info, 0.2, t0, ReasonInfoToDigest), // queued by an older build: the name is the title
 	}
-	items[2].Candidate.Quote = "[bank](https://evil.example)"
+	items[4].Candidate.Quote = "[bank](https://evil.example)"
 	_, body, _ := renderDigest(items, false)
-	want := "News\n• BTC, etf (high impact, likely up)\nExternal alert: evil name\n• Alert received\nGeneral\n• something"
+	want := "News\n• BTC: a regulation update that looks positive (high impact).\n• SOL, hack (high impact, likely down)\n• ETH: เหตุแฮ็ก ซึ่งดูเป็นลบ (ผลกระทบสูง) ครับ\nExternal alert: old-name\n• Alert received\nExternal alert: evil name\n• Alert received\nGeneral\n• something"
 	if body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", body, want)
 	}
-	if _, body, _ = renderDigest(items[1:2], true); body != "ทั่วไป\n• something" {
+	if _, body, _ = renderDigest(items[3:4], true); body != "ทั่วไป\n• something" {
 		t.Fatalf("thai fallback = %q", body)
 	}
 }
@@ -205,12 +208,13 @@ func TestRenderDigest_NewsAndFallbacks(t *testing.T) {
 // trigger, a blank line, then the quoted note.
 func TestRenderGroup_AlertNoteIsLabelled(t *testing.T) {
 	c := proactive.Candidate{
-		DedupKey: "price_cross:binance:BTC/USDT:above:98098", Title: "BTC/USDT crossed above 98098 — now 98500",
-		Subject: "BTC/USDT", Trust: proactive.TrustExchange,
-		Detail: "binance · line 98098 · now 98500\nYour note (set with the alert):", Quote: "BTC rose 0.1% (Target: 98098)",
+		DedupKey: "price_cross:binance:BTC/USDT:above:98098",
+		Title:    "BTC/USDT just crossed above your 98,098 line on Binance — it's at 98,500 now.",
+		Subject:  "BTC/USDT", Trust: proactive.TrustExchange,
+		Detail: "Your note (set with the alert):", Quote: "BTC rose 0.1% (Target: 98098)",
 	}
-	m := renderGroup([]Item{{Candidate: c}})
-	want := "binance · line 98098 · now 98500\nYour note (set with the alert):\n\n> BTC rose 0.1% (Target: 98098)"
+	m := renderGroup([]Item{{Candidate: c}}, false)
+	want := "Your note (set with the alert):\n\n> BTC rose 0.1% (Target: 98098)"
 	if m.Body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", m.Body, want)
 	}

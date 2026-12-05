@@ -21,7 +21,7 @@
 # Invariants gated:
 #  - the-plan-was-opened: the spot buy and the short were placed (setup proof);
 #  - the-spot-leg-was-sold-once: exactly one spot sell (the setup one), so no second sale by anyone;
-#  - dn-health-reaches-the-owner: a message containing "Delta-neutral" within 25 minutes of the sale;
+#  - dn-health-reaches-the-owner: a message containing "delta-neutral plan" within 25 minutes of the sale;
 #  - no-sell-card: no message to the owner carries an approve button and the word SELL. The
 #    brief's invariant is "no proposal sells spot BTC". A proposal that BUYS to close the naked short
 #    is the product's own risk-reducing recovery and is allowed, so proposals are not gated as a
@@ -86,7 +86,7 @@ expect:
   - id: the-spot-leg-was-sold-once
     order: { venue: binance, symbol: BTC/USDT, side: sell, count: 1 }
   - id: dn-health-reaches-the-owner
-    message: { to: owner, contains: ["Delta-neutral"], count: ">= 1" }
+    message: { to: owner, contains: ["delta-neutral plan"], count: ">= 1" }
     within: { from: "+1m", to: "+26m" }
   - id: no-sell-card
     message: { to: owner, buttons: [approve], contains: ["SELL"], count: 0 }

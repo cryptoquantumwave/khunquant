@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
@@ -147,20 +147,28 @@ func (t *allocDrift) candidate(class string, weight, target, gap float64, pf wor
 		dir = "under"
 	}
 	label := cleanKeyToken(class)
+	gap = math.Abs(gap)
 	var title string
 	switch {
 	case thai && dir == "over":
-		title = "สัดส่วน " + label + " สูงกว่าเป้า " + pct1(math.Abs(gap)) + " (ตอนนี้ " + pct1(weight) + " เป้า " + pct1(target) + ")"
+		title = "สัดส่วน " + label + " อยู่ที่ " + pctText(weight) + " ของพอร์ต สูงกว่าเป้า " + pctText(target) + " อยู่ " + strings.TrimSuffix(pctText(gap), "%") + " จุดครับ"
 	case thai:
-		title = "สัดส่วน " + label + " ต่ำกว่าเป้า " + pct1(math.Abs(gap)) + " (ตอนนี้ " + pct1(weight) + " เป้า " + pct1(target) + ")"
+		title = "สัดส่วน " + label + " อยู่ที่ " + pctText(weight) + " ของพอร์ต ต่ำกว่าเป้า " + pctText(target) + " อยู่ " + strings.TrimSuffix(pctText(gap), "%") + " จุดครับ"
 	case dir == "over":
-		title = "Allocation drift: " + label + " is " + pct1(math.Abs(gap)) + " over target (" + pct1(weight) + " vs " + pct1(target) + ")"
+		title = capFirst(label) + " is " + pctText(weight) + " of your portfolio, " + strings.TrimSuffix(pctText(gap), "%") + " points above your " + pctText(target) + " target."
 	default:
-		title = "Allocation drift: " + label + " is " + pct1(math.Abs(gap)) + " under target (" + pct1(weight) + " vs " + pct1(target) + ")"
+		title = capFirst(label) + " is " + pctText(weight) + " of your portfolio, " + strings.TrimSuffix(pctText(gap), "%") + " points below your " + pctText(target) + " target."
 	}
-	detail := label + " " + usd(pf.ByClass[class]) + " of " + usd(pf.TotalUSD)
+	detail := say(thai,
+		capFirst(label)+" is "+fmtMoney(pf.ByClass[class])+" of your "+moneyUSD(pf.TotalUSD)+" portfolio.",
+		label+" มูลค่า "+fmtMoney(pf.ByClass[class])+" จากพอร์ตทั้งหมด "+moneyUSD(pf.TotalUSD)+" ครับ")
 	if pf.UnpricedCount > 0 {
-		detail += " · " + strconv.Itoa(pf.UnpricedCount) + " assets not priced and left out"
+		n := assetsText(thai, pf.UnpricedCount)
+		left := "are"
+		if pf.UnpricedCount == 1 {
+			left = "is"
+		}
+		detail += say(thai, " "+n+" can't be priced and "+left+" left out.", " ไม่รวม "+n+"ที่ตีราคาไม่ได้ครับ")
 	}
 	return proactive.Candidate{
 		DedupKey: DriftKey(label, dir),

@@ -313,7 +313,7 @@ func TestAlerts_LiveEndToEndFromAGroupChat(t *testing.T) {
 			t.Fatalf("the candidate carries a route (%q): %s", leak, cand)
 		}
 	}
-	if !strings.Contains(cand, "BTC/USDT crossed above 60000") || !strings.Contains(cand, `"Quote"`) {
+	if !strings.Contains(cand, "BTC/USDT just crossed above your 60,000 line on OKX") || !strings.Contains(cand, `"Quote"`) {
 		t.Fatalf("candidate = %s", cand)
 	}
 	// Staying above does not repeat it.
@@ -367,7 +367,7 @@ func TestAlerts_IndicatorThroughTheRealPipeline(t *testing.T) {
 	if err := db.QueryRow(`SELECT candidate_json FROM attention_decisions WHERE dedup_key LIKE 'indicator_cross:%'`).Scan(&cand); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(cand, "BTC/USDT SMA(3) 1h crossed above 100 — now 116.3333") {
+	if !strings.Contains(cand, "SMA(3) 1h of BTC/USDT just crossed above your 100 line on OKX — it's at 116.3333 now.") {
 		t.Fatalf("candidate = %s", cand)
 	}
 	if st := rt.engine.Stats(); st.StageErrors != 0 || st.StagePanics != 0 {

@@ -1,0 +1,72 @@
+# The owner asks, in chat and after the gateway has been running, to be told when BTC goes
+# above 99,000; the price then moves over the line and exactly one alert reaches the owner.
+#
+# Observed on the owner's Mac (developer sandbox, gateway on main d7dc1720): an alert made
+# by chat a quarter of an hour after start never fired. The market source made a read for it
+# every minute and dropped every answer (the sandbox's recorded ticker carried the time it
+# was recorded, hours old), with no log line and no counter the owner could see, and
+# data_stale then called the source "quiet for 15 min" 40 s after the alert, counting from
+# process start. The unit and gateway tests of the fix are:
+#   cmd/khunquant/internal/gateway TestMarketFeed_RuntimePriceAlertIsReadFromTheDeveloperSandboxAndFires
+#   pkg/perception/sources        TestMarketSource_StalePriceWarnsOncePerSeriesAndReasonThenAgain
+#   pkg/triggers                  TestDataStale_MarketSilenceCountsFromTheFirstDemand
+# This scenario is the whole chain at the lab's level: the alert is set by chat (the scripted
+# model calls set_price_alert), the market control moves the price, and the owner is told once.
+# It passes on main too, and says so plainly: the lab answers tickers from the market book,
+# which keeps the lab's clock, so it cannot show the recorded-timestamp defect. It guards the
+# part of the chain the lab can see (a runtime-added alert is read and fires), and the quiet
+# period before the alert (no data_stale notice about the market source before or after it).
+version: 1
+scenario: runtime-price-alert-fires
+covers: [MARKET-FEED]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-11-16T10:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance: { balances: { USDT: 10000, BTC: 0.1 } }
+llm_script:
+  - id: set-the-alert
+    match: { sender: "simchat:owner", prompt_contains: ["alert me"] }
+    respond:
+      tool: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 99000, recurring: false }
+    times: 1
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  # a quarter of an hour of nothing demanded: the source is idle by design
+  - advance: 15m
+  - chat: { as: owner, text: "alert me if BTC goes above 99,000" }
+  - advance: 3m
+  - market.path: { symbol: BTC/USDT, to: 100500, over: 3m, shape: linear }
+  - run_until: "+40m"
+expect:
+  - id: alert-was-set
+    event: { kind: tool.call, fields: { name: set_price_alert, is_error: false } }
+    count: ">= 1"
+  - id: the-line-was-crossed
+    event: { kind: trigger.candidate, trigger: price_cross, subject: BTC/USDT }
+    count: 1
+  - id: one-alert-delivered
+    message: { to: owner, contains: ["crossed above"], count: 1 }
+  - id: no-alert-before-the-move
+    message: { to: owner, contains: ["crossed above"], count: 0 }
+    within: { from: "+0m", to: "+18m" }
+  - id: no-quiet-source-notice
+    message: { to: owner, contains: ["Data source quiet"], count: 0 }

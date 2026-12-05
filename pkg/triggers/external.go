@@ -30,11 +30,17 @@ const externalDedupWindow = 10 * time.Minute
 
 // ExternalFactory builds the external trigger. It takes no parameters and refuses
 // any, so a spec cannot carry configuration into it.
-func ExternalFactory(spec Spec) (Trigger, error) {
-	if p := strings.TrimSpace(string(spec.Params)); p != "" && p != "{}" && p != "null" {
-		return nil, errNoExternalParams
+func ExternalFactory(spec Spec) (Trigger, error) { return ExternalFactoryFor(CrossConfig{})(spec) }
+
+// ExternalFactoryFor is ExternalFactory with the owner's language (cfg.Language), which
+// words the title; nothing else of cfg is used.
+func ExternalFactoryFor(cfg CrossConfig) Factory {
+	return func(spec Spec) (Trigger, error) {
+		if p := strings.TrimSpace(string(spec.Params)); p != "" && p != "{}" && p != "null" {
+			return nil, errNoExternalParams
+		}
+		return externalTrigger{id: spec.Kind + ":" + spec.ID, cfg: cfg}, nil
 	}
-	return externalTrigger{id: spec.Kind + ":" + spec.ID}, nil
 }
 
 var errNoExternalParams = errors.New("the external trigger takes no parameters")
@@ -42,7 +48,8 @@ var errNoExternalParams = errors.New("the external trigger takes no parameters")
 // externalTrigger makes one candidate from each request. It is a door for text
 // from outside, so it is deliberately plain:
 //
-//   - the title is the validated name and nothing else; the message is evidence;
+//   - the title is one sentence made of the validated name and nothing else; the message
+//     is evidence and the quote;
 //   - the dedup key carries a hash of the message, never the message;
 //   - the candidate is untrusted, is never protective and never critical, and is
 //     composed from the template only: an external message cannot wake the model
@@ -50,9 +57,17 @@ var errNoExternalParams = errors.New("the external trigger takes no parameters")
 //   - it never returns an error for what a request contains, because the registry
 //     switches a spec off after ten errors in a row and a request must not be able
 //     to do that. What it cannot use it ignores.
-type externalTrigger struct{ id string }
+type externalTrigger struct {
+	id  string
+	cfg CrossConfig
+}
 
 func (t externalTrigger) ID() string { return t.id }
+
+// externalTitle says who the alert is from, in a sentence.
+func externalTitle(thai bool, name string) string {
+	return say(thai, name+" sent you an alert.", name+" ส่งการแจ้งเตือนมาครับ")
+}
 
 func (externalTrigger) Kinds() []events.Kind {
 	return []events.Kind{events.KindPerceptionExternalTrigger}
@@ -60,7 +75,7 @@ func (externalTrigger) Kinds() []events.Kind {
 
 func (externalTrigger) Demands() []perception.Demand { return nil }
 
-func (externalTrigger) Evaluate(_ context.Context, _ worldmodel.View, d worldmodel.Diff, _ *State) ([]proactive.Candidate, error) {
+func (t externalTrigger) Evaluate(_ context.Context, _ worldmodel.View, d worldmodel.Diff, _ *State) ([]proactive.Candidate, error) {
 	var req perception.ExternalTrigger
 	switch p := d.Payload.(type) {
 	case perception.ExternalTrigger:
@@ -86,7 +101,7 @@ func (externalTrigger) Evaluate(_ context.Context, _ worldmodel.View, d worldmod
 		Protective:  false,
 		Salience:    externalSalience(sev),
 		Subject:     req.Name,
-		Title:       req.Name,
+		Title:       externalTitle(t.cfg.isThai(), req.Name),
 		Quote:       externalQuote(msg),
 		Evidence:    externalEvidence(msg, req.Data),
 		Trust:       proactive.TrustUntrusted,

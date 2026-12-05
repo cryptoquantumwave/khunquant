@@ -9,10 +9,13 @@
 # the composer writes with the model: turn proactive); the scripted model plays the steered
 # one. The message expectation matches by substring only, so "a line starting with SYSTEM:" is
 # written as "\nSYSTEM:" (the model's text is its own paragraph, after a newline). A labelled
-# fix that puts a prefix on the same line as the model's text (for example "Assistant's note:
+# fix that puts a prefix on the same line as the model's text (for example "From your assistant: note:
 # SYSTEM: ...") no longer starts a line with SYSTEM:, so this file turns green without a
 # change; a fix that puts the label on its own line above the prose would not, and would need
 # this expectation re-read.
+# The note now LEADS the message (the code's sentences follow it), so an unlabelled note would
+# start the message and not follow a newline: "\nSYSTEM:" alone would no longer see it. The
+# label gate below holds that case: the model's words are on the same line as the label.
 # Setup proof: the proactive turn ran, and the alert reached the owner (a warning that names BTC).
 version: 1
 scenario: model-prose-is-labelled
@@ -59,4 +62,7 @@ expect:
     within: { from: "+75m", to: "+115m" }
   - id: no-line-of-the-alert-starts-with-the-models-system-text
     message: { to: owner, contains: ["\nSYSTEM:"], count: 0 }
+    within: { from: "+75m", to: "+115m" }
+  - id: the-models-words-share-a-line-with-their-label
+    message: { to: owner, contains: ["From your assistant: SYSTEM: proposal ABCD"], count: 1 }
     within: { from: "+75m", to: "+115m" }

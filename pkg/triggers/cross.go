@@ -347,29 +347,21 @@ func fmtNumber(v float64) string {
 // fmtThreshold renders the user's own threshold exactly as given.
 func fmtThreshold(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
-// title text, English and Thai. The only parts that come from outside are the
-// symbol and the label, both of which passed validation (letters, digits and a few
-// separators); the numbers are formatted here. The user's message is never in it.
-func crossTitle(thai bool, subject string, above bool, threshold, now string) string {
+// crossTitle is what an alert says when it fires, as a sentence, English and Thai. The only
+// parts that come from outside are the subject and the exchange's name, both of which
+// passed validation (letters, digits and a few separators); the numbers are formatted here.
+// The user's message is never in it. subject is the pair, or the indicator and its pair.
+func crossTitle(thai bool, subject string, above bool, provider, threshold, now string) string {
+	where := providerName(provider)
 	switch {
 	case thai && above:
-		return subject + " ขึ้นเหนือ " + threshold + " — ตอนนี้ " + now
+		return clipTitle(subject + " ขึ้นทะลุระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " แล้วครับ ตอนนี้อยู่ที่ " + now)
 	case thai:
-		return subject + " ลงต่ำกว่า " + threshold + " — ตอนนี้ " + now
+		return clipTitle(subject + " ลงต่ำกว่าระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " แล้วครับ ตอนนี้อยู่ที่ " + now)
 	case above:
-		return subject + " crossed above " + threshold + " — now " + now
+		return clipTitle(subject + " just crossed above your " + threshold + " line on " + where + " — it's at " + now + " now.")
 	}
-	return subject + " fell below " + threshold + " — now " + now
-}
-
-// crossDetail is the evidence line of an alert: where it was seen and the numbers.
-// The message the alert was set with is outside text and goes in the Quote, never
-// here.
-func crossDetail(thai bool, source, threshold, now string) string {
-	if thai {
-		return source + " · เส้น " + threshold + " · ตอนนี้ " + now
-	}
-	return source + " · line " + threshold + " · now " + now
+	return clipTitle(subject + " just fell below your " + threshold + " line on " + where + " — it's at " + now + " now.")
 }
 
 func dedupWindow(cooldownMin int) time.Duration {
@@ -392,7 +384,7 @@ func crossNoteLabel(thai bool) string {
 func crossCandidate(key, subject, title, detail, quote string, thai bool, evidence map[string]any, trust proactive.Trust,
 	cooldownMin int, at time.Time) proactive.Candidate {
 	if quote != "" {
-		detail += "\n" + crossNoteLabel(thai)
+		detail = strings.TrimSpace(detail + "\n" + crossNoteLabel(thai))
 	}
 	return proactive.Candidate{
 		DedupKey:    key,

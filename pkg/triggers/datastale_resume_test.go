@@ -200,8 +200,8 @@ func TestDataStale_RealTwoHourSilenceIsStillReported(t *testing.T) {
 	if firstAt != 50*time.Minute { // the first evaluation past 3 x 15 min
 		t.Fatalf("reported %v after the last word", firstAt)
 	}
-	if !strings.Contains(c.Detail, "Nothing received for 50 min") {
-		t.Fatalf("%q", c.Detail)
+	if !strings.Contains(c.Title, "nothing has come through for 50 min") {
+		t.Fatalf("%q", c.Title)
 	}
 }
 
@@ -267,9 +267,9 @@ func TestDataStale_UnreadableNoticeCarriesWhatToDo(t *testing.T) {
 		}
 		want := []string{"okx/main: request timeout", "10:25", "khunquant status"}
 		if lang == "th" {
-			want = append(want, "แหล่งข้อมูลอ่านไม่ได้", "ข้อผิดพลาดล่าสุด:", "ทำงานได้ล่าสุดเมื่อ:", "สิ่งที่ควรทำ:", "การแจ้งเตือนที่ใช้ข้อมูลนี้จะไม่ทำงาน")
+			want = append(want, "อ่านไม่ได้ครับ", "ข้อผิดพลาดล่าสุดที่รายงานคือ:", "ทำงานได้ล่าสุดเมื่อ 10:25 ครับ", "สิ่งที่ลองทำได้:", "การแจ้งเตือนที่ใช้ข้อมูลนี้จะยังไม่ถูกตรวจ")
 		} else {
-			want = append(want, "Data source unreadable", "Last error:", "Last worked:", "Next step:", "Alerts that rely on this data")
+			want = append(want, "can't be read", "The last error it reported was:", "It last worked at 10:25.", "What to try:", "Alerts that rely on it aren't being checked")
 		}
 		text := c.Title + "\n" + c.Detail
 		for _, w := range want {
@@ -291,7 +291,7 @@ func TestDataStale_QuietNoticeLastWorkedAndNoError(t *testing.T) {
 		r.eval(events.KindPerceptionClockSession, at)
 	}
 	c := mustOne(t, r.eval(events.KindPerceptionClockSession, noon.Add(50*time.Minute)))
-	if strings.Contains(c.Detail, "ข้อผิดพลาดล่าสุด") || !strings.Contains(c.Detail, "ทำงานได้ล่าสุดเมื่อ: 9 Mar 06:00") {
+	if strings.Contains(c.Detail, "ข้อผิดพลาดล่าสุด") || !strings.Contains(c.Detail, "ทำงานได้ล่าสุดเมื่อ 9 Mar 06:00 ครับ") {
 		t.Fatalf("%s", c.Detail)
 	}
 
@@ -303,7 +303,7 @@ func TestDataStale_QuietNoticeLastWorkedAndNoError(t *testing.T) {
 			c2 = cs[0]
 		}
 	}
-	if !strings.Contains(c2.Detail, "Not read successfully since the gateway started.") {
+	if !strings.Contains(c2.Detail, "It hasn't been read successfully since I started.") {
 		t.Fatalf("%q", c2.Detail)
 	}
 }
@@ -340,7 +340,7 @@ func TestDataStale_NoticeErrorIsCleaned(t *testing.T) {
 	r.v.src["portfolio"] = perception.SourceHealth{LastEventAt: noon, LastError: dirty, LastErrorAt: noon}
 	r.v.srcState["portfolio"] = worldmodel.SourceView{Name: "portfolio", Degraded: true, Reason: dirty, LastEventAt: noon, ConsecutiveDegraded: 3}
 	c := mustOne(t, r.eval(events.KindPerceptionSourceHealth, noon))
-	if strings.Contains(c.Detail, "AKIAXYZ") || strings.Count(c.Detail, "\n") != 4 {
+	if strings.Contains(c.Detail, "AKIAXYZ") || strings.Count(c.Detail, "\n") != 3 {
 		t.Fatalf("%q", c.Detail)
 	}
 	if e, _ := c.Evidence["last_error"].(string); e == "" || strings.Contains(e, "AKIAXYZ") || utf8.RuneCountInString(e) > staleErrRunes+1 {

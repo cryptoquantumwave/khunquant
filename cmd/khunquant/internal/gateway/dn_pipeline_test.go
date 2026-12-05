@@ -218,7 +218,7 @@ func TestDNTrigger_SingleMessagePerBreach(t *testing.T) {
 				t.Fatalf("message %d: %+v", i, d.Candidate)
 			}
 		}
-		if !strings.Contains(m.Body, "Recommended:") || !strings.Contains(m.Body, "liquidation distance low") || strings.Contains(m.Body, "(explained)") {
+		if !strings.Contains(m.Body, "My suggestion:") || !strings.Contains(m.Body, "it is close to liquidation") || strings.Contains(m.Body, "(explained)") {
 			t.Fatalf("message %d is not a complete template:\n%s\n%s", i, m.Title, m.Body)
 		}
 	}

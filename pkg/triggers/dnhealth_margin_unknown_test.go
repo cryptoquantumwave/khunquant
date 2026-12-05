@@ -55,8 +55,8 @@ func TestDNHealthTrigger_UnknownMarginRatioIsSaidUnknown(t *testing.T) {
 			t.Errorf("unknown margin shown as 0.0%%:\n%s", text)
 		}
 	}
-	if !strings.Contains(c.Title, "margin ratio unknown") || !strings.Contains(c.Detail, "margin ratio unknown") {
-		t.Errorf("title %q / detail %q lack \"margin ratio unknown\"", c.Title, c.Detail)
+	if !strings.Contains(c.Title, "(margin ratio unknown)") || !strings.Contains(c.Detail, "its margin ratio is unknown.") {
+		t.Errorf("title %q / detail %q lack the unknown margin ratio", c.Title, c.Detail)
 	}
 
 	de.lang = "th"
@@ -71,7 +71,7 @@ func TestDNHealthTrigger_KnownMarginRatioIsUnchanged(t *testing.T) {
 	de := newDNEnv(t, DNHealthParams{PlanID: 7, Symbol: "CHZ/USDT:USDT"})
 	h := healthFromCheck(t, deltaneutral.FuturesState{Contracts: 135, ContractSize: 10, MarginRatioPct: 91.2, MarginRatioKnown: true, LiquidationPrice: 0.04})
 	c := de.report(h, noon)[0]
-	if !strings.Contains(c.Detail, "margin ratio 91.2%") || !strings.Contains(c.Title, "margin ratio 91.2%") {
+	if !strings.Contains(c.Detail, "its margin ratio is 91.2%.") || !strings.Contains(c.Title, "(margin ratio 91.2%)") {
 		t.Errorf("title %q / detail %q", c.Title, c.Detail)
 	}
 }

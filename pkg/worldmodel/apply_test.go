@@ -619,6 +619,24 @@ func TestApply_DegradedSourceKeepsPositionsAndMarksThem(t *testing.T) {
 	}
 }
 
+// A failure report moves the source's last event but not the time it last worked: a notice
+// that says "last worked at" must not count the report that it failed.
+func TestApply_SourceLastOKIgnoresFailureReports(t *testing.T) {
+	s := newMemStore(t, newClock())
+	apply(t, s, futuresEvent(t0, "okx", "main", longBTC(135)))
+	apply(t, s, healthEvent(t0.Add(2*time.Minute), HealthPayload{
+		Source: "futures", State: "degraded", Reason: "futures positions unreadable", FailedAccounts: []string{"okx/main"},
+	}))
+	st, _ := s.View().SourceState("futures")
+	if !st.LastOKAt.Equal(t0) || !st.LastEventAt.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("last ok %v, last event %v", st.LastOKAt, st.LastEventAt)
+	}
+	apply(t, s, futuresEvent(t0.Add(4*time.Minute), "okx", "main", longBTC(135)))
+	if st, _ = s.View().SourceState("futures"); !st.LastOKAt.Equal(t0.Add(4 * time.Minute)) {
+		t.Fatalf("last ok %v after a good read", st.LastOKAt)
+	}
+}
+
 func TestApply_MarketHealthTracksProviders(t *testing.T) {
 	s := newMemStore(t, newClock())
 	no, yes := false, true

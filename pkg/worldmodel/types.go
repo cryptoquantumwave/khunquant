@@ -224,6 +224,11 @@ type SourceView struct {
 	Reason      string
 	Failed      []string // accounts or providers the source cannot read, sorted
 	LastEventAt time.Time
+	// LastOKAt is when the source last spoke without reporting a failure (a read that
+	// worked, or a report that it recovered). LastEventAt also moves on a failure
+	// report, so it cannot tell when the source last worked. Zero: not since this
+	// model began (it is not restored across a restart).
+	LastOKAt    time.Time
 	LastErrorAt time.Time
 	// ConsecutiveDegraded counts degraded reports since the source last recovered.
 	ConsecutiveDegraded int

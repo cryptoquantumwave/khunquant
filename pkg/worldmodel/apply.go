@@ -145,8 +145,14 @@ func (s *Store) recordSignal(d *Diff, at time.Time, g Signal) {
 	s.logChange(at, g.Series, signalPrefix+g.Detector, nil, g.Value, g.Trust)
 }
 
-// noteSource records that a source spoke. The caller holds the write lock.
+// noteSource records that a source spoke. The caller holds the write lock. A source that
+// spoke to report a failure (see noteSourceFailure) did not succeed, so lastOK stays.
 func (s *Store) noteSource(name string, at time.Time) *sourceState {
+	return s.noteSourceAs(name, at, true)
+}
+
+// noteSourceAs is noteSource for a speaker that may have spoken only to say it failed.
+func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
 	if !validToken(name, MaxTokenLen) {
 		return nil
 	}
@@ -160,6 +166,9 @@ func (s *Store) noteSource(name string, at time.Time) *sourceState {
 	}
 	if at.After(st.lastEvent) {
 		st.lastEvent = at
+	}
+	if ok && at.After(st.lastOK) {
+		st.lastOK = at
 	}
 	return st
 }
@@ -878,8 +887,8 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noteSource(ev.Source.Name, at)
-	st := s.noteSource(h.Source, at)
+	s.noteSourceAs(ev.Source.Name, at, healthy)
+	st := s.noteSourceAs(h.Source, at, healthy)
 	if st == nil {
 		s.c.factsEvicted.Add(1)
 		return nil

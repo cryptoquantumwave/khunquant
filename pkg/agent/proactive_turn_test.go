@@ -206,11 +206,13 @@ func TestProactiveTurn_DecisionCollected(t *testing.T) {
 	if res.ContractViolated {
 		t.Error("ContractViolated on a turn that used the tool")
 	}
-	if res.FinalText != "done" {
+	// The turn ended on its decision: there was no closing call, so no closing text
+	// and only the first call's usage.
+	if res.FinalText != "" {
 		t.Errorf("FinalText = %q", res.FinalText)
 	}
-	if res.InputTokens != 270 || res.OutputTokens != 20 {
-		t.Errorf("tokens = %d in / %d out, want 270 / 20", res.InputTokens, res.OutputTokens)
+	if res.InputTokens != 120 || res.OutputTokens != 15 {
+		t.Errorf("tokens = %d in / %d out, want 120 / 15", res.InputTokens, res.OutputTokens)
 	}
 	if res.Model != "char-model" {
 		t.Errorf("Model = %q", res.Model)
@@ -294,16 +296,16 @@ func TestProactiveTurn_SeverityCapped(t *testing.T) {
 func TestProactiveTurn_Deadline(t *testing.T) {
 	prov := &scriptProvider{fn: func(ctx context.Context, n int, _ []providers.Message, _ string) (*providers.LLMResponse, error) {
 		if n == 0 {
-			r := respondResponse(map[string]any{"decision": "notify", "text": "an early decision"})
+			r := respondResponse(map[string]any{"decision": "notify", "text": "an early decision", "candidate_ids": []any{"c1"}})
 			return &r, nil
 		}
-		<-ctx.Done() // the model hangs
+		<-ctx.Done() // the model hangs on the second candidate
 		return nil, ctx.Err()
 	}}
 	al := proactiveLoop(t, prov)
 
 	start := time.Now()
-	req := proactiveReq(cand("c1", proactive.SeverityNotice, false))
+	req := proactiveReq(cand("c1", proactive.SeverityNotice, false), cand("c2", proactive.SeverityNotice, false))
 	req.Deadline = 300 * time.Millisecond
 	res, err := al.RunProactiveTurn(context.Background(), req)
 	elapsed := time.Since(start)
@@ -360,7 +362,7 @@ func TestProactiveTurn_UsesLightModelWhenConfigured(t *testing.T) {
 	if res.Model != "light-model" {
 		t.Errorf("Model = %q, want light-model", res.Model)
 	}
-	if lightProv.callCount() != 2 || mainProv.callCount() != 0 {
+	if lightProv.callCount() != 1 || mainProv.callCount() != 0 {
 		t.Errorf("light calls %d, main calls %d: want the light model for every iteration", lightProv.callCount(), mainProv.callCount())
 	}
 	if lightModel != "light-model" {
@@ -373,7 +375,7 @@ func TestProactiveTurn_UsesLightModelWhenConfigured(t *testing.T) {
 		before := mainProv.callCount()
 		req.Model = tier
 		res = mustRun(t, al, req)
-		if res.Model != "char-model" || mainProv.callCount() != before+2 || lightProv.callCount() != 2 {
+		if res.Model != "char-model" || mainProv.callCount() != before+1 || lightProv.callCount() != 1 {
 			t.Errorf("tier %q: Model %q, main %d, light %d", tier, res.Model, mainProv.callCount(), lightProv.callCount())
 		}
 	}
@@ -382,7 +384,7 @@ func TestProactiveTurn_UsesLightModelWhenConfigured(t *testing.T) {
 	agent.LightCandidates, agent.LightProvider, agent.Router = nil, nil, nil
 	req.Model = proactive.ModelTierLight
 	before := mainProv.callCount()
-	if res = mustRun(t, al, req); res.Model != "char-model" || mainProv.callCount() != before+2 {
+	if res = mustRun(t, al, req); res.Model != "char-model" || mainProv.callCount() != before+1 {
 		t.Errorf("no light model: Model %q, main calls %d (was %d)", res.Model, mainProv.callCount(), before)
 	}
 }

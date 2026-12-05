@@ -336,15 +336,19 @@ func TestLeanOption_DoesNotTouchOtherPrompts(t *testing.T) {
 }
 
 // Sweep is for a heartbeat turn only: a candidate-driven turn that sets it is
-// unchanged.
+// unchanged by it (it is lean either way, for its own reason: see composeDecided).
 func TestSweepTurn_FlagIsIgnoredByCandidateTurns(t *testing.T) {
 	prov := script(respondResponse(map[string]any{"decision": "silent"}))
 	al, _ := defaultWorkspaceLoopWith(t, prov, ownerFixture)
 	req := candidateTurnRequest()
 	req.Sweep = true
 	mustRun(t, al, req)
-	if sys := systemPromptOf(t, prov, 0); !strings.Contains(sys, "Chat ID: 424242") {
-		t.Error("a candidate turn got the sweep's lean prompt")
+	prov2 := script(respondResponse(map[string]any{"decision": "silent"}))
+	al2, _ := defaultWorkspaceLoopWith(t, prov2, ownerFixture)
+	req.Sweep = false
+	mustRun(t, al2, req)
+	if a, b := systemPromptOf(t, prov, 0), systemPromptOf(t, prov2, 0); a != b {
+		t.Error("the Sweep flag changed a candidate turn's system prompt")
 	}
 	if got := offeredTools(prov); slices.Contains(got, tools.NameGetPnLSummary) {
 		t.Errorf("a candidate turn got the sweep's tools: %v", got)

@@ -169,7 +169,7 @@ func TestSendDigest_NoQuoteNoRestriction(t *testing.T) {
 	}
 }
 
-// A composer that returns a note gets it first in the session copy of a restricted
+// A composer that returns a note gets it first, marked as the model's, in the session copy of a restricted
 // message, as in the message itself, with the withheld template under it; one that
 // rewrites the body (and says no note) leaves the withheld template there. Neither lets
 // the quoted text in.
@@ -179,7 +179,7 @@ func TestOutbox_ComposedMessageKeepsTheWithheldSession(t *testing.T) {
 		out         func(m Message) Message
 		wantSession string
 	}{
-		"note first":     {func(m Message) Message { m.Note = "model prose"; return m }, "model prose\n\njob\n\n" + SessionWithheld},
+		"note first":     {func(m Message) Message { m.Note = "model prose"; return m }, SessionNoteMark + "model prose\n\njob\n\n" + SessionWithheld},
 		"rewritten body": {func(m Message) Message { m.Body = "rewritten " + instruction; return m }, SessionWithheld},
 	} {
 		ext := cand("external:"+strings.ReplaceAll(name, " ", "")+":ab12cd34", warning, composeLLM, func(c *proactive.Candidate) {

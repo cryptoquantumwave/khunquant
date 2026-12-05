@@ -151,8 +151,9 @@ var _ Gate = (*Governor)(nil)
 // the intervention ID and the decisions of m whatever the result says.
 //
 // A Composer that has words of its own to add sets Message.Note and leaves the rest as
-// m had it: the outbox then puts the note first and the code's sentences under it
-// (LeadWithNote), and keeps the session copy of a restricted message in the same order.
+// m had it: the outbox then checks the note (CheckNote; one that could pass for system text
+// or a card is dropped and the message goes out as the code wrote it), puts it first with
+// the code's sentences under it (LeadWithNote), and marks it as the model's in the session copy.
 // A Composer that returns anything else in Body replaces the body; the session copy then
 // stays the template's.
 //
@@ -462,14 +463,22 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) 
 			// that rewrote the body (it left no Note) leaves the session with the
 			// template alone.
 			composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
-			if note := strings.TrimSpace(composed.Note); note != "" {
+			note := strings.TrimSpace(composed.Note)
+			if err := CheckNote(note); err != nil {
+				// A note that could pass for system text or a card never reaches the owner,
+				// whatever the composer was: the message goes out as the code wrote it.
+				logger.WarnCF("attention", "composer note refused; delivering the template message",
+					map[string]any{"intervention_id": m.InterventionID, "reason": err.Error()})
+				composed, note = m, ""
+			}
+			if note != "" {
 				// The note leads and the code's sentences follow it: the facts are the
 				// template's, whatever else the composer did to the message.
 				composed = LeadWithNote(m, note)
 			}
 			composed.Note = ""
 			m = composed
-			composedOK = true
+			composedOK = true // the compose step ran; a refused note leaves the template, as a silent turn does
 		}
 	}
 
@@ -647,12 +656,17 @@ func groupLead(thai bool) string {
 	return "A few things happened:"
 }
 
-// LeadWithNote lays a message out with the model's note first and the code's sentences
-// (the title, then the rest) under it, so that it reads as the assistant writing with the
-// facts attached. The title moves into the body and Title is left empty: a Deliverer
-// writes the title above the body, and the note must come before it. The session copy of
-// a restricted message gets the same order, from its own body (the one that withholds the
-// quote), so the quote is withheld from it still.
+// LeadWithNote lays a message out with the model's note first, as plain message text, and
+// the code's sentences (the title, then the rest) under it after a divider line, so that it
+// reads as the assistant writing with the facts attached. The title moves into the body and
+// Title is left empty: a Deliverer writes the title above the body, and the note must come
+// before it. The note carries no label in the owner's chat; CheckNote is what keeps it from
+// passing for system text, and the divider is made of characters CheckNote refuses in a note.
+//
+// The session copy is set whenever a note leads: it carries the note under SessionNoteMark,
+// so the model that reads the session knows which paragraph was the model's, then the same
+// title and body as the message, from the body that withholds the quote when the message is
+// restricted. The session copy has no divider.
 //
 // Nothing of the template changes but its order: every figure is still the code's.
 func LeadWithNote(m Message, note string) Message {
@@ -662,10 +676,12 @@ func LeadWithNote(m Message, note string) Message {
 	}
 	out := m
 	out.Note = ""
-	out.Body = joinBlocks(note, m.Title, m.Body)
+	out.Body = joinBlocks(note, noteDivider, m.Title, m.Body)
+	session := m.Body
 	if m.SessionRestricted {
-		out.SessionBody = joinBlocks(note, m.Title, m.SessionBody)
+		session = m.SessionBody
 	}
+	out.SessionBody = joinBlocks(SessionNoteMark+note, m.Title, session)
 	out.Title = ""
 	return out
 }

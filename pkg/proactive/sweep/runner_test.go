@@ -418,8 +418,8 @@ func TestSweep_PromptIsDeterministic(t *testing.T) {
 		{Key: "c:1", Kind: "c", Severity: proactive.SeverityWarning, At: t0},
 	}
 	d := bigMove()
-	p1 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), topics, "hb")
-	p2 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), []Topic{topics[2], topics[1], topics[0]}, "hb")
+	p1 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), "", topics, "hb")
+	p2 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), "", []Topic{topics[2], topics[1], topics[0]}, "hb")
 	if p1 != p2 {
 		t.Fatalf("order of the topics changed the prompt:\n%s\n---\n%s", p1, p2)
 	}

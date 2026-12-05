@@ -553,6 +553,9 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 			// something did. It runs on every tick, also when HEARTBEAT.md lists no
 			// task: its reconciliation does not depend on one.
 			s.HeartbeatService.SetRunWithoutTasks(true)
+			// Its prompt carries the changes and a portfolio summary, so the default
+			// template's scan is left out of it (an edited file is kept whole).
+			s.HeartbeatService.SetSweepPrompt(true)
 			s.HeartbeatService.SetContextHandler(h)
 		} else {
 			s.HeartbeatService.SetContextHandler(newGovernedHandler(

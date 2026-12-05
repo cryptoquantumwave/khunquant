@@ -91,7 +91,9 @@ type ProactiveHeartbeatConfig struct {
 	Model string `json:"model" env:"KHUNQUANT_PROACTIVE_HEARTBEAT_MODEL"` // primary | light
 	// Tools names the tools a governed heartbeat's turn is offered, so that each
 	// run does not pay for the definitions of tools it will not use. Empty is the
-	// built-in portfolio-check set; ["*"] is every tool a proactive turn may call.
+	// built-in portfolio-check set (in sweep mode a smaller one: the sweep's prompt
+	// already carries the portfolio, so the scan tools are not offered); ["*"] is
+	// every tool a proactive turn may call.
 	// The list can only narrow what the turn's ceiling allows: naming a tool the
 	// ceiling denies (message, create_order) offers nothing. Unknown names are
 	// warned about and ignored. It has no effect on the legacy heartbeat. From

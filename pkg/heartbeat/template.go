@@ -2,6 +2,7 @@ package heartbeat
 
 import (
 	_ "embed"
+	"fmt"
 	"strings"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
@@ -65,6 +66,69 @@ func idleTemplateV2() string {
 		return templateV2
 	}
 	return templateV2[:i+len(userTasksMarker)] + "\n"
+}
+
+// defaultTasksV2 is what the v2 template lists under its tasks line: the one default
+// task, which asks for the full scan the template describes.
+func defaultTasksV2() string {
+	i := strings.Index(templateV2, userTasksMarker)
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(templateV2[i+len(userTasksMarker):])
+}
+
+// normalizeText unifies line endings and trailing blanks and trims, so that a file
+// saved by an editor that changed them still compares equal to the template.
+func normalizeText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// SweepContent is the part of HEARTBEAT.md a sweep turn is given.
+//
+// The default v2 template is written for a heartbeat that scans the portfolio by
+// hand: its "Step 1" tells the model to call a dozen tools, which a sweep has
+// already made unnecessary (the changes and a portfolio summary come in the prompt,
+// computed by code) and which cost a model call each. So for the untouched template
+// the sweep keeps only what the owner added below the tasks line: the default task
+// ("run the full portfolio + market scan above") is dropped with the scan it refers
+// to, and whatever the owner wrote there stays, in their words.
+//
+// A file that is not the untouched template is the owner's: it is returned whole
+// (an edited template, a v1 file, a file with no tasks line), and its cost is
+// theirs. The file itself is never changed.
+func SweepContent(content string) string {
+	i := strings.Index(content, userTasksMarker)
+	t := strings.Index(templateV2, userTasksMarker)
+	if i < 0 || t < 0 || !IsV2Template(content) {
+		return content
+	}
+	if normalizeText(content[:i+len(userTasksMarker)]) != normalizeText(templateV2[:t+len(userTasksMarker)]) {
+		return content // the owner edited the template's own text
+	}
+	tasks := normalizeText(content[i+len(userTasksMarker):])
+	if def := normalizeText(defaultTasksV2()); def != "" {
+		tasks = normalizeText(strings.Replace(tasks, def, "", 1))
+	}
+	return tasks
+}
+
+// SweepPrompt is the prompt a sweep heartbeat gives its turn in place of
+// GovernedPrompt: the time and the owner's own tasks (SweepContent), with no
+// instruction to scan, because the sweep's prompt already carries what changed and
+// says how to judge it. now is formatted by the caller.
+func SweepPrompt(now, content string) string {
+	tasks := SweepContent(content)
+	if tasks == "" {
+		return fmt.Sprintf("# Heartbeat Check\n\nCurrent time: %s\n", now)
+	}
+	return fmt.Sprintf("# Heartbeat Check\n\nCurrent time: %s\n\n"+
+		"The owner's own heartbeat tasks (they apply on top of the rules above):\n\n%s\n", now, tasks)
 }
 
 // TemplateAdvisory returns what to tell the operator when content is the v1

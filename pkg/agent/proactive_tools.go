@@ -76,6 +76,64 @@ var heartbeatTools = []string{
 	tools.NameRemember,
 }
 
+// sweepTools is the tool subset of a heartbeat sweep's turn when the request names
+// none. The sweep's prompt already carries what the portfolio scan of the generic
+// heartbeat would fetch (the changes, and a summary of the latest snapshot by venue,
+// class and holding, written by code), so the scan tools are not offered: a model
+// offered list_portfolios and get_total_value calls them, one a model call each, and
+// two venues in three cannot even quote them in the default currency. What stays is
+// what judging ONE change can need: the profile, a price, the position behind a move,
+// futures margin, the plans that already act on it.
+//
+//	tool                       why a sweep has it
+//	get_profile                the owner's language, thresholds and quiet hours
+//	get_assets_list            holdings, when a change names one the summary does not
+//	get_pnl_summary            realised / unrealised PnL, when a total moved
+//	get_pnl_detail             position-level breakdown behind a move
+//	get_ticker, get_tickers    current price of a held asset, to confirm a move
+//	futures_get_positions      leveraged exposure behind a futures change
+//	futures_risk_summary       margin ratio, distance to liquidation
+//	funding_rate_history       a funding spike that changes carrying cost
+//	get_dca_summary            a plan that already buys the dip
+//	get_delta_neutral_summary  a hedge whose legs cancel the move
+//	calculate_indicators       context for an asset that moved
+//	remember                   suggest a memory (the owner confirms it in the digest)
+//
+// Not offered, against the generic heartbeat's: list_portfolios, get_total_value and
+// portfolio_allocation (the summary), snapshot_summary and query_snapshots (the day's
+// start and the peak are in the summary), take_snapshot (a snapshot the model takes
+// lands in the owner's own snapshot history and, when it is the newest, in the chat
+// prompt's portfolio line, possibly with venues missing; the sweep's code already has
+// the automatic 15-minute snapshots), market_analysis, web_search, web_fetch (a sweep reads no outside text: it would
+// lower the turn's trust for nothing) and load_skill (nothing here names a skill). An
+// owner who sets proactive.heartbeat.tools gets exactly the list they wrote.
+var sweepTools = []string{
+	tools.NameGetProfile,
+	tools.NameGetAssetsList,
+	tools.NameGetPnLSummary,
+	tools.NameGetPnLDetail,
+	tools.NameGetTicker,
+	tools.NameGetTickers,
+	tools.NameFuturesGetPositions,
+	tools.NameFuturesRiskSummary,
+	tools.NameFundingRateHistory,
+	tools.NameGetDCASummary,
+	tools.NameGetDeltaNeutralSummary,
+	tools.NameCalculateIndicators,
+	tools.NameRemember,
+}
+
+// sweepToolNames is the tool list of a sweep turn's request: the owner's own when they
+// named any, otherwise sweepTools.
+func sweepToolNames(requested []string) []string {
+	for _, n := range requested {
+		if strings.TrimSpace(n) != "" {
+			return requested
+		}
+	}
+	return sweepTools
+}
+
 // candidateTools is the tool subset of a candidate-driven turn when the request
 // names none. Such a turn composes a message about candidates the system already
 // found and shows the owner the evidence itself, so it needs the owner's profile,

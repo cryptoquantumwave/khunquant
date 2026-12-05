@@ -113,6 +113,9 @@ type HeartbeatService struct {
 	// the file: it reconciles the sources and looks at what changed, and the file
 	// only tells the model what the owner cares about.
 	runWithoutTasks bool
+
+	// sweepPrompt: a governed run builds its prompt with SweepPrompt (guarded by mu).
+	sweepPrompt bool
 }
 
 // SetClock makes the schedule and the log timestamps read c. Call it before Start; a nil
@@ -218,6 +221,16 @@ func (hs *HeartbeatService) SetRunWithoutTasks(v bool) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	hs.runWithoutTasks = v
+}
+
+// SetSweepPrompt makes a governed heartbeat build its prompt with SweepPrompt. It is
+// for a sweep, whose turn is given the changes and a portfolio summary by code, so
+// the default template's scan is not repeated in it. Set it before Start. An
+// owner-edited HEARTBEAT.md is still given whole.
+func (hs *HeartbeatService) SetSweepPrompt(v bool) {
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	hs.sweepPrompt = v
 }
 
 // Interval is the current interval, after the minimum and the default.
@@ -594,6 +607,7 @@ func (hs *HeartbeatService) buildPrompt() string {
 	hs.mu.RLock()
 	contract := hs.contract
 	always := hs.runWithoutTasks
+	sweepPrompt := hs.sweepPrompt
 	hs.mu.RUnlock()
 
 	var content string
@@ -622,6 +636,9 @@ func (hs *HeartbeatService) buildPrompt() string {
 		// The proactive turn puts its own contract (respond_proactive, silence
 		// by default) ahead of this text, so it must not ask for HEARTBEAT_OK or
 		// for actions.
+		if sweepPrompt {
+			return SweepPrompt(now, content)
+		}
 		return GovernedPrompt(now, content)
 	}
 	// The legacy time carries the UTC offset, so the model can apply quiet hours

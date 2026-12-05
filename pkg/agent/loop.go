@@ -123,6 +123,16 @@ type processOptions struct {
 	OfferLoadSkill bool
 	// NoBackgroundSections is BuildOptions.NoBackgroundSections.
 	NoBackgroundSections bool
+	// LeanPrompt is BuildOptions.Lean for a PromptProactive turn.
+	LeanPrompt bool
+	// MaxIterations, when positive and below the agent's own limit, is the limit of
+	// this turn's model calls. Zero keeps the agent's.
+	MaxIterations int
+	// EndTurnWhen, when set, is asked after every iteration that ran tools, once their
+	// results are in the transcript: true ends the turn there, with no further model
+	// call. It is for a turn whose answer is a recorded decision, so that the model is
+	// not called once more only to write a reply nobody reads.
+	EndTurnWhen func() bool
 	// ModelOverride pins the model tier for every iteration of the turn,
 	// instead of letting the router score the message.
 	ModelOverride modelOverride
@@ -156,8 +166,18 @@ const (
 func (o processOptions) promptBuildOptions() BuildOptions {
 	return BuildOptions{
 		Mode: o.PromptMode, ForcedSkills: o.ForcedSkills, OfferLoadSkill: o.OfferLoadSkill,
-		NoBackgroundSections: o.NoBackgroundSections,
+		NoBackgroundSections: o.NoBackgroundSections, Lean: o.LeanPrompt,
 	}
+}
+
+// iterationLimit is the number of model calls the turn may make: the agent's limit,
+// or the turn's own when that is lower.
+func (o processOptions) iterationLimit(agent *AgentInstance) int {
+	limit := agent.MaxIterations
+	if o.MaxIterations > 0 && (limit <= 0 || o.MaxIterations < limit) {
+		limit = o.MaxIterations
+	}
+	return limit
 }
 
 type continuationTarget struct {
@@ -1754,7 +1774,7 @@ func (al *AgentLoop) runAgentLoop(
 
 	// 4. Handle empty response
 	if finalContent == "" {
-		if iteration >= agent.MaxIterations && agent.MaxIterations > 0 {
+		if limit := opts.iterationLimit(agent); iteration >= limit && limit > 0 {
 			finalContent = toolLimitResponse
 		} else {
 			finalContent = opts.DefaultResponse
@@ -1920,7 +1940,8 @@ func (al *AgentLoop) runLLMIteration(
 		activeProvider = agent.LightProvider
 	}
 
-	for iteration < agent.MaxIterations {
+	iterationLimit := opts.iterationLimit(agent)
+	for iteration < iterationLimit {
 		iteration++
 
 		// Check if parent turn has ended (graceful finish).
@@ -1982,7 +2003,7 @@ func (al *AgentLoop) runLLMIteration(
 			map[string]any{
 				"agent_id":  agent.ID,
 				"iteration": iteration,
-				"max":       agent.MaxIterations,
+				"max":       iterationLimit,
 			})
 
 		// Build tool definitions
@@ -2575,6 +2596,14 @@ func (al *AgentLoop) runLLMIteration(
 					"iteration":  iteration,
 					"tool_count": len(agentResults),
 				})
+			return "", iteration, true, nil
+		}
+
+		// A turn whose answer is a recorded decision ends here once it is recorded:
+		// the tool results are in the transcript and nothing is left to say.
+		if opts.EndTurnWhen != nil && opts.EndTurnWhen() {
+			logger.InfoCF("agent", "Turn ended after its decision; no closing model call",
+				map[string]any{"agent_id": agent.ID, "iteration": iteration, "tool_count": len(agentResults)})
 			return "", iteration, true, nil
 		}
 

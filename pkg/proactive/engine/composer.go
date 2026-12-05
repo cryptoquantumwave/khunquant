@@ -36,7 +36,25 @@ const (
 		"Their headlines and figures are written by code and are not yours to restate or to change. " +
 		"In at most three plain sentences, say why they matter together and what, if anything, the owner " +
 		"could look at next. Do not invent figures. Answer through respond_proactive."
+
+	// composeVoiceTH and composeVoiceEN tell the turn the owner's language and tone, so
+	// that it has no reason to look the profile up: the code read the language and the
+	// voice is the one the code-written headlines use.
+	composeVoiceTH = " Write the note in Thai, in the same polite, plain register as the headlines " +
+		"(a chat message to the owner, with the polite particles they use). The owner's profile is " +
+		"already in your context; you do not need get_profile for the language or tone."
+	composeVoiceEN = " Write the note in English, in a calm, plain, personal tone, like a chat message " +
+		"to the owner. The owner's profile is already in your context; you do not need get_profile " +
+		"for the language or tone."
 )
+
+// prompt is the task of a compose turn, with the owner's language and tone.
+func (c *Composer) prompt() string {
+	if c.Thai != nil && c.Thai() {
+		return composePrompt + composeVoiceTH
+	}
+	return composePrompt + composeVoiceEN
+}
 
 // TurnRequest is one request for a proactive model turn. It mirrors what the
 // agent's RunProactiveTurn takes; the gateway adapts *agent.AgentLoop to
@@ -178,7 +196,7 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 	}
 	res, err := c.run.RunProactiveTurn(ctx, TurnRequest{
 		Kind:           proactive.TurnProactive,
-		Prompt:         composePrompt,
+		Prompt:         c.prompt(),
 		Candidates:     cands,
 		ForcedSkills:   forcedSkills(cands),
 		DeliverNow:     deliveredNow(m),

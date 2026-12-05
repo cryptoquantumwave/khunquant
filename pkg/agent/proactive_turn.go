@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/cryptoquantumwave/khunquant/pkg/randsrc"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,12 @@ const (
 	// last active chat.
 	proactiveFallbackChannel = "system"
 	proactiveFallbackChatID  = "proactive"
+
+	// sweepMaxIterations is how many model calls a sweep turn may make. A silent sweep
+	// needs one; a material one a few lookups and its decisions. A model that loops is
+	// ended here, with the failure a turn without a decision always had, instead of
+	// at the agent's 30 calls.
+	sweepMaxIterations = 6
 
 	// Bounds on the candidate list rendered into the prompt. Candidate text can
 	// come from outside the process, so every field and the list are capped.
@@ -102,6 +109,15 @@ type ProactiveTurnRequest struct {
 	// next turn that does show it still sees the changes since ITS last look. The
 	// default (false) is every other turn exactly as before.
 	CallerSuppliesChanges bool
+	// Sweep marks the turn of a heartbeat sweep (TurnHeartbeatLegacy only; ignored for
+	// any other kind). The sweep's prompt carries the changes and a portfolio summary
+	// that code wrote, so the turn is built to judge them, not to scan: a lean system
+	// prompt (BuildOptions.Lean), the sweep's own default tool subset (sweepTools),
+	// at most sweepMaxIterations model calls, and no model call after a silent
+	// decision. The ceiling, the kind, the decisions and their handling are those of
+	// every heartbeat turn. The default (false) is the governed heartbeat exactly as
+	// before.
+	Sweep bool
 	// DeliverNow says attention decided to deliver the candidates' message now (the
 	// composer runs only for a message that is about to be delivered), so quiet
 	// hours were respected upstream. A turn without it can never call propose_order.
@@ -329,7 +345,12 @@ func (al *AgentLoop) runProactiveTurn(
 	// The tools of the turn: its subset, narrowed further by the ceiling at
 	// definition and execution time. The skills listing is only worth its bytes
 	// when the turn can load a skill, so it follows load_skill.
-	subset := proactiveToolFilter(req.Kind, req.Tools)
+	sweep := req.Sweep && req.Kind == proactive.TurnHeartbeatLegacy
+	requested := req.Tools
+	if sweep {
+		requested = sweepToolNames(req.Tools)
+	}
+	subset := proactiveToolFilter(req.Kind, requested)
 	offerSkills := false
 	if subset == nil || subset(tools.NameLoadSkill) {
 		_, offerSkills = agent.Tools.Get(tools.NameLoadSkill)
@@ -346,6 +367,20 @@ func (al *AgentLoop) runProactiveTurn(
 
 	report := &turnReport{}
 	sessionKey := sessionKeyAgentPrefix + agent.ID + ":proactive"
+
+	var endTurnWhen func() bool
+	maxIterations := 0
+	if sweep {
+		maxIterations = sweepMaxIterations
+		// A silent decision is the whole answer ("nothing is material"): the turn ends
+		// when it is recorded. A decision to tell the owner does not end it, because a
+		// model that calls one tool a step has more topics to declare.
+		endTurnWhen = func() bool {
+			return slices.ContainsFunc(collector.Decisions(), func(d proactive.Decision) bool {
+				return d.Kind == proactive.DecideSilent
+			})
+		}
+	}
 
 	final, err := al.runAgentLoop(ctx, agent, processOptions{
 		SessionKey:           sessionKey,
@@ -366,6 +401,9 @@ func (al *AgentLoop) runProactiveTurn(
 		NoOutbound:           true,
 		Report:               report,
 		NoBackgroundSections: req.CallerSuppliesChanges,
+		LeanPrompt:           sweep,
+		MaxIterations:        maxIterations,
+		EndTurnWhen:          endTurnWhen,
 	})
 
 	res.InputTokens, res.OutputTokens, res.Model = report.snapshot()

@@ -120,6 +120,7 @@ func sweepHandler(
 		Settler:    rt.engine,
 		World:      store,
 		Topics:     sweepTopicSource{log: s.Attention, now: d.nowFn()},
+		Portfolio:  store.View().Portfolio,
 		Now:        d.nowFn(),
 		Turn: func(ctx context.Context, prompt string) (sweep.Outcome, error) {
 			req := heartbeatTurnRequest(prompt, deadline, eff.HeartbeatModel, eff.HeartbeatTools)
@@ -128,6 +129,10 @@ func sweepHandler(
 			// overlapping list that also costs the first call up to 1,600 characters),
 			// and must not move that section's window (MarkProactive) either.
 			req.CallerSuppliesChanges = true
+			// And it is a sweep: judging computed changes, not scanning, so a lean
+			// system prompt, the sweep's tool subset and call cap, and no closing call
+			// after a silent decision.
+			req.Sweep = true
 			res, err := run.RunProactiveTurn(ctx, req)
 			return sweep.Outcome{Decisions: res.Decisions, Meta: res}, err
 		},

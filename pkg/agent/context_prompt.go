@@ -66,6 +66,13 @@ type BuildOptions struct {
 	// not read two overlapping lists and the first call does not carry both. The
 	// static prompt is the same either way, so it is not part of the cache key.
 	NoBackgroundSections bool
+	// Lean is for the heartbeat sweep's turn and only PromptProactive reads it. On top
+	// of the proactive prompt it leaves out what the owner has not written: a USER.md
+	// or MEMORY.md that is still the installed template says nothing about the owner
+	// and costs its bytes on every call. It also leaves out the "Current Session"
+	// block (channel and chat id), which a turn that sends nothing has no use for.
+	// SOUL.md, an edited USER.md, the owner's memory and the profile line stay.
+	Lean bool
 }
 
 // promptCacheKey identifies one cached system prompt. ForcedSkills is the
@@ -75,6 +82,7 @@ type promptCacheKey struct {
 	forced string
 	memCap int
 	skills bool // OfferLoadSkill, PromptProactive only
+	lean   bool // Lean, PromptProactive only
 }
 
 // normalize reduces options to the fields that affect the prompt for the mode,
@@ -105,6 +113,8 @@ func (o BuildOptions) normalize() (BuildOptions, promptCacheKey) {
 	if o.Mode == PromptProactive {
 		norm.OfferLoadSkill = o.OfferLoadSkill
 		key.skills = o.OfferLoadSkill
+		norm.Lean = o.Lean
+		key.lean = o.Lean
 	}
 	return norm, key
 }

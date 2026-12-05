@@ -188,6 +188,17 @@ func TestSweepHandler_ModelTierToolsAndDeadlineAreTheOwners(t *testing.T) {
 		q.Deadline != heartbeatDeadline(2*time.Hour) || !q.CallerSuppliesChanges {
 		t.Fatalf("turn request = %+v", q)
 	}
+	// It is the sweep's turn (lean prompt, call cap, no closing call after silence), and
+	// its prompt carries what a scan would have fetched: the portfolio summary, written
+	// by code from the world model's snapshot, and the rules for judging it.
+	if !q.Sweep {
+		t.Fatalf("the sweep's turn request is not marked Sweep: %+v", q)
+	}
+	for _, want := range []string{"## Portfolio now", "Total 94000", "## How to judge"} {
+		if !strings.Contains(q.Prompt, want) {
+			t.Errorf("the sweep prompt lacks %q:\n%s", want, q.Prompt)
+		}
+	}
 	if !strings.Contains(q.Prompt, "the heartbeat prompt") || !strings.Contains(q.Prompt, "Changes since your last look") {
 		t.Fatalf("prompt:\n%s", q.Prompt)
 	}

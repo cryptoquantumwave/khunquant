@@ -136,7 +136,8 @@ func governedHeartbeatHandler(
 	return func(ctx context.Context, prompt, _, _ string) *tools.ToolResult {
 		res, err := run.RunProactiveTurn(ctx, heartbeatTurnRequest(prompt, deadline, tier, toolNames))
 		if errors.Is(err, proactive.ErrTurnSkipped) {
-			// Over the cognition budget: this tick is skipped (the scheduler logged why).
+			// Over the cognition budget, or yielded to an alert's note: this tick is
+			// skipped (the error says which).
 			return tools.SilentResult("Heartbeat skipped: " + err.Error())
 		}
 		if err != nil {
@@ -241,6 +242,9 @@ func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why stri
 	}
 
 	text := strings.TrimSpace(d.Text)
+	if tok := proactive.MarkupToken(text + "\n" + d.Question); tok != "" {
+		return attention.Item{}, false, "text contains model markup (" + tok + ")"
+	}
 	question := ""
 	if d.Kind == proactive.DecideAsk {
 		question = strings.TrimSpace(d.Question)

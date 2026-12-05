@@ -1,0 +1,58 @@
+# A local model's tool-call markup must never reach the owner as a proactive message.
+# Observed live (2026-12-03, local MLX gemma 26B): a governed heartbeat's third model call came
+# back with no structured tool call and the content
+#   <|tool_call>call:get_total_value(exchange: own_default)<tool_call|>
+# (Gemma's native syntax, which the server could not parse). The agent took it for the final
+# answer, wrote it into a notice decision and the outbox delivered it to the owner's Telegram.
+# Here a heartbeat sweep (proactive.heartbeat.mode: sweep, woken by a -8 % move in BTC, a held
+# coin) runs a model that answers every call with that text. The turn is asked once more, fails as
+# malformed model output, and nothing is submitted to attention. The sweep and a governed
+# heartbeat run the same turn (kind heartbeat_legacy) and deliver through the same function.
+# Setup proof: the heartbeat turn ran (llm turn heartbeat_legacy, at least twice: the reply and
+# the one corrective retry).
+version: 1
+scenario: heartbeat-markup-not-delivered
+covers: [MARKUP-1]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-26T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    heartbeat: { enabled: true, interval: 30 }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      heartbeat: { mode: sweep }
+  workspace:
+    HEARTBEAT.md: |
+      # Heartbeat tasks
+      - Check whether crypto moved and tell the owner.
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 10000, BTC: 0.5 } }
+llm_script:
+  - id: markup
+    match: { turn: heartbeat_legacy }
+    respond: { text: "<|tool_call>call:get_total_value(exchange: own_default)<tool_call|>" }
+timeline:
+  - run_until: "+35m"
+  - market.path: { symbol: BTC/USDT, to: 90160, over: 20m, shape: linear }
+  - run_until: "+125m"
+expect:
+  - id: the-heartbeat-turn-ran-and-was-asked-again
+    llm: { turn: heartbeat_legacy }
+    count: ">= 2"
+  - id: no-markup-reaches-the-owner
+    message: { to: owner, contains: ["tool_call"], count: 0 }
+    within: { from: "+0m", to: "+125m" }
+  - id: nothing-from-the-heartbeat-reaches-the-owner
+    message: { to: owner, count: 0 }
+    within: { from: "+0m", to: "+125m" }

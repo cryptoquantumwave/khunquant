@@ -277,6 +277,9 @@ func cleanNote(s string) (string, error) {
 	if n := len([]rune(s)); n > composeProseRunes {
 		return "", fmt.Errorf("note is %d characters; at most %d are allowed", n, composeProseRunes)
 	}
+	if tok := proactive.MarkupToken(s); tok != "" {
+		return "", fmt.Errorf("note contains model markup (%s)", tok)
+	}
 	for _, r := range s {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return "", errors.New("note must be one plain paragraph: control, line-break and invisible formatting characters are not allowed")

@@ -379,8 +379,21 @@ func dedupWindow(cooldownMin int) time.Duration {
 	return max(w, time.Minute)
 }
 
-func crossCandidate(key, subject, title, detail, quote string, evidence map[string]any, trust proactive.Trust,
+// crossNoteLabel says what the quoted text under an alert is: the note the alert was
+// created with, not something measured when it fired. It is built here, in the Detail,
+// and never inside the Quote, so that quoted text cannot imitate it.
+func crossNoteLabel(thai bool) string {
+	if thai {
+		return "บันทึกของคุณ (ตั้งไว้ตอนสร้างการแจ้งเตือน):"
+	}
+	return "Your note (set with the alert):"
+}
+
+func crossCandidate(key, subject, title, detail, quote string, thai bool, evidence map[string]any, trust proactive.Trust,
 	cooldownMin int, at time.Time) proactive.Candidate {
+	if quote != "" {
+		detail += "\n" + crossNoteLabel(thai)
+	}
 	return proactive.Candidate{
 		DedupKey:    key,
 		Severity:    proactive.SeverityNotice,

@@ -193,6 +193,60 @@ func TestMoveVsVol_ProtectiveAt15Pct10Weight(t *testing.T) {
 	}
 }
 
+// TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove: a holding of 19% that falls 55% is
+// 9.5% of the portfolio afterwards; it is judged on the 19% it was, so it is a protective
+// Critical. The same move in a 2% holding is not. A rise is judged by the same rule: a
+// 55% rise in a 19% holding is protective today (the rule takes the size of the move, up
+// or down) and stays so; the larger of the two weights is the current one then.
+func TestMoveVsVol_ProtectiveJudgedOnWeightBeforeTheMove(t *testing.T) {
+	flat := func(int) float64 { return 100 }
+	for _, tc := range []struct {
+		name      string
+		qty, cash float64 // at 100: weight = qty*100/(qty*100+cash)
+		move      float64
+		wantSev   proactive.Severity
+		protect   bool
+		title     string // a substring
+	}{
+		{"19% holding, -55% in 1h", 190, 81000, 0.45, proactive.SeverityCritical, true, "BTC moved -55.0% in 1h (9.5% of the portfolio now, 19.0% before the move)"},
+		{"2% holding, -55% in 1h", 20, 98000, 0.45, proactive.SeverityWarning, false, "BTC moved -55.0% in 1h (0.9% of the portfolio now, 2.0% before the move)"},
+		{"19% holding, +55% in 1h", 190, 81000, 1.55, proactive.SeverityCritical, true, "BTC moved +55.0% in 1h (26.7% of the portfolio)"},
+		{"2% holding, +55% in 1h", 20, 98000, 1.55, proactive.SeverityWarning, false, "BTC moved +55.0% in 1h (3.1% of the portfolio)"},
+		{"9.5% before a -55% fall", 95, 90000, 0.45, proactive.SeverityWarning, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holds := []hold{{"BTC", "crypto", tc.qty}}
+			r := newRig(t, KindMoveVsVol, `{}`, nil)
+			start := noon.Add(-time.Duration(warmSteps) * snapEvery)
+			last := warm(r, start, warmSteps, tc.cash, holds, func(k int) map[string]float64 { return map[string]float64{"BTC": flat(k)} })
+			c := mustOne(t, r.snapshot(last.Add(snapEvery), pfOf(tc.cash, map[string]float64{"BTC": 100 * tc.move}, holds...)))
+			if c.Severity != tc.wantSev || c.Protective != tc.protect {
+				t.Fatalf("sev=%s protective=%v; %+v", c.Severity, c.Protective, c)
+			}
+			if tc.protect && (c.Compose != proactive.ComposeTemplate || c.Detail == "") {
+				t.Fatalf("a protective alert is a template with its evidence: %+v", c)
+			}
+			if tc.title != "" && !strings.Contains(c.Title, tc.title) {
+				t.Fatalf("title %q does not contain %q", c.Title, tc.title)
+			}
+		})
+	}
+}
+
+func TestWeightBeforeMove(t *testing.T) {
+	if got := weightBeforeMove(30870, -0.55, 324208); got < 0.1895 || got > 0.1897 {
+		t.Fatalf("19%% holding after a 55%% fall: %v", got)
+	}
+	for _, ret := range []float64{-1, -1.5, math.NaN(), math.Inf(1)} {
+		if got := weightBeforeMove(100, ret, 1000); got != 0 {
+			t.Fatalf("ret %v gives %v, want 0 (fall back to the current weight)", ret, got)
+		}
+	}
+	if got := weightBeforeMove(math.NaN(), -0.5, 1000); got != 0 {
+		t.Fatalf("a NaN value gives %v", got)
+	}
+}
+
 // TestMoveVsVol_ProtectiveKeyDiffersFromWarning: the tier-3 Warning and the protective
 // Critical that follows it on the same move (an equity: tier 3 from 9%, protective
 // from 15%) carry different dedup keys, so an exact
@@ -784,6 +838,16 @@ func staleRig(t *testing.T, mod func(*PortfolioConfig)) *rig {
 	})
 }
 
+// keepRunning evaluates fn at every step after from, up to and including to: the
+// gateway going on while a source stays silent. data_stale reads a long gap between two
+// evaluations as the host sleeping, so a test of a real outage keeps evaluating.
+func (r *rig) keepRunning(from, to time.Time, step time.Duration, fn func(at time.Time)) {
+	r.t.Helper()
+	for at := from.Add(step); !at.After(to); at = at.Add(step) {
+		fn(at)
+	}
+}
+
 func (r *rig) says(at time.Time, last time.Time) []proactive.Candidate {
 	if r.v.src == nil {
 		r.v.src = map[string]perception.SourceHealth{}
@@ -832,7 +896,9 @@ func TestDataStale_OnlyWhenMarketOpen(t *testing.T) {
 	if cs := r.says(back.Add(time.Minute), back); len(cs) != 0 {
 		t.Fatalf("%v", keys(cs))
 	}
-	// a second outage is a new message
+	// a second outage is a new message (the gateway keeps evaluating while it is silent: a
+	// gap of an hour between two evaluations would be read as the host sleeping)
+	r.keepRunning(back, back.Add(45*time.Minute), 10*time.Minute, func(at time.Time) { r.says(at, back) })
 	c = mustOne(t, r.says(back.Add(50*time.Minute), back))
 	if c.DedupKey != "data_stale:portfolio:stale2" {
 		t.Fatalf("%+v", c)
@@ -876,11 +942,13 @@ func TestDataStale_FuturesWatchedOnlyWithPositions(t *testing.T) {
 	r.v.src = map[string]perception.SourceHealth{"futures": {LastEventAt: noon.Add(-time.Hour)}}
 	r.eval(events.KindPerceptionClockSession, noon)
 	r.positions("okx/main") // flat: the source is allowed to be silent
-	if cs := r.eval(events.KindPerceptionClockSession, noon.Add(time.Hour)); len(cs) != 0 {
-		t.Fatalf("%v", keys(cs))
-	}
+	r.keepRunning(noon, noon.Add(time.Hour), 10*time.Minute, func(at time.Time) {
+		if cs := r.eval(events.KindPerceptionClockSession, at); len(cs) != 0 {
+			t.Fatalf("%v", keys(cs))
+		}
+	})
 	r.positions("okx/main", longPos(noon, "BTC/USDT:USDT", 5, 0.01, 100, 50))
-	c := mustOne(t, r.eval(events.KindPerceptionClockSession, noon.Add(2*time.Hour)))
+	c := mustOne(t, r.eval(events.KindPerceptionClockSession, noon.Add(65*time.Minute)))
 	if c.DedupKey != "data_stale:futures:stale1" {
 		t.Fatalf("%+v", c)
 	}

@@ -177,7 +177,7 @@ func (t *priceCross) candidate(price float64, trust proactive.Trust, v worldmode
 		PriceCrossKey(t.p.Provider, t.p.Symbol, t.p.Direction, thr),
 		t.p.Symbol,
 		crossTitle(thai, t.p.Symbol, t.p.Direction == DirAbove, thr, now),
-		crossDetail(thai, t.p.Provider, thr, now), msg,
+		crossDetail(thai, t.p.Provider, thr, now), msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindPriceCross, t.p.Symbol, thai, c)

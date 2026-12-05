@@ -72,6 +72,9 @@ type turnSpec struct {
 	Session  string
 	Budgeted bool
 	Deadline time.Duration
+	// MaxQueueWait and YieldTo are the job's (see cognition.Job).
+	MaxQueueWait time.Duration
+	YieldTo      []proactive.TurnKind
 	// Fallback runs when the job is skipped (budget) or overran its deadline; nil
 	// logs one line and does nothing else. It is never a model call.
 	Fallback func(ctx context.Context, reason string) error
@@ -101,6 +104,7 @@ func (al *AgentLoop) submit(
 	ch, err := s.Submit(ctx, cognition.Job{
 		Kind: spec.Kind, Priority: spec.Priority, SessionKey: spec.Session,
 		Deadline: spec.Deadline, Budgeted: spec.Budgeted,
+		MaxQueueWait: spec.MaxQueueWait, YieldTo: spec.YieldTo,
 		Run: func(jctx context.Context) (cognition.Usage, error) {
 			st.started.Store(true)
 			agg := &usageAgg{}

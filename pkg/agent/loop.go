@@ -166,8 +166,12 @@ type continuationTarget struct {
 	ChatID     string
 }
 
+// errMalformedModelOutput marks a turn that ended with the model's own
+// tool-call or chat-template markup where a tool call or an answer belonged.
+var errMalformedModelOutput = errors.New("model reply was tool-call markup, not a tool call or an answer")
+
 const (
-	defaultResponse           = "The model returned an empty response. This may indicate a provider error or token limit."
+	defaultResponse          = "The model returned an empty response. This may indicate a provider error or token limit."
 	toolLimitResponse         = "I've reached `max_tool_iterations` without a final response. Increase `max_tool_iterations` in config.json if this task needs more tool steps."
 	sessionKeyAgentPrefix     = "agent:"
 	metadataKeyAccountID      = "account_id"
@@ -1890,6 +1894,7 @@ func (al *AgentLoop) runLLMIteration(
 	var finalContent string
 	var pendingMessages []providers.Message
 	var ephemeralMessages []providers.Message // injected into LLM context only, not saved to session
+	markupRetried := false                    // one corrective retry per turn for a reply that is chat-template markup
 
 	// Determine effective model tier for this conversation turn.
 	// selectCandidates evaluates routing once and the decision is sticky for
@@ -1921,6 +1926,18 @@ func (al *AgentLoop) runLLMIteration(
 				"iteration": iteration,
 				"turn_id":   ts.turnID,
 			})
+		}
+
+		// A job that named a kind to give way to (the heartbeat sweep, to a compose
+		// turn) stands down here: the previous call has returned and its tool results
+		// are in the transcript, and the next call has not been sent, so nothing is
+		// cut mid-response and no tool call is left without its result. The scheduler
+		// never interrupts a running job; this is the only point it is asked to.
+		if iteration > 1 && cognition.ShouldYield(ctx) {
+			logger.InfoCF("agent", "Turn yields the model to a waiting job", map[string]any{
+				"agent_id": agent.ID, "iteration": iteration, "session_key": opts.SessionKey,
+			})
+			return "", iteration - 1, false, cognition.ErrYielded
 		}
 
 		// Inject ephemeral steering messages (nudge) into context only — not saved to session.
@@ -2279,6 +2296,38 @@ func (al *AgentLoop) runLLMIteration(
 			finalContent = response.Content
 			if finalContent == "" && response.ReasoningContent != "" {
 				finalContent = response.ReasoningContent
+			}
+			// A reply that is a model's own tool-call or chat-template markup is
+			// not an answer: the provider layer already turned every call it could
+			// recover into a structured one, so what is left is unusable. Ask once
+			// within the turn's iteration budget, then fail the turn rather than
+			// hand markup on as text.
+			if tok := proactive.MarkupToken(finalContent); tok != "" {
+				markupFields := map[string]any{
+					"agent_id":      agent.ID,
+					"iteration":     iteration,
+					"token":         tok,
+					"content_chars": len(finalContent),
+				}
+				if markupRetried {
+					logger.WarnCF("agent", "Model replied with tool-call markup again; failing the turn", markupFields)
+				} else {
+					logger.InfoCF("agent", "Model replied with tool-call markup; asking once more", markupFields)
+				}
+				if !markupRetried {
+					markupRetried = true
+					finalContent = ""
+					ephemeralMessages = append(ephemeralMessages, providers.Message{
+						Role: "user",
+						Content: "Your last reply was raw tool-call markup and could not be run. " +
+							"To use a tool, call it through the tool-calling interface with arguments as a JSON object. " +
+							"Otherwise answer in plain prose with no special tokens.",
+					})
+					continue
+				}
+				// The token is in the WARN above; the error may reach a chat, so it
+				// carries none.
+				return "", iteration, false, errMalformedModelOutput
 			}
 			if finalContent == "" {
 				usageInfo := ""

@@ -265,6 +265,38 @@ func TestHeartbeatGoverned_ContractViolationIsDeliveredAndCounted(t *testing.T) 
 	}
 }
 
+// A free-text answer that is a model's own tool-call markup is never submitted,
+// is counted as skipped, and is logged by reason only. Plain prose still is.
+func TestHeartbeatGoverned_MarkupTextIsNotSubmitted(t *testing.T) {
+	const markup = "<|tool_call>call:get_total_value(exchange: own_default)<tool_call|>"
+	logs := captureLogs(t)
+	s := &fakeSubmitter{}
+	r := &fakeRunner{res: agent.ProactiveTurnResult{
+		ContractViolated: true,
+		Decisions: []proactive.Decision{
+			{Kind: proactive.DecideNotify, Severity: proactive.SeverityNotice, Text: markup},
+			{Kind: proactive.DecideAsk, Severity: proactive.SeverityNotice, Text: "Crypto is down", Question: "<start_of_turn>?"},
+			{Kind: proactive.DecideNotify, Severity: proactive.SeverityNotice, Text: "Crypto is down 8%\nWorth a look."},
+		},
+	}}
+	runHandler(t, r, s)
+
+	got := s.submitted()
+	if len(got) != 1 || got[0].Candidate.Title != "Crypto is down 8%" {
+		t.Fatalf("submitted %+v, want only the prose decision", got)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "skipped=2") {
+		t.Errorf("the two refused decisions are not counted as skipped:\n%s", out)
+	}
+	if !strings.Contains(out, "model markup") {
+		t.Errorf("the reason was not logged:\n%s", out)
+	}
+	if strings.Contains(out, "get_total_value") || strings.Contains(out, "own_default") {
+		t.Errorf("the markup text itself was logged:\n%s", out)
+	}
+}
+
 // The handler asks for exactly the tier it was built with, and says which tier
 // that was next to the model that answered.
 func TestHeartbeatGoverned_PassesTheTierItWasBuiltWith(t *testing.T) {

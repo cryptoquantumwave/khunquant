@@ -425,6 +425,27 @@ func TestSweep_PromptIsDeterministic(t *testing.T) {
 	}
 }
 
+// A sweep that yielded the model to an alert's note is a skip like a budget one
+// (the mark stays, no failure), but it says so: the summary must not claim that
+// the budget is spent.
+func TestSweep_YieldIsASkipWithItsOwnSummary(t *testing.T) {
+	r := newRig(bigMove())
+	r.turn.errs = []error{fmt.Errorf("proactive turn: %w: %w", proactive.ErrTurnSkipped, proactive.ErrTurnYielded)}
+	res := r.run.Run(context.Background(), "p")
+	if res.Outcome != ResultSkipped || res.Err != nil {
+		t.Fatalf("result = %+v, want a skip without an error", res)
+	}
+	if strings.Contains(res.Summary, "budget") || !strings.Contains(res.Summary, "yielded") || !strings.Contains(res.Summary, "mark stayed") {
+		t.Fatalf("summary = %q", res.Summary)
+	}
+	if len(r.world.sets) != 0 {
+		t.Fatalf("a yielded sweep moved the mark: %v", r.world.sets)
+	}
+	if st := r.state.Stats(); st.TurnFailures != 0 || st.RangesAbandoned != 0 {
+		t.Fatalf("stats = %+v, want no failures", st)
+	}
+}
+
 // A turn the cognition budget skipped is not a failure: however many ticks it
 // skips, the mark stays, the failure count does not move, and the range is not
 // abandoned; the sweep that runs once the budget is back handles it.

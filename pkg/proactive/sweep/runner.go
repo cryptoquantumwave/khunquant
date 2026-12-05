@@ -305,6 +305,11 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 			// The budget is spent, not the turn broken: the mark stays and the failure
 			// count is untouched, so these changes are looked at once the budget is back
 			// instead of being abandoned after MaxFailures ticks.
+			if errors.Is(err, proactive.ErrTurnYielded) {
+				// Not the budget: a compose turn (an alert's note) needed the model and
+				// the sweep stood down between two calls. Same outcome, the mark stays.
+				return Result{Outcome: ResultSkipped, Summary: "yielded the model to an alert note; the mark stayed"}
+			}
 			return Result{Outcome: ResultSkipped, Summary: "skipped: the cognition budget is spent; the mark stayed"}
 		}
 		st.turnFailures.Add(1)

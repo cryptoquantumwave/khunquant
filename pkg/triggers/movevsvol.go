@@ -46,7 +46,27 @@ const (
 
 type moveState struct {
 	A map[string]moveAsset   `json:"a,omitempty"`
+	// L is the escalate-only ledger, one entry per asset and direction ("u:BTC",
+	// "d:BTC"). A rise and a fall are different events: a tier-4 rise must not hide a
+	// tier-4 crash. An entry written before directions existed has the bare asset as its
+	// key; it is dropped on load (see Evaluate).
 	L map[string]ledgerEntry `json:"l,omitempty"`
+}
+
+// moveDirection is "up" or "down", the direction of a return.
+func moveDirection(ret float64) string {
+	if ret < 0 {
+		return "down"
+	}
+	return "up"
+}
+
+// ledgerKey is the ledger key of an asset's moves in a direction.
+func ledgerKey(asset, dir string) string {
+	if dir == "down" {
+		return "d:" + asset
+	}
+	return "u:" + asset
 }
 
 // moveAsset is one tracked holding: its class and its price samples, [unix minutes,
@@ -288,6 +308,15 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 	if s.L == nil {
 		s.L = map[string]ledgerEntry{}
 	}
+	// A ledger entry of the old shape (no direction) says a tier was said, not which way
+	// the price went, so it cannot tell whether a new move repeats it. It is forgotten:
+	// the worst case is one message that was already said, said once more after an
+	// upgrade, whereas keeping it could silence a crash for a day.
+	for k := range s.L {
+		if !strings.HasPrefix(k, "u:") && !strings.HasPrefix(k, "d:") {
+			delete(s.L, k)
+		}
+	}
 	prevRaw := string(st.Raw)
 	at := pf.At
 	held := t.holdings(pf)
@@ -323,10 +352,11 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 		if protective {
 			rank = moveProtectiveRank
 		}
-		if hit.tier == 0 || !s.L[h.name].escalates(rank, at, moveWindow) {
+		lk := ledgerKey(h.name, moveDirection(hit.ret))
+		if hit.tier == 0 || !s.L[lk].escalates(rank, at, moveWindow) {
 			continue
 		}
-		s.L[h.name] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
+		s.L[lk] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
 		out = append(out, t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now()))
 		stats.MoveFired.Add(1)
 	}
@@ -457,7 +487,7 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before fl
 	}
 	detail := strings.Join(lines, "\n")
 	ev := map[string]any{
-		"asset": asset, "class": h.class, "window": hit.window, "return_pct": hit.ret * 100, "tier": hit.tier,
+		"asset": asset, "class": h.class, "window": hit.window, "direction": moveDirection(hit.ret), "return_pct": hit.ret * 100, "tier": hit.tier,
 		"weight_pct": weight * 100, "value_usd": h.value, "price_usd": price, "reference_usd": hit.refP,
 		"reference_age_minutes": int(at.Sub(hit.refTime) / time.Minute), "floor_pct": t.floorPct(h.class), "k": t.p.K,
 	}
@@ -479,7 +509,7 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before fl
 		keyTier = moveProtectiveRank
 	}
 	c := proactive.Candidate{
-		DedupKey: MoveKey(asset, hit.window, keyTier),
+		DedupKey: MoveKey(asset, hit.window, moveDirection(hit.ret), keyTier),
 		Subject:  asset, Title: title, Detail: detail, Evidence: ev, Trust: trust,
 		Salience: clamp01(weight * float64(hit.tier) / 3), DedupWindow: moveWindow, At: at,
 	}

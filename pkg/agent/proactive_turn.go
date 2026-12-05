@@ -370,6 +370,13 @@ func (al *AgentLoop) runProactiveTurn(
 
 	var endTurnWhen func() bool
 	maxIterations := 0
+	// A candidate-driven (compose) turn writes one note on a message attention has
+	// already decided to deliver: its answer is the decision, so it too has the lean
+	// prompt and ends when the decision is recorded (see composeDecided).
+	compose := req.Kind == proactive.TurnProactive && !composeTurnLegacy
+	if compose && len(req.Candidates) > 0 {
+		endTurnWhen = func() bool { return composeDecided(collector.Decisions(), req.Candidates) }
+	}
 	if sweep {
 		maxIterations = sweepMaxIterations
 		// A silent decision is the whole answer ("nothing is material"): the turn ends
@@ -401,7 +408,7 @@ func (al *AgentLoop) runProactiveTurn(
 		NoOutbound:           true,
 		Report:               report,
 		NoBackgroundSections: req.CallerSuppliesChanges,
-		LeanPrompt:           sweep,
+		LeanPrompt:           sweep || compose,
 		MaxIterations:        maxIterations,
 		EndTurnWhen:          endTurnWhen,
 	})
@@ -452,6 +459,36 @@ func (al *AgentLoop) runProactiveTurn(
 		"model":             res.Model,
 	})
 	return res, nil
+}
+
+// composeTurnLegacy turns off what makes a compose turn cheap (the lean system prompt
+// and the end on its decision) so that a test can measure the turn as it was. Nothing
+// in production sets it.
+var composeTurnLegacy = false
+
+// composeDecided reports whether the decisions recorded so far answer a compose turn:
+// a silent decision (nothing to add), or notify, ask and propose decisions that
+// together cover every candidate (one that cites none covers all of them, as the
+// severity cap reads it). Until then the model may still be declaring the rest.
+func composeDecided(decisions []proactive.Decision, cands []proactive.Candidate) bool {
+	covered := map[string]bool{}
+	for _, d := range decisions {
+		switch {
+		case d.Kind == proactive.DecideSilent:
+			return true
+		case len(d.CandidateIDs) == 0:
+			return true
+		}
+		for _, id := range d.CandidateIDs {
+			covered[id] = true
+		}
+	}
+	for _, c := range cands {
+		if !covered[c.ID] {
+			return false
+		}
+	}
+	return len(decisions) > 0
 }
 
 // trimProactiveSession keeps the last proactiveHistoryKeep messages of the

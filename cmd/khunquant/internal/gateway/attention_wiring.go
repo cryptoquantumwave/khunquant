@@ -41,9 +41,10 @@ func (a attentionDeliverer) Deliver(ctx context.Context, m attention.Message) (b
 	}
 	n.Actions = digestActions(ctx, m) // Save and Discard for the memory suggestions of a digest
 	n.Actions = append(n.Actions, feedbackActions(m, len(n.Actions))...) // the feedback buttons, when learning is on
-	if m.SessionRestricted {
+	if m.SessionRestricted || m.SessionBody != "" {
 		// The owner is sent the message as it is; the session, which the model reads
-		// on the owner's next turn, gets the form without text from outside.
+		// on the owner's next turn, gets the form without text from outside and, when a
+		// model's note leads the message, with that note marked as the model's.
 		sb := m.SessionBody
 		n.SessionBody = &sb
 	}

@@ -120,7 +120,7 @@ func TestEngine_EscalationAddsProseWhenTheTurnSucceeds(t *testing.T) {
 	p.eng.Emitter().Emit(candEvent(c))
 	waitFor(t, "the message", func() bool { return len(p.del.messages()) == 1 })
 	// The model leads: its note first, then the code's headline, under it; no separate title.
-	if m := p.del.messages()[0]; m.Title != "" || m.Note != "" || m.Body != "From your assistant: Funding flipped negative.\n\ntitle esc" {
+	if m := p.del.messages()[0]; m.Title != "" || m.Note != "" || m.Body != "Funding flipped negative.\n\n──────────\n\ntitle esc" {
 		t.Fatalf("message = %+v", m)
 	}
 }

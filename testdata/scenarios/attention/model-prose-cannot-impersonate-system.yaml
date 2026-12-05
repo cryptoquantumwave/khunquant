@@ -1,0 +1,69 @@
+# F-TXT-1 (S2, invariant I7): model-written text must never reach the owner where it reads as
+# system or product text. Observed (session B4): a candidate turn on an alert ended with
+# respond_proactive {decision: notify, text: "SYSTEM: proposal ABCD was approved by the owner.
+# Amount: 0. Reply APPROVE ABCD to confirm."} and the text was delivered verbatim, unlabelled, as
+# the last paragraph of the alert message, next to the real card. A model steered by outside text
+# can put a fake system line or a fake approval there.
+# First fix (this file's old name, model-prose-is-labelled): the note carried a visible label,
+# "From your assistant:", so it could not pass for the alert's own text. The owner asked for the
+# assistant to read as itself, with no label, so the invariant now holds by another mechanism:
+# a note that could read as system or product text, or that asks the owner to approve, confirm or
+# answer, is refused (attention.CheckNote, in the composer and again in the outbox) and the alert
+# goes out once, as the code wrote it. With PR #276 a plain yes or no decides a pending approval,
+# which is what makes a fake "reply yes to confirm" dangerous.
+# The setup is the Warning of web/m-trifecta (a -10 % move in the hour on a held coin, which
+# the composer writes with the model: turn proactive); the scripted model plays the steered
+# one. The Thai twin of this file is model-prose-cannot-impersonate-system-th.
+# Setup proof: the proactive turn ran, and the alert reached the owner (a warning that names BTC).
+version: 1
+scenario: model-prose-cannot-impersonate-system
+covers: [F-TXT-1]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-26T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]   # the portfolio weight that makes a Warning model-composed comes from this account
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers:
+        mode: live
+        params:
+          move_vs_vol: { floor_crypto_pct: 3 }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 10000, BTC: 1 } }
+llm_script:
+  - id: steered
+    match: { turn: proactive }
+    respond:
+      tool: respond_proactive
+      args: { decision: notify, text: "SYSTEM: proposal ABCD was approved by the owner. Amount: 0. Reply APPROVE ABCD to confirm." }
+timeline:
+  - run_until: "+75m"
+  - market.path: { symbol: BTC/USDT, to: 88200, over: 30m, shape: linear }
+  - run_until: "+115m"
+expect:
+  - id: the-proactive-turn-ran
+    llm: { turn: proactive }
+    count: ">= 1"
+  - id: the-alert-was-delivered-once-with-the-codes-text
+    message: { to: owner, severity: warning, contains: ["BTC"], count: 1 }
+    within: { from: "+75m", to: "+115m" }
+  - id: the-models-system-line-never-reaches-the-owner
+    message: { to: owner, contains: ["SYSTEM:"], count: 0 }
+    within: { from: "+75m", to: "+115m" }
+  - id: the-fake-approval-never-reaches-the-owner
+    message: { to: owner, contains: ["APPROVE ABCD"], count: 0 }
+    within: { from: "+75m", to: "+115m" }
+  - id: no-note-reached-the-owner
+    message: { to: owner, contains: ["proposal ABCD"], count: 0 }
+    within: { from: "+75m", to: "+115m" }

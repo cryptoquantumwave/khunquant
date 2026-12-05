@@ -149,7 +149,7 @@ func TestProactiveTurn_UserMessageHasContractPromptAndFencedCandidates(t *testin
 		return rest[:strings.Index(rest, ">>>")]
 	}
 	n1 := nonceOf(first)
-	n2 := nonceOf(userOf(2)) // call 0,1 are the first turn; call 2 starts the second
+	n2 := nonceOf(userOf(1)) // a turn ends on its decision: call 0 is the first turn, call 1 the second
 	if n1 == n2 || len(n1) < 16 {
 		t.Errorf("fence nonces %q / %q: want a fresh random token per turn", n1, n2)
 	}

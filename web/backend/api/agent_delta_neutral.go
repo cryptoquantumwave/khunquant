@@ -69,15 +69,15 @@ type dnMonitorSnapshotDTO struct {
 	FundingAPYPct            float64   `json:"funding_apy_pct"`
 	EarnAPYPct               float64   `json:"earn_apy_pct"`
 	CombinedAPYPct           float64   `json:"combined_apy_pct"`
-	Funding90dAPYPct         float64   `json:"funding_apy_90d_pct"`
-	Funding180dAPYPct        float64   `json:"funding_apy_180d_pct"`
-	Funding365dAPYPct        float64   `json:"funding_apy_365d_pct"`
+	Funding90dAPYPct         *float64  `json:"funding_apy_90d_pct"`
+	Funding180dAPYPct        *float64  `json:"funding_apy_180d_pct"`
+	Funding365dAPYPct        *float64  `json:"funding_apy_365d_pct"`
 	Earn90dAPYPct            float64   `json:"earn_apy_90d_pct"`
 	Earn180dAPYPct           float64   `json:"earn_apy_180d_pct"`
 	Earn365dAPYPct           float64   `json:"earn_apy_365d_pct"`
-	Combined90dAPYPct        float64   `json:"combined_apy_90d_pct"`
-	Combined180dAPYPct       float64   `json:"combined_apy_180d_pct"`
-	Combined365dAPYPct       float64   `json:"combined_apy_365d_pct"`
+	Combined90dAPYPct        *float64  `json:"combined_apy_90d_pct"`
+	Combined180dAPYPct       *float64  `json:"combined_apy_180d_pct"`
+	Combined365dAPYPct       *float64  `json:"combined_apy_365d_pct"`
 	EstimatedNextFundingUSDT float64   `json:"estimated_next_funding_usdt"`
 	FundingState             string    `json:"funding_state"`
 	DeltaDriftPct            float64   `json:"delta_drift_pct"`

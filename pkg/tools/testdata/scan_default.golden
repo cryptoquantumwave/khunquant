@@ -1,0 +1,16 @@
+=== Delta-Neutral Funding Carry Scan ===
+Exchanges scanned: binance
+Sorted by: funding_rate desc
+
+Rank  Exch     Asset    Futures         Spot       Funding%       APR% Direction      7d Mean%    7d Std%  14d Mean%   14d Std%      Earn%  Combined%   14d APR%  14d Earn% 14d Combined%   30d APR%  30d Earn% 30d Combined% Label
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+1     binance  BBB      BBB/USDT:USDT   unknown    0.020000      21.90 short perp      +0.0153     0.0002    +0.0153     0.0002    +2.0000     +23.90     +16.75      +5.00     +21.75     +16.75      +5.00     +21.75 attractive
+2     binance  AAA      AAA/USDT:USDT   unknown    0.010000      10.95 short perp      +0.0103     0.0002    +0.0103     0.0002    +4.0000     +14.95     +11.28      +5.00     +16.28     +11.27      +5.00     +16.27 attractive
+3     binance  CCC      CCC/USDT:USDT   unknown   -0.005000      -5.48 long perp       -0.0017     0.0002    -0.0017     0.0002          -      -5.48      -1.86          -          -      -1.87          -          - watch
+
+⚠️  Spot availability could not be verified for some rows (spot markets unavailable) — shown as 'unknown'.
+Spot column: 'yes' = spot pair available | 'no-spot' = perp only on that exchange | 'unknown' = could not verify.
+⚠️  Earn APY is variable, tiered by amount, and not guaranteed — verify on the exchange before committing.
+⚠️  14d columns show trailing-14-day averages (14d APR% = 14-day-avg funding * periods/day * 365 * 100; 14d Earn% = 14-day-avg rate*100). 14d Combined% requires both 14d APR% and 14d Earn% to be non-nil.
+Note: Funding-only screen — drill into top picks with get_orderbook/futures_risk_summary before building a plan.
+Legend: 'attractive' = positive carry + stable | 'watch' = near-zero/unstable/no-spot | 'blocked' = no perp or no funding

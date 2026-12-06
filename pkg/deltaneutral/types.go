@@ -142,22 +142,23 @@ type MonitorSnapshot struct {
 	FundingAPYPct            float64   `json:"funding_apy_pct"`  // current rate annualised as a percentage
 	EarnAPYPct               float64   `json:"earn_apy_pct"`     // best flexible-earn APY for base asset, %
 	CombinedAPYPct           float64   `json:"combined_apy_pct"` // FundingAPYPct + EarnAPYPct
-	// Trailing funding averages over 3M/6M/12M windows (annualised), percent. Each
-	// falls back to the current funding APY when the window has no history. NOTE:
-	// OKX funding-rate history is capped at ~3 months, so OKX 180d/365d collapse to
-	// the 90d value; Binance retains >1y and yields distinct values.
-	Funding90dAPYPct  float64 `json:"funding_apy_90d_pct"`
-	Funding180dAPYPct float64 `json:"funding_apy_180d_pct"`
-	Funding365dAPYPct float64 `json:"funding_apy_365d_pct"`
+	// Trailing funding averages over 3M/6M/12M windows (annualised), percent. nil (JSON
+	// null) when the exchange history does not reach back over the window (OKX serves
+	// ~94 days, so its 6M and 12M are nil; a recently listed symbol is nil too): never
+	// a shorter window relabelled and never 0 for unknown. Combined is funding + earn
+	// of the same window, so it is nil exactly when the funding window is.
+	Funding90dAPYPct  *float64 `json:"funding_apy_90d_pct"`
+	Funding180dAPYPct *float64 `json:"funding_apy_180d_pct"`
+	Funding365dAPYPct *float64 `json:"funding_apy_365d_pct"`
 	// Trailing earn (flexible-savings) averages over 3M/6M/12M windows, percent.
 	// 0 when rate history is unavailable.
 	Earn90dAPYPct  float64 `json:"earn_apy_90d_pct"`
 	Earn180dAPYPct float64 `json:"earn_apy_180d_pct"`
 	Earn365dAPYPct float64 `json:"earn_apy_365d_pct"`
 	// Matched-window combined APY: funding window avg + earn window avg, percent.
-	Combined90dAPYPct        float64   `json:"combined_apy_90d_pct"`
-	Combined180dAPYPct       float64   `json:"combined_apy_180d_pct"`
-	Combined365dAPYPct       float64   `json:"combined_apy_365d_pct"`
+	Combined90dAPYPct        *float64  `json:"combined_apy_90d_pct"`
+	Combined180dAPYPct       *float64  `json:"combined_apy_180d_pct"`
+	Combined365dAPYPct       *float64  `json:"combined_apy_365d_pct"`
 	EstimatedNextFundingUSDT float64   `json:"estimated_next_funding_usdt"`
 	FundingState             string    `json:"funding_state"`
 	DeltaDriftPct            float64   `json:"delta_drift_pct"`
@@ -217,6 +218,40 @@ func (f FuturesState) MarginIsKnown() bool { return f.MarginRatioKnown || f.Marg
 
 // MarginIsKnown reports whether MarginRatioPct is a reading; see FuturesState.MarginIsKnown.
 func (s MonitorSnapshot) MarginIsKnown() bool { return s.MarginRatioKnown || s.MarginRatioPct != 0 }
+
+// pctOrZero is the stored form of a window that is not covered (0, with its bit clear in
+// fundingWindowsKnown); readers use setFundingWindows to turn it back into nil.
+func pctOrZero(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// fundingWindowsKnown is the stored bitmask of covered windows: bit0 90d, bit1 180d, bit2 365d.
+func (s MonitorSnapshot) fundingWindowsKnown() int {
+	m := 0
+	for i, p := range []*float64{s.Funding90dAPYPct, s.Funding180dAPYPct, s.Funding365dAPYPct} {
+		if p != nil {
+			m |= 1 << i
+		}
+	}
+	return m
+}
+
+// setFundingWindows fills the funding and combined window fields from their stored values
+// and the covered-windows bitmask (vals: funding 90/180/365 then combined 90/180/365).
+func (s *MonitorSnapshot) setFundingWindows(known int, vals [6]float64) {
+	dst := []**float64{&s.Funding90dAPYPct, &s.Funding180dAPYPct, &s.Funding365dAPYPct, &s.Combined90dAPYPct, &s.Combined180dAPYPct, &s.Combined365dAPYPct}
+	for i, d := range dst {
+		if known&(1<<(i%3)) == 0 {
+			*d = nil
+			continue
+		}
+		v := vals[i]
+		*d = &v
+	}
+}
 
 // FundingInfo describes funding rate and next payment estimates
 type FundingInfo struct {

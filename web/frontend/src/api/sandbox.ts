@@ -4,6 +4,7 @@ export interface FixtureEntry {
   method: string
   path_prefix: string
   query?: Record<string, string>
+  query_absent?: string[]
   response: {
     status: number
     // Go serializes this as json.RawMessage, so it arrives already parsed:

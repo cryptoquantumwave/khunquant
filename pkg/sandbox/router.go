@@ -80,7 +80,7 @@ func BuildRouter(store *Store, responders ...Responder) http.HandlerFunc {
 			w.WriteHeader(fixture.Response.Status)
 			// A recorded ticker is played back with the current time on it (see fresh_time.go).
 			//simclock:wall the developer sandbox has no simulated clock; the locked lab never reaches this branch
-			writeResponseBody(w, freshResponse(venue, path, &fixture.Response, time.Now()))
+			writeResponseBody(w, freshResponse(venue, path, query, &fixture.Response, time.Now()))
 			return
 		}
 

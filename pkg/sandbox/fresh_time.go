@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,11 +42,12 @@ func freshTickerTime(venue, path string, body []byte, now time.Time) []byte {
 
 // freshResponse is resp with its body's ticker timestamps made current, or resp when
 // there is nothing to change.
-func freshResponse(venue, path string, resp *Response, now time.Time) *Response {
+func freshResponse(venue, path string, query url.Values, resp *Response, now time.Time) *Response {
 	if resp == nil || len(resp.Body) == 0 {
 		return resp
 	}
 	body := freshTickerTime(venue, path, resp.Body, now)
+	body = freshFundingHistory(venue, path, query, body, now)
 	if bytes.Equal(body, resp.Body) {
 		return resp
 	}

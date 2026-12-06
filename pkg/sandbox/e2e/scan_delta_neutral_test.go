@@ -130,6 +130,18 @@ func TestDefaultWorldDeltaNeutralScan(t *testing.T) {
 	run(map[string]any{"provider": "binance", "sort_by": "apr_3m"})
 	run(map[string]any{"provider": "okx", "sort_by": "combined_apy_6m"})
 
+	// The batch premiumIndex fixture must not answer a per-symbol request for an unknown symbol
+	// (that would be another symbol's data), nor the OKX batch one a swap with no fixture.
+	if fx := store.FindFixture("binance", "GET", "/fapi/v1/premiumIndex", map[string][]string{"symbol": {"XRPUSDT"}}); fx != nil {
+		t.Errorf("premiumIndex?symbol=XRPUSDT is answered by a fixture (%v)", fx.Query)
+	}
+	if fx := store.FindFixture("binance", "GET", "/fapi/v1/premiumIndex", nil); fx == nil || len(fx.QueryAbsent) == 0 {
+		t.Errorf("the batch premiumIndex fixture should be the one answering a request with no symbol: %+v", fx)
+	}
+	if fx := store.FindFixture("okx", "GET", "/api/v5/public/funding-rate", map[string][]string{"instId": {"XRP-USDT-SWAP"}}); fx != nil {
+		t.Errorf("funding-rate?instId=XRP-USDT-SWAP is answered by a fixture (%v)", fx.Query)
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
 	if len(misses) != 0 {

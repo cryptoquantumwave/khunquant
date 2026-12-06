@@ -141,7 +141,7 @@ func (s *Store) FindFixture(venue, method, path string, query url.Values) *Fixtu
 		}
 
 		// Calculate specificity score: (query constraint count, path length)
-		queryCount := len(f.Query)
+		queryCount := len(f.Query) + len(f.QueryAbsent)
 		pathLength := len(f.PathPrefix)
 
 		// Keep the best match (highest query count, then longest path)
@@ -180,8 +180,15 @@ func (s *Store) HasPathMatch(venue, method, path string) bool {
 // A fixture with constraints requires all constraint keys to be present with matching values.
 func queryMatches(f *FixtureEntry, requestQuery url.Values) bool {
 	// If fixture has no query constraints, it matches anything
-	if len(f.Query) == 0 {
+	if len(f.Query) == 0 && len(f.QueryAbsent) == 0 {
 		return true
+	}
+
+	// Every key the fixture says must be absent has to be absent from the request.
+	for _, key := range f.QueryAbsent {
+		if _, ok := requestQuery[key]; ok {
+			return false
+		}
 	}
 
 	// Check that all fixture constraints are present in request with matching values

@@ -73,7 +73,9 @@ position opens at 50,000, not at the 98,000 above. A lab scenario sets its own p
 
 - A fixture matches by method and path *prefix*; when several match, the one with the most
   satisfied `query` keys wins, then the longest prefix. A request carrying a key the fixture does not
-  name still matches it; there is no "key absent".
+  name still matches it. To say "only when this key is absent" a fixture lists it in `query_absent`
+  (the binance batch `premiumIndex` uses `["symbol"]`, so an unknown symbol is never answered with
+  the BTC/ETH array).
 - So a venue's multi-symbol route (`/api/v3/ticker/24hr`, `/fapi/v1/ticker/24hr`) has an unscoped
   fixture holding every symbol, and one `symbol=` fixture per symbol. A symbol outside the
   world gets the array from the unscoped one, not a 404.

@@ -70,6 +70,9 @@ func requiredEndpoints() map[string][]requiredEndpoint {
 		get("/sapi/v1/simple-earn/flexible/position", nil), get("/sapi/v1/simple-earn/locked/position", nil),
 		requiredEndpoint{Method: "POST", Path: "/sapi/v1/asset/get-funding-asset"},
 		get("/api/v3/ticker/24hr", nil), get("/fapi/v1/ticker/24hr", nil),
+		// the delta-neutral scan: every symbol's funding in one request, and flexible-earn products + rate history
+		get("/fapi/v1/premiumIndex", nil),
+		get("/sapi/v1/simple-earn/flexible/list", nil), get("/sapi/v1/simple-earn/flexible/history/rateHistory", nil),
 	)
 	for _, s := range []string{"BTCUSDT", "ETHUSDT"} {
 		add("binance",
@@ -84,7 +87,10 @@ func requiredEndpoints() map[string][]requiredEndpoint {
 		get("/api/v5/public/instruments", q("instType", "SPOT")), get("/api/v5/public/instruments", q("instType", "SWAP")),
 		get("/api/v5/market/tickers", q("instType", "SPOT")), get("/api/v5/market/tickers", q("instType", "SWAP")),
 		get("/api/v5/asset/balances", nil), get("/api/v5/asset/currencies", nil),
-		get("/api/v5/trade/fills", nil), get("/api/v5/trade/fills-history", nil))
+		get("/api/v5/trade/fills", nil), get("/api/v5/trade/fills-history", nil),
+		// the delta-neutral scan: every swap's funding in one request (instId=ANY), flexible-earn products + rate history
+		get("/api/v5/public/funding-rate", q("instId", "ANY")),
+		get("/api/v5/finance/savings/lending-rate-history", nil), get("/api/v5/finance/staking-defi/offers", nil))
 	for _, inst := range []string{"BTC-USDT", "ETH-USDT", "BTC-USDT-SWAP", "ETH-USDT-SWAP"} {
 		add("okx", get("/api/v5/market/ticker", q("instId", inst)), get("/api/v5/market/books", q("instId", inst)),
 			get("/api/v5/market/candles", q("instId", inst)))

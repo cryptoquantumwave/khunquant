@@ -39,6 +39,18 @@ The THB to USDT rate that prices a Settrade or Bitkub account in a snapshot come
 Bitkub `USDT_THB` row (Binance TH's `THBUSDT` row is a convenience: that pair does not exist on
 the real venue).
 
+## Funding history
+
+`binance` `/fapi/v1/fundingRate` holds 600 settlements per symbol (200 days, oldest first) and `okx`
+`/api/v5/public/funding-rate-history` 282 (94 days, newest first, the depth OKX serves), at the rates
+above, so the delta-neutral scan's 3-month and 6-month averages have something to average: Binance
+covers both, OKX covers 3 months and shows 6 months as `-`, like the real exchange. The recording
+is shifted at serve time so its newest row is the last settlement before now (`fresh_funding.go`;
+the lab does not use it, its book generates history); OKX is also paged (`after`, `limit` 100).
+The batch routes the scan reads are fixtures too: binance `/fapi/v1/premiumIndex` without a symbol
+and okx `/api/v5/public/funding-rate` with `instId=ANY`. Flexible-earn products (BTC 0.31%, ETH 0.45%)
+and a 60-day Binance rate history are static recordings.
+
 ## What the simulator owns (no fixture here is used)
 
 `pkg/sandbox/simulator.go` `SimulatorOwnedPath`; a fixture for one of these is shadowed and the

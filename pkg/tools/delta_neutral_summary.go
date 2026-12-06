@@ -30,7 +30,8 @@ func (t *GetDeltaNeutralSummaryTool) Description() string {
 		"Dry-run mode: pass spot_provider + spot_symbol + capital_usdt (no plan_id) — fetches live funding rate and earn APY and returns projected annual income, daily yield, and breakeven days. " +
 		"Active plans: shows live health, P&L breakdown (spot vs futures unrealized PnL), daily yield, and breakeven. " +
 		"Draft/ready plans (plan_id provided but not yet opened): fetches live market data and projects the same metrics. " +
-		"Use dry-run to answer 'how much would I earn per year from X at 100 USDT?' without creating any plan."
+		"Use dry-run to answer 'how much would I earn per year from X at 100 USDT?' without creating any plan. " +
+		"Also gives 3M/6M/12M average APY of that ONE pair (past performance; many pairs: scan_delta_neutral_opportunities sort_by apr_6m). Never quote past yields from memory."
 }
 
 func (t *GetDeltaNeutralSummaryTool) Parameters() map[string]any {

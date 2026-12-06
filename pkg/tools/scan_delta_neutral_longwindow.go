@@ -30,17 +30,12 @@ type longWindow struct {
 
 var longWindows = [2]longWindow{{"3M", 90}, {"6M", 180}}
 
-// knownFundingHistoryDays is how far back an exchange serves funding history, for
-// exchanges that cap it (OKX keeps about 3 months; Binance keeps over a year). It is
-// used only to avoid history fetches that cannot cover a window the table is sorted by;
-// whether a cell is shown is always decided from the timestamps actually returned.
-var knownFundingHistoryDays = map[string]int{"okx": 94}
+// The coverage rule (a window is shown only if the history reaches back over it) and the
+// per-exchange history depth are shared with the summary tool and the monitor:
+// deltaneutral.HistoryCovers, FundingWindowMeanCovered and KnownFundingHistoryDays. The depth
+// is used here only to avoid fetches that cannot cover a window the table is sorted by.
 
 const (
-	// longCoverageSlack is how much younger than the window the oldest returned
-	// row may be and still count as covering it (one daily earn point plus one funding
-	// interval).
-	longCoverageSlack = 32 * time.Hour
 	// longEarnShortlist bounds how many rows a combined_apy_3m/6m sort fetches earn
 	// history for (OKX earn history is hourly: about 22 requests per asset for 3M).
 	longEarnShortlist = 20
@@ -152,7 +147,7 @@ func (t *ScanDeltaNeutralOpportunitiesTool) fundingHistory(ctx context.Context, 
 // limit so the cache entry is shared with it.
 func longHistoryLimit(r *opportunityRow) int {
 	days := longWindows[1].days
-	if d := knownFundingHistoryDays[r.exchange]; d > 0 && d < days {
+	if d := deltaneutral.KnownFundingHistoryDays[r.exchange]; d > 0 && d < days {
 		days = d
 	}
 	ppd := r.fundingPeriodsPerDay
@@ -166,44 +161,18 @@ func longHistoryLimit(r *opportunityRow) int {
 	return n
 }
 
-// oldestRow returns the timestamp (ms) of the oldest usable row, or 0 when none.
-func oldestRow(history []ccxt.FundingRateHistory) int64 {
-	var oldest int64
-	for _, r := range history {
-		if r.Timestamp == nil || r.FundingRate == nil {
-			continue
-		}
-		if oldest == 0 || *r.Timestamp < oldest {
-			oldest = *r.Timestamp
-		}
-	}
-	return oldest
-}
-
-// covers reports whether data starting at oldestMs reaches back over the whole window.
-func covers(oldestMs int64, window time.Duration, now time.Time) bool {
-	if oldestMs == 0 {
-		return false
-	}
-	return oldestMs <= now.Add(-window).Add(longCoverageSlack).UnixMilli()
-}
-
 // applyFundingWindows fills the row's 3M/6M funding APR from its history. A window
 // the history does not reach stays nil.
 func applyFundingWindows(r *opportunityRow, history []ccxt.FundingRateHistory, now time.Time) {
 	r.histFetched = true
-	oldest := oldestRow(history)
+	oldest := deltaneutral.OldestFundingRow(history)
 	if oldest == 0 {
 		return
 	}
 	r.histDays = int(now.Sub(time.UnixMilli(oldest)).Hours() / 24)
 	for i, w := range longWindows {
-		dur := time.Duration(w.days) * 24 * time.Hour
-		if !covers(oldest, dur, now) {
-			continue
-		}
-		mean, n := deltaneutral.FundingWindowMeanRate(history, dur, now)
-		if n == 0 {
+		mean, _, ok := deltaneutral.FundingWindowMeanCovered(history, time.Duration(w.days)*24*time.Hour, now)
+		if !ok {
 			continue
 		}
 		apr := deltaneutral.AnnualizeFundingRatePct(mean, r.interval)
@@ -222,7 +191,7 @@ func applyEarnWindows(r *opportunityRow, points []broker.EarnRatePoint, now time
 	}
 	for i, w := range longWindows {
 		dur := time.Duration(w.days) * 24 * time.Hour
-		if !covers(oldest, dur, now) {
+		if !deltaneutral.HistoryCovers(oldest, dur, now) {
 			continue
 		}
 		mean, n := earnWindowMeanPct(points, dur, now)
@@ -337,7 +306,7 @@ func (t *ScanDeltaNeutralOpportunitiesTool) longWindowScan(
 		// An exchange that cannot reach the sorted window gets no up-front fetch: its rows
 		// sink to the bottom whatever their history says. They are fetched below only if
 		// they end up displayed.
-		if d := knownFundingHistoryDays[opportunities[i].exchange]; d > 0 && d < winDays {
+		if d := deltaneutral.KnownFundingHistoryDays[opportunities[i].exchange]; d > 0 && d < winDays {
 			continue
 		}
 		fetchIdx = append(fetchIdx, i)
@@ -479,7 +448,7 @@ func longWindowNotes(display []opportunityRow) []string {
 			if r.lw[k].apr != nil {
 				continue
 			}
-			if d := knownFundingHistoryDays[r.exchange]; d > 0 && r.histDays >= d-5 {
+			if d := deltaneutral.KnownFundingHistoryDays[r.exchange]; d > 0 && r.histDays >= d-5 {
 				capped[r.exchange] = true
 				continue
 			}
@@ -493,7 +462,7 @@ func longWindowNotes(display []opportunityRow) []string {
 	}
 	sort.Strings(exs)
 	for _, ex := range exs {
-		out = append(out, fmt.Sprintf("%s serves only ~%d days of funding history, so its longer windows are '-' (not the shorter window relabelled).", ex, knownFundingHistoryDays[ex]))
+		out = append(out, deltaneutral.FundingHistoryCapNote(ex))
 	}
 	for k, w := range longWindows {
 		if l := listed[k]; len(l) > 0 {

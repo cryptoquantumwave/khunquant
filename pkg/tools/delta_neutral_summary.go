@@ -176,12 +176,20 @@ func (t *GetDeltaNeutralSummaryTool) Execute(ctx context.Context, args map[strin
 
 		// Windowed APY (matched funding + earn averages, persisted per monitor tick).
 		out += "Yield Windows (matched funding + earn averages):\n"
-		out += fmt.Sprintf("  Funding APY:  now %+.4f%% | 3M %+.4f%% | 6M %+.4f%% | 12M %+.4f%%\n",
-			snapshot.FundingAPYPct, snapshot.Funding90dAPYPct, snapshot.Funding180dAPYPct, snapshot.Funding365dAPYPct)
+		out += fmt.Sprintf("  Funding APY:  now %+.4f%% | 3M %s | 6M %s | 12M %s\n",
+			snapshot.FundingAPYPct, windowPct(snapshot.Funding90dAPYPct), windowPct(snapshot.Funding180dAPYPct), windowPct(snapshot.Funding365dAPYPct))
 		out += fmt.Sprintf("  Earn APY:     now %+.4f%% | 3M %+.4f%% | 6M %+.4f%% | 12M %+.4f%%\n",
 			snapshot.EarnAPYPct, snapshot.Earn90dAPYPct, snapshot.Earn180dAPYPct, snapshot.Earn365dAPYPct)
-		out += fmt.Sprintf("  Combined APY: now %+.4f%% | 3M %+.4f%% | 6M %+.4f%% | 12M %+.4f%%\n\n",
-			snapshot.CombinedAPYPct, snapshot.Combined90dAPYPct, snapshot.Combined180dAPYPct, snapshot.Combined365dAPYPct)
+		out += fmt.Sprintf("  Combined APY: now %+.4f%% | 3M %s | 6M %s | 12M %s\n",
+			snapshot.CombinedAPYPct, windowPct(snapshot.Combined90dAPYPct), windowPct(snapshot.Combined180dAPYPct), windowPct(snapshot.Combined365dAPYPct))
+		if snapshot.Funding90dAPYPct == nil || snapshot.Funding180dAPYPct == nil || snapshot.Funding365dAPYPct == nil {
+			out += "  n/a = the exchange's funding history does not reach back that far (never the shorter window relabelled)"
+			if n := deltaneutral.FundingHistoryCapNote(plan.FuturesProvider); n != "" {
+				out += ": " + n
+			}
+			out += "\n"
+		}
+		out += "\n"
 
 		out += fmt.Sprintf("Latest Monitor (as of %s):\n", snapshot.CheckedAt.Format("2006-01-02 15:04:05 UTC"))
 		out += fmt.Sprintf("  Health:             %s (score: %d/100)\n", snapshot.HealthLabel, snapshot.HealthScore)

@@ -147,6 +147,11 @@ type LiveProjection struct {
 	Funding365dAPYPct  float64
 	Funding365dRateRaw float64
 	Funding365dCount   int
+	// Windows ("3M", "6M", "12M") whose funding history the exchange does not cover (not shown
+	// as a number), the days of history it returned and the futures exchange, for the note.
+	FundingUncovered   []string
+	FundingHistoryDays int
+	FuturesProvider    string
 	// Historical earn (flexible-savings) averages over 3M/6M/12M windows, as percent.
 	// Each value falls back to the current EarnAPYPct when the window has no rate-history
 	// points, so combined math is always valid. The matching *Count is 0 when the value
@@ -191,23 +196,33 @@ func FetchLiveProjection(ctx context.Context, cfg *config.Config, plan deltaneut
 		if hErr != nil {
 			proj.Warnings = append(proj.Warnings, fmt.Sprintf("funding history: %v", hErr))
 		} else {
-			w90 := computeFundingStatsWindow(history, 90*24*time.Hour)
-			w180 := computeFundingStatsWindow(history, 180*24*time.Hour)
-			w365 := computeFundingStatsWindow(history, 365*24*time.Hour)
-			if w90.count > 0 {
-				proj.Funding90dRateRaw = w90.mean
-				proj.Funding90dAPYPct = deltaneutral.AnnualizeFundingRatePct(w90.mean, &proj.FundingInterval)
-				proj.Funding90dCount = w90.count
+			// A window is reported only if the history reaches back over it (the rule the scan
+			// and the monitor share); otherwise it stays unset and is named in the output.
+			now := time.Now()
+			proj.FuturesProvider = plan.FuturesProvider
+			if oldest := deltaneutral.OldestFundingRow(history); oldest > 0 {
+				proj.FundingHistoryDays = int(now.Sub(time.UnixMilli(oldest)).Hours() / 24)
 			}
-			if w180.count > 0 {
-				proj.Funding180dRateRaw = w180.mean
-				proj.Funding180dAPYPct = deltaneutral.AnnualizeFundingRatePct(w180.mean, &proj.FundingInterval)
-				proj.Funding180dCount = w180.count
+			type win struct {
+				label string
+				days  int
+				rate  *float64
+				apy   *float64
+				count *int
 			}
-			if w365.count > 0 {
-				proj.Funding365dRateRaw = w365.mean
-				proj.Funding365dAPYPct = deltaneutral.AnnualizeFundingRatePct(w365.mean, &proj.FundingInterval)
-				proj.Funding365dCount = w365.count
+			for _, w := range []win{
+				{"3M", 90, &proj.Funding90dRateRaw, &proj.Funding90dAPYPct, &proj.Funding90dCount},
+				{"6M", 180, &proj.Funding180dRateRaw, &proj.Funding180dAPYPct, &proj.Funding180dCount},
+				{"12M", 365, &proj.Funding365dRateRaw, &proj.Funding365dAPYPct, &proj.Funding365dCount},
+			} {
+				mean, n, ok := deltaneutral.FundingWindowMeanCovered(history, time.Duration(w.days)*24*time.Hour, now)
+				if !ok {
+					proj.FundingUncovered = append(proj.FundingUncovered, w.label)
+					continue
+				}
+				*w.rate = mean
+				*w.apy = deltaneutral.AnnualizeFundingRatePct(mean, &proj.FundingInterval)
+				*w.count = n
 			}
 		}
 	}
@@ -321,6 +336,13 @@ func FormatLiveProjection(p *LiveProjection) string {
 		sb.WriteString(fmt.Sprintf("  Funding APY (12M avg): %+.4f%%  (avg rate %.6f, %d periods)\n",
 			p.Funding365dAPYPct, p.Funding365dRateRaw, p.Funding365dCount))
 	}
+	if len(p.FundingUncovered) > 0 {
+		sb.WriteString(fmt.Sprintf("  Funding APY (%s avg):  n/a — the exchange's funding history covers only %d days (not the shorter window relabelled)\n",
+			strings.Join(p.FundingUncovered, "/"), p.FundingHistoryDays))
+		if n := deltaneutral.FundingHistoryCapNote(p.FuturesProvider); n != "" {
+			sb.WriteString("  " + n + "\n")
+		}
+	}
 	// Earn APY — current + historical averages (windowed only when real history exists)
 	sb.WriteString(fmt.Sprintf("  Earn APY (current):    %+.4f%%\n", p.EarnAPYPct))
 	if p.Earn90dCount > 0 {
@@ -419,6 +441,14 @@ func FormatLiveProjection(p *LiveProjection) string {
 		}
 	}
 	return sb.String()
+}
+
+// windowPct renders a stored trailing-window percentage, or n/a when the window was not covered.
+func windowPct(p *float64) string {
+	if p == nil {
+		return "n/a"
+	}
+	return fmt.Sprintf("%+.4f%%", *p)
 }
 
 // parsePeriodSince maps a period string (7d/14d/30d/3m/6m/all) to a since time.

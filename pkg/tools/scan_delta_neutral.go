@@ -154,6 +154,7 @@ type opportunityRow struct {
 	lw              [2]longFigures // 3M, 6M (see longWindows)
 	histFetched     bool           // funding history was requested (even if it failed or was empty)
 	histDays        int            // days of funding history the exchange returned
+	histLimited     bool           // the fetch returned as many rows as it asked for: the row limit, not the listing, ended it
 	earnHistFetched bool
 }
 

@@ -163,8 +163,11 @@ func longHistoryLimit(r *opportunityRow) int {
 
 // applyFundingWindows fills the row's 3M/6M funding APR from its history. A window
 // the history does not reach stays nil.
-func applyFundingWindows(r *opportunityRow, history []ccxt.FundingRateHistory, now time.Time) {
+func applyFundingWindows(r *opportunityRow, history []ccxt.FundingRateHistory, limit int, now time.Time) {
 	r.histFetched = true
+	// A fetch that returned as many rows as it asked for was ended by the limit, not by the
+	// listing: all it says about the symbol's age is that it is at least this old.
+	r.histLimited = limit > 0 && len(history) >= limit
 	oldest := deltaneutral.OldestFundingRow(history)
 	if oldest == 0 {
 		return
@@ -221,14 +224,15 @@ func (t *ScanDeltaNeutralOpportunitiesTool) fetchLongHistory(ctx context.Context
 			continue
 		}
 		eg.Go(func() error {
-			history, err := t.fundingHistory(egCtx, fp, rows[i].exchange, account, rows[i].symbol, longHistoryLimit(&rows[i]))
+			limit := longHistoryLimit(&rows[i])
+			history, err := t.fundingHistory(egCtx, fp, rows[i].exchange, account, rows[i].symbol, limit)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil || len(history) == 0 {
 				rows[i].histFetched = true
 				return nil
 			}
-			applyFundingWindows(&rows[i], history, now)
+			applyFundingWindows(&rows[i], history, limit, now)
 			return nil
 		})
 	}
@@ -381,12 +385,12 @@ func formatLongWindowResults(opportunities []opportunityRow, limitResults int, i
 	var sb strings.Builder
 	sb.WriteString("=== Delta-Neutral Funding Carry Scan: trailing 3M / 6M ===\n")
 	sb.WriteString(fmt.Sprintf("Exchanges scanned: %s\n", strings.Join(scannedProviders, ", ")))
-	sb.WriteString(fmt.Sprintf("Sorted by: %s %s\n\n", sortBy, sortOrder))
 
 	display := opportunities
 	if len(display) > limitResults {
 		display = display[:limitResults]
 	}
+	sb.WriteString(longSortLine(display, sortBy, sortOrder, earnErrs))
 
 	if includeEarn {
 		sb.WriteString(fmt.Sprintf("%-5s %-8s %-8s %-15s %-8s %10s %10s %10s %10s %10s %10s %10s %s\n",
@@ -433,8 +437,9 @@ func formatLongWindowResults(opportunities []opportunityRow, limitResults int, i
 // longWindowNotes explains each '-' in the displayed rows' funding windows: the exchange
 // keeps too little history, or the symbol has been listed for too short a time.
 func longWindowNotes(display []opportunityRow) []string {
-	capped := map[string]bool{}  // exchanges whose history cap is why a window is '-'
-	listed := map[int][]string{} // window index -> "exchange ASSET(Nd)"
+	capped := map[string]bool{}   // exchanges whose history cap is why a window is '-'
+	listed := map[int][]string{}  // window index -> "exchange ASSET(Nd)"
+	limited := map[int][]string{} // window index -> the same, for fetches the row limit ended
 	var noHist []string
 	for _, r := range display {
 		if r.lw[0].apr != nil && r.lw[1].apr != nil {
@@ -452,6 +457,10 @@ func longWindowNotes(display []opportunityRow) []string {
 				capped[r.exchange] = true
 				continue
 			}
+			if r.histLimited {
+				limited[k] = append(limited[k], fmt.Sprintf("%s %s(%dd)", r.exchange, r.asset, r.histDays))
+				continue
+			}
 			listed[k] = append(listed[k], fmt.Sprintf("%s %s(%dd)", r.exchange, r.asset, r.histDays))
 		}
 	}
@@ -467,6 +476,11 @@ func longWindowNotes(display []opportunityRow) []string {
 	for k, w := range longWindows {
 		if l := listed[k]; len(l) > 0 {
 			out = append(out, fmt.Sprintf("%s n/a, listed less than %d days (days of history in brackets): %s.", w.label, w.days, strings.Join(l, ", ")))
+		}
+	}
+	for k, w := range longWindows {
+		if l := limited[k]; len(l) > 0 {
+			out = append(out, fmt.Sprintf("%s n/a, the fetch hit its row limit before the window's start, so the listing age is unknown (days fetched in brackets): %s.", w.label, strings.Join(l, ", ")))
 		}
 	}
 	if len(noHist) > 0 {

@@ -2,6 +2,7 @@ package deltaneutral
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -20,6 +21,16 @@ var KnownFundingHistoryDays = map[string]int{"okx": 94}
 // FundingCoverageSlack is how much younger than the window the oldest returned row may be
 // and still count as covering it (one daily earn point plus one funding interval).
 const FundingCoverageSlack = 32 * time.Hour
+
+// YearHistoryRows is the row limit that reaches a year back (the 12M window plus its
+// coverage slack) at the funding cadence the exchange reported for the symbol, never below
+// 1100 (a year of 8h rows, the figure the callers used before the cadence was read) and
+// never above 10000. An 8h symbol needs 1100 rows, a 4h one 2200, a 1h one 8,800.
+func YearHistoryRows(interval *string) int {
+	ppd := FundingPeriodsPerDay(interval)
+	n := int(math.Ceil(366*ppd)) + int(3*ppd)
+	return min(max(n, 1100), 10000)
+}
 
 // OldestFundingRow returns the timestamp (ms) of the oldest usable row, 0 when none.
 func OldestFundingRow(history []ccxt.FundingRateHistory) int64 {

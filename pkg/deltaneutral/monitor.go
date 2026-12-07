@@ -278,12 +278,17 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 			}
 
 			// Fetch trailing funding history (≥1y) for windowed combined-APY averages.
-			// limit>100 enables ccxt pagination; ~1100 records cover 365d at 8h cadence
-			// (3/day → ~366d). Non-fatal: leaves fundingHistory nil when unavailable.
+			// The adapter pages up to the row limit; YearHistoryRows covers 365d at the symbol's
+			// cadence (1100 rows at 8h). Non-fatal: leaves fundingHistory nil when unavailable.
+			var fundingInterval *string
+			if futureFundingRate != nil {
+				fundingInterval = futureFundingRate.Interval
+			}
+			historyRows := YearHistoryRows(fundingInterval)
 			fundingKey := "funding|" + plan.FuturesProvider + "|" + plan.FuturesAccount + "|" + plan.FuturesSymbol
 			if h, ok := m.cached(fundingKey, now); ok {
 				fundingHistory = h.funding
-			} else if hist, histErr := futuresProv.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, 1100); histErr == nil {
+			} else if hist, histErr := futuresProv.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, historyRows); histErr == nil {
 				fundingHistory = hist
 				m.keep(fundingKey, cachedHistory{at: now, funding: hist})
 			} else {

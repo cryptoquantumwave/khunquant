@@ -13,7 +13,7 @@ import "github.com/cryptoquantumwave/khunquant/pkg/config"
 //   anthropic/    → Anthropic API
 //   antigravity/  → Google Antigravity (cloudcode-pa.googleapis.com)
 //
-// Last verified: 2026-10-19
+// Last verified: 2026-12-07
 // ─────────────────────────────────────────────────────────────────────────────
 
 // oauthProviderModelPresets defines the clickable model chips shown on each
@@ -52,11 +52,26 @@ var oauthProviderModelPresets = map[string][]oauthModelPreset{
 	// account — the backend 404s ("NOT_FOUND: Requested entity was not found")
 	// on any ID it doesn't expose. The provider strips the "antigravity/" prefix.
 	// Labels mirror the Antigravity app's model picker; the IDs are the API IDs.
-	// Verified live against official Antigravity CLI (agy models).
+	//
+	// The list covers every subscription tier, so keep a model while Antigravity
+	// still offers it to some plan, even if your own account cannot call it.
+	//
+	// Verification (2026-12-07): the Hydrogen IDs answered a live call on a
+	// consumer account. Carbon and Neon are paid-plan models whose IDs follow the
+	// same naming (Google documents gemini-4-neon-xhigh); they and the remaining
+	// entries could not be called from that account.
 	oauthProviderGoogleAntigravity: {
-		{Label: "Gemini 3.8 Flash (Medium)", ModelID: config.DefaultAntigravityModel},
-		{Label: "Gemini 3.8 Flash (High)", ModelID: "antigravity/gemini-3.8-flash-high"},
-		{Label: "Gemini 3.8 Flash (Low)", ModelID: "antigravity/gemini-3.8-flash-low"},
+		{Label: "Gemini 4 Hydrogen (Medium)", ModelID: config.DefaultAntigravityModel},
+		{Label: "Gemini 4 Hydrogen (High)", ModelID: "antigravity/gemini-4-hydrogen-high"},
+		{Label: "Gemini 4 Hydrogen (XHigh)", ModelID: "antigravity/gemini-4-hydrogen-xhigh"},
+		{Label: "Gemini 4 Hydrogen (Low)", ModelID: "antigravity/gemini-4-hydrogen-low"},
+		{Label: "Gemini 4 Carbon (High)", ModelID: "antigravity/gemini-4-carbon-high"},
+		{Label: "Gemini 4 Carbon (Medium)", ModelID: "antigravity/gemini-4-carbon-medium"},
+		{Label: "Gemini 4 Carbon (Low)", ModelID: "antigravity/gemini-4-carbon-low"},
+		{Label: "Gemini 4 Neon (XHigh)", ModelID: "antigravity/gemini-4-neon-xhigh"},
+		{Label: "Gemini 4 Neon (High)", ModelID: "antigravity/gemini-4-neon-high"},
+		{Label: "Gemini 4 Neon (Medium)", ModelID: "antigravity/gemini-4-neon-medium"},
+		{Label: "Gemini 4 Neon (Low)", ModelID: "antigravity/gemini-4-neon-low"},
 		{Label: "Gemini 4 Argon (High)", ModelID: "antigravity/gemini-4-argon-high"},
 		{Label: "Gemini 4 Argon (Medium)", ModelID: "antigravity/gemini-4-argon-medium"},
 		{Label: "Gemini 4 Argon (Low)", ModelID: "antigravity/gemini-4-argon-low"},

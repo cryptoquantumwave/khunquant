@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/auth"
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 )
 
@@ -32,15 +33,15 @@ const (
 	// erroring with an invalid-host response, so the failure looks like
 	// account quota exhaustion when it is actually just the wrong endpoint.
 	antigravityGenerateBaseURL = "https://daily-cloudcode-pa.googleapis.com"
-	antigravityDefaultModel    = "gemini-3.8-flash-medium"
+	antigravityDefaultModel    = config.DefaultAntigravityModelName
 	antigravityUserAgent       = "antigravity"
 	antigravityXGoogClient     = "google-cloud-sdk vscode_cloudshelleditor/0.1"
 	// antigravityCLIVersion and antigravityHTTPUserAgent match the User-Agent sent
 	// by the official Antigravity CLI (`agy`). Google's Cloud Code Assist backend
-	// gates client versions AND model availability (e.g. gemini-3.8-flash-low/medium/high,
-	// gemini-4-argon-low/medium/high) based on this User-Agent: sending an older
-	// "antigravity/2.x" header causes streamGenerateContent to return 404 NOT_FOUND
-	// for newer models and omits them from fetchAvailableModels.
+	// gates client versions AND model availability based on this User-Agent:
+	// sending an older "antigravity/2.x" header causes streamGenerateContent to
+	// return 404 NOT_FOUND for newer models and omits them from
+	// fetchAvailableModels.
 	antigravityCLIVersion    = "1.4.2"
 	antigravityHTTPUserAgent = "antigravity/cli/" + antigravityCLIVersion + " (aidev_client; os_type=darwin; arch=arm64; cl=1001591392; auth_method=consumer)"
 )
@@ -786,20 +787,6 @@ func FetchAntigravityModels(accessToken, projectID string) ([]AntigravityModelIn
 			ID:          id,
 			DisplayName: info.DisplayName,
 			IsExhausted: info.QuotaInfo.IsExhausted,
-		})
-	}
-
-	// Ensure gemini-3.8-flash-medium is in the list — it is the Antigravity default and always valid.
-	hasFlash := false
-	for _, m := range models {
-		if m.ID == "gemini-3.8-flash-medium" {
-			hasFlash = true
-		}
-	}
-	if !hasFlash {
-		models = append(models, AntigravityModelInfo{
-			ID:          "gemini-3.8-flash-medium",
-			DisplayName: "Gemini 3.8 Flash (Medium)",
 		})
 	}
 

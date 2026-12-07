@@ -34,7 +34,7 @@
     },
     {
       "model_name": "gemini",
-      "model": "antigravity/gemini-2.0-flash",
+      "model": "antigravity/gemini-4-hydrogen-medium",
       "auth_method": "oauth"
     },
     {

@@ -41,9 +41,15 @@ func TestDefaultWorldDeltaNeutralScan(t *testing.T) {
 
 	var mu sync.Mutex
 	var misses []string
+	var pagedFunding int // Binance funding-history requests that carry an endTime: the second page on
 	server.SetHandlerWrap(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mw := &worldMissWriter{ResponseWriter: w, status: http.StatusOK}
+			if strings.HasSuffix(r.URL.Path, "/fapi/v1/fundingRate") && r.URL.Query().Get("endTime") != "" {
+				mu.Lock()
+				pagedFunding++
+				mu.Unlock()
+			}
 			next.ServeHTTP(mw, r)
 			if mw.status == http.StatusNotFound {
 				mu.Lock()
@@ -124,6 +130,15 @@ func TestDefaultWorldDeltaNeutralScan(t *testing.T) {
 	}
 	if !strings.Contains(lng, "okx serves only ~94 days of funding history") {
 		t.Errorf("long scan lacks the OKX history-cap note:\n%s", lng)
+	}
+
+	// The sandbox serves 500 funding rows to a request with no startTime, as Binance does, so a 6M
+	// figure takes a second page: it is what the long scan shows only if the adapter pages.
+	mu.Lock()
+	paged := pagedFunding
+	mu.Unlock()
+	if paged == 0 {
+		t.Errorf("no Binance funding-history request carried an endTime: the 6M window was read from one page")
 	}
 
 	// Binance on its own, and the combined sort (earn history is partly missing in the world: '-', not an error).

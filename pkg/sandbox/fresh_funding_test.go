@@ -35,7 +35,7 @@ func TestFreshFundingHistory_BinanceShiftsToNow(t *testing.T) {
 	newest := int64(1794988800000) // recorded 2026-11-18
 	body := []byte(binanceHistoryBody(600, newest))
 
-	got := freshFundingHistory("binance", "/fapi/v1/fundingRate", nil, body, now)
+	got := freshFundingHistory("binance", "/fapi/v1/fundingRate", url.Values{"startTime": {"1"}, "limit": {"1000"}}, body, now)
 	var rows []struct {
 		FundingTime int64  `json:"fundingTime"`
 		FundingRate string `json:"fundingRate"`

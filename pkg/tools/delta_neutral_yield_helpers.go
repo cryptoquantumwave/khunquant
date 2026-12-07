@@ -151,7 +151,10 @@ type LiveProjection struct {
 	// as a number), the days of history it returned and the futures exchange, for the note.
 	FundingUncovered   []string
 	FundingHistoryDays int
-	FuturesProvider    string
+	// FundingHistoryLimited: the fetch returned as many rows as it asked for, so the row
+	// limit, not the exchange's history, ended it.
+	FundingHistoryLimited bool
+	FuturesProvider       string
 	// Historical earn (flexible-savings) averages over 3M/6M/12M windows, as percent.
 	// Each value falls back to the current EarnAPYPct when the window has no rate-history
 	// points, so combined math is always valid. The matching *Count is 0 when the value
@@ -191,8 +194,11 @@ func FetchLiveProjection(ctx context.Context, cfg *config.Config, plan deltaneut
 		}
 
 		// Fetch historical funding rates for 3M/6M/12M context.
-		// limit>100 enables ccxt pagination; ~1100 records cover 365d at 8h cadence.
-		history, hErr := fp.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, 1100)
+		// The adapter pages up to the row limit; YearHistoryRows covers 365d at the symbol's
+		// cadence (1100 rows at 8h, more at 4h/1h).
+		fundingInterval := fr.Interval
+		rows := deltaneutral.YearHistoryRows(fundingInterval)
+		history, hErr := fp.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, rows)
 		if hErr != nil {
 			proj.Warnings = append(proj.Warnings, fmt.Sprintf("funding history: %v", hErr))
 		} else {
@@ -200,6 +206,7 @@ func FetchLiveProjection(ctx context.Context, cfg *config.Config, plan deltaneut
 			// and the monitor share); otherwise it stays unset and is named in the output.
 			now := time.Now()
 			proj.FuturesProvider = plan.FuturesProvider
+			proj.FundingHistoryLimited = len(history) >= rows
 			if oldest := deltaneutral.OldestFundingRow(history); oldest > 0 {
 				proj.FundingHistoryDays = int(now.Sub(time.UnixMilli(oldest)).Hours() / 24)
 			}
@@ -337,8 +344,13 @@ func FormatLiveProjection(p *LiveProjection) string {
 			p.Funding365dAPYPct, p.Funding365dRateRaw, p.Funding365dCount))
 	}
 	if len(p.FundingUncovered) > 0 {
-		sb.WriteString(fmt.Sprintf("  Funding APY (%s avg):  n/a — the exchange's funding history covers only %d days (not the shorter window relabelled)\n",
-			strings.Join(p.FundingUncovered, "/"), p.FundingHistoryDays))
+		if p.FundingHistoryLimited {
+			sb.WriteString(fmt.Sprintf("  Funding APY (%s avg):  n/a — the fetch stopped at its row limit after %d days, so the exchange may hold more (not the shorter window relabelled)\n",
+				strings.Join(p.FundingUncovered, "/"), p.FundingHistoryDays))
+		} else {
+			sb.WriteString(fmt.Sprintf("  Funding APY (%s avg):  n/a — the exchange's funding history covers only %d days (not the shorter window relabelled)\n",
+				strings.Join(p.FundingUncovered, "/"), p.FundingHistoryDays))
+		}
 		if n := deltaneutral.FundingHistoryCapNote(p.FuturesProvider); n != "" {
 			sb.WriteString("  " + n + "\n")
 		}

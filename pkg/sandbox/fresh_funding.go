@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"encoding/json"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -20,8 +21,9 @@ import (
 //
 // OKX pages its history (100 rows, `after` = rows older than that time); a fixture holds the
 // whole recording, so the OKX route is also paged here, which keeps an adapter that walks the
-// pages from reading the same rows twice. Binance answers the recording in one page (the
-// adapter pages only when a page is full, 1000 rows), so it is not paged here. The locked lab
+// pages from reading the same rows twice. Binance is cut to what its endpoint serves
+// (startTime, endTime, limit, and 500 rows a page without a startTime; see
+// pageBinanceFundingHistory). Rows shift, then page. The locked lab
 // does not use any of this: its Chain answers funding history from the market book.
 
 const fundingPeriod = 8 * time.Hour
@@ -36,7 +38,7 @@ var (
 func freshFundingHistory(venue, path string, query url.Values, body []byte, now time.Time) []byte {
 	switch {
 	case venue == "binance" && path == "/fapi/v1/fundingRate":
-		return shiftFundingTimes(binanceFundingTimeRE, body, now)
+		return pageBinanceFundingHistory(shiftFundingTimes(binanceFundingTimeRE, body, now), query)
 	case venue == "okx" && path == "/api/v5/public/funding-rate-history":
 		shifted := shiftFundingTimes(okxFundingTimeRE, body, now)
 		return pageOKXFundingHistory(shifted, query)
@@ -121,4 +123,66 @@ func pageOKXFundingHistory(body []byte, query url.Values) []byte {
 		return body
 	}
 	return paged
+}
+
+// Binance's /fapi/v1/fundingRate answers oldest first, 100 rows by default, at most 1000 with
+// a startTime and at most 500 without one, whatever limit says (measured against the public
+// endpoint). Without a startTime the rows are the latest up to endTime; with one, the first
+// from it. A fixture holds the whole recording, so the route is cut to that here: a reader that
+// asks for more than 500 rows with no startTime gets one page of 500, as it does against the
+// real exchange, and must page to get the rest.
+const (
+	binanceFundingDefaultLimit = 100
+	binanceFundingMaxLimit     = 1000
+	binanceFundingNoStartLimit = 500
+)
+
+// pageBinanceFundingHistory applies startTime and endTime (both inclusive) and limit to an
+// oldest-first array body, and returns body itself when it cannot read it.
+func pageBinanceFundingHistory(body []byte, query url.Values) []byte {
+	var rows []json.RawMessage
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return body
+	}
+	limit := binanceFundingDefaultLimit
+	if n, err := strconv.Atoi(query.Get("limit")); err == nil && n > 0 {
+		limit = min(n, binanceFundingMaxLimit)
+	}
+	start, startErr := strconv.ParseInt(query.Get("startTime"), 10, 64)
+	hasStart := startErr == nil
+	end, endErr := strconv.ParseInt(query.Get("endTime"), 10, 64)
+	if endErr != nil || end <= 0 {
+		end = math.MaxInt64
+	}
+	if !hasStart {
+		limit = min(limit, binanceFundingNoStartLimit)
+	}
+	kept := []json.RawMessage{}
+	for _, r := range rows {
+		var row struct {
+			FundingTime int64 `json:"fundingTime"`
+		}
+		if json.Unmarshal(r, &row) != nil {
+			return body
+		}
+		if row.FundingTime > end || (hasStart && row.FundingTime < start) {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if len(kept) == len(rows) && len(kept) <= limit {
+		return body // nothing cut: the recording as it is
+	}
+	if len(kept) > limit {
+		if hasStart {
+			kept = kept[:limit]
+		} else {
+			kept = kept[len(kept)-limit:]
+		}
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return body
+	}
+	return out
 }

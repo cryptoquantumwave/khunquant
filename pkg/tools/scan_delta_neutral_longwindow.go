@@ -41,10 +41,23 @@ const (
 	longEarnShortlist = 20
 	// longEarnDisplayCap bounds the earn-history fetches made only to fill displayed rows.
 	longEarnDisplayCap = 40
-	// scanHistoryRows is the funding-history row limit of the default stability stage; the
-	// long-window stage asks for at least as many so both share one cache entry.
-	scanHistoryRows = 800
+	// stabilityDays is how far back the default stability stage reads: its longest window
+	// (30d) plus a margin.
+	stabilityDays = 33
 )
+
+// stabilityHistoryLimit is the row limit of the default stability stage: stabilityDays of
+// rows at the row's funding cadence. Binance serves 500 rows a page when there is no
+// startTime, so this is one request per symbol at 8h (99 rows) and 4h (198), two at 1h (792),
+// where a limit sized for the 6M stage would double the requests of every default scan
+// against Binance's shared 500 per 5 minutes per IP limit.
+func stabilityHistoryLimit(r *opportunityRow) int {
+	ppd := r.fundingPeriodsPerDay
+	if ppd <= 0 {
+		ppd = 3
+	}
+	return int(math.Ceil(stabilityDays * ppd))
+}
 
 // longSortSpec reports whether sortBy is a long-window sort, and which window it ranks
 // on (index into longWindows) and whether it ranks on funding + earn.
@@ -143,8 +156,8 @@ func (t *ScanDeltaNeutralOpportunitiesTool) fundingHistory(ctx context.Context, 
 // ---- window computation ------------------------------------------------------
 
 // longHistoryLimit is the row limit that reaches 6 months back at the row's funding
-// cadence (or as far as the exchange keeps history), never below the default stage's
-// limit so the cache entry is shared with it.
+// cadence (or as far as the exchange keeps history), and no more. A cached entry serves a
+// smaller request, so a long-window scan after a default one refetches.
 func longHistoryLimit(r *opportunityRow) int {
 	days := longWindows[1].days
 	if d := deltaneutral.KnownFundingHistoryDays[r.exchange]; d > 0 && d < days {
@@ -155,16 +168,16 @@ func longHistoryLimit(r *opportunityRow) int {
 		ppd = 3
 	}
 	n := int(math.Ceil(float64(days)*ppd)) + int(3*ppd)
-	if n < scanHistoryRows {
-		n = scanHistoryRows
-	}
 	return n
 }
 
 // applyFundingWindows fills the row's 3M/6M funding APR from its history. A window
 // the history does not reach stays nil.
-func applyFundingWindows(r *opportunityRow, history []ccxt.FundingRateHistory, now time.Time) {
+func applyFundingWindows(r *opportunityRow, history []ccxt.FundingRateHistory, limit int, now time.Time) {
 	r.histFetched = true
+	// A fetch that returned as many rows as it asked for was ended by the limit, not by the
+	// listing: all it says about the symbol's age is that it is at least this old.
+	r.histLimited = limit > 0 && len(history) >= limit
 	oldest := deltaneutral.OldestFundingRow(history)
 	if oldest == 0 {
 		return
@@ -221,14 +234,15 @@ func (t *ScanDeltaNeutralOpportunitiesTool) fetchLongHistory(ctx context.Context
 			continue
 		}
 		eg.Go(func() error {
-			history, err := t.fundingHistory(egCtx, fp, rows[i].exchange, account, rows[i].symbol, longHistoryLimit(&rows[i]))
+			limit := longHistoryLimit(&rows[i])
+			history, err := t.fundingHistory(egCtx, fp, rows[i].exchange, account, rows[i].symbol, limit)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil || len(history) == 0 {
 				rows[i].histFetched = true
 				return nil
 			}
-			applyFundingWindows(&rows[i], history, now)
+			applyFundingWindows(&rows[i], history, limit, now)
 			return nil
 		})
 	}
@@ -381,12 +395,12 @@ func formatLongWindowResults(opportunities []opportunityRow, limitResults int, i
 	var sb strings.Builder
 	sb.WriteString("=== Delta-Neutral Funding Carry Scan: trailing 3M / 6M ===\n")
 	sb.WriteString(fmt.Sprintf("Exchanges scanned: %s\n", strings.Join(scannedProviders, ", ")))
-	sb.WriteString(fmt.Sprintf("Sorted by: %s %s\n\n", sortBy, sortOrder))
 
 	display := opportunities
 	if len(display) > limitResults {
 		display = display[:limitResults]
 	}
+	sb.WriteString(longSortLine(display, sortBy, sortOrder, earnErrs))
 
 	if includeEarn {
 		sb.WriteString(fmt.Sprintf("%-5s %-8s %-8s %-15s %-8s %10s %10s %10s %10s %10s %10s %10s %s\n",
@@ -433,8 +447,9 @@ func formatLongWindowResults(opportunities []opportunityRow, limitResults int, i
 // longWindowNotes explains each '-' in the displayed rows' funding windows: the exchange
 // keeps too little history, or the symbol has been listed for too short a time.
 func longWindowNotes(display []opportunityRow) []string {
-	capped := map[string]bool{}  // exchanges whose history cap is why a window is '-'
-	listed := map[int][]string{} // window index -> "exchange ASSET(Nd)"
+	capped := map[string]bool{}   // exchanges whose history cap is why a window is '-'
+	listed := map[int][]string{}  // window index -> "exchange ASSET(Nd)"
+	limited := map[int][]string{} // window index -> the same, for fetches the row limit ended
 	var noHist []string
 	for _, r := range display {
 		if r.lw[0].apr != nil && r.lw[1].apr != nil {
@@ -452,6 +467,10 @@ func longWindowNotes(display []opportunityRow) []string {
 				capped[r.exchange] = true
 				continue
 			}
+			if r.histLimited {
+				limited[k] = append(limited[k], fmt.Sprintf("%s %s(%dd)", r.exchange, r.asset, r.histDays))
+				continue
+			}
 			listed[k] = append(listed[k], fmt.Sprintf("%s %s(%dd)", r.exchange, r.asset, r.histDays))
 		}
 	}
@@ -467,6 +486,11 @@ func longWindowNotes(display []opportunityRow) []string {
 	for k, w := range longWindows {
 		if l := listed[k]; len(l) > 0 {
 			out = append(out, fmt.Sprintf("%s n/a, listed less than %d days (days of history in brackets): %s.", w.label, w.days, strings.Join(l, ", ")))
+		}
+	}
+	for k, w := range longWindows {
+		if l := limited[k]; len(l) > 0 {
+			out = append(out, fmt.Sprintf("%s n/a, the fetch hit its row limit before the window's start, so the listing age is unknown (days fetched in brackets): %s.", w.label, strings.Join(l, ", ")))
 		}
 	}
 	if len(noHist) > 0 {

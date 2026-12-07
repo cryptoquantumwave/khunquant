@@ -62,6 +62,11 @@ func (b *Book) binanceFundingRate(q url.Values) (int, []byte, bool) {
 		limit = min(n, 1000)
 	}
 	start, to := queryTime(q, "startTime"), queryTime(q, "endTime")
+	if start.IsZero() {
+		// The real endpoint answers at most 500 rows when the request has no startTime,
+		// whatever limit says (measured), so a reader must page to get more.
+		limit = min(limit, 500)
+	}
 	if to.IsZero() {
 		to = b.Now()
 	}

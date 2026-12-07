@@ -13,7 +13,7 @@ import "github.com/cryptoquantumwave/khunquant/pkg/config"
 //   anthropic/    → Anthropic API
 //   antigravity/  → Google Antigravity (cloudcode-pa.googleapis.com)
 //
-// Last verified: 2026-10-19
+// Last verified: 2026-12-07
 // ─────────────────────────────────────────────────────────────────────────────
 
 // oauthProviderModelPresets defines the clickable model chips shown on each
@@ -52,19 +52,14 @@ var oauthProviderModelPresets = map[string][]oauthModelPreset{
 	// account — the backend 404s ("NOT_FOUND: Requested entity was not found")
 	// on any ID it doesn't expose. The provider strips the "antigravity/" prefix.
 	// Labels mirror the Antigravity app's model picker; the IDs are the API IDs.
-	// Verified live against official Antigravity CLI (agy models).
+	// Each ID below answered a live chat call on a consumer account. Models that
+	// are limited to paid plans are not listed: that account cannot verify them
+	// (fetchAvailableModels reports them with a "-disabled" suffix).
 	oauthProviderGoogleAntigravity: {
-		{Label: "Gemini 3.8 Flash (Medium)", ModelID: config.DefaultAntigravityModel},
-		{Label: "Gemini 3.8 Flash (High)", ModelID: "antigravity/gemini-3.8-flash-high"},
-		{Label: "Gemini 3.8 Flash (Low)", ModelID: "antigravity/gemini-3.8-flash-low"},
-		{Label: "Gemini 4 Argon (High)", ModelID: "antigravity/gemini-4-argon-high"},
-		{Label: "Gemini 4 Argon (Medium)", ModelID: "antigravity/gemini-4-argon-medium"},
-		{Label: "Gemini 4 Argon (Low)", ModelID: "antigravity/gemini-4-argon-low"},
-		{Label: "Claude Sonnet 5.5 (High)", ModelID: "antigravity/claude-sonnet-5-5-high"},
-		{Label: "Claude Sonnet 5.5 (Medium)", ModelID: "antigravity/claude-sonnet-5-5-medium"},
-		{Label: "Claude Opus 5.5 (High)", ModelID: "antigravity/claude-opus-5-5-high"},
-		{Label: "Claude Opus 5.5 (Medium)", ModelID: "antigravity/claude-opus-5-5-medium"},
-		{Label: "GPT-OSS 120B (Medium)", ModelID: "antigravity/gpt-oss-120b-medium"},
+		{Label: "Gemini 4 Hydrogen (Medium)", ModelID: config.DefaultAntigravityModel},
+		{Label: "Gemini 4 Hydrogen (High)", ModelID: "antigravity/gemini-4-hydrogen-high"},
+		{Label: "Gemini 4 Hydrogen (XHigh)", ModelID: "antigravity/gemini-4-hydrogen-xhigh"},
+		{Label: "Gemini 4 Hydrogen (Low)", ModelID: "antigravity/gemini-4-hydrogen-low"},
 	},
 }
 

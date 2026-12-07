@@ -40,7 +40,7 @@ You can change the default model in `~/.khunquant/config.json` or override it vi
 
 ```bash
 # Override for a single command
-khunquant agent -m "Hello" --model claude-opus-4-6-thinking
+khunquant agent -m "Hello" --model gemini-4-hydrogen-high
 ```
 
 ## 3. Real-world Usage (Coolify/Docker)
@@ -58,13 +58,16 @@ If you are deploying via Coolify or Docker, follow these steps to test:
 
 ## 4. Troubleshooting
 
-*   **Empty Response**: If a model returns an empty reply, it may be restricted for your project. Try `gemini-3-flash` or `claude-opus-4-6-thinking`.
+*   **Empty Response**: If a model returns an empty reply, it may be restricted for your project. Try `gemini-4-hydrogen-medium`.
 *   **429 Rate Limit**: Antigravity has strict quotas. KhunQuant will display the "reset time" in the error message if you hit a limit.
-*   **404 Not Found**: Ensure you are using a model ID from the `khunquant auth models` list. Use the short ID (e.g., `gemini-3-flash`) not the full path.
+*   **404 Not Found**: Ensure you are using a model ID from the `khunquant auth models` list. Use the short ID (e.g., `gemini-4-hydrogen-medium`) not the full path.
 
 ## 5. Summary of Working Models
 
-Based on testing, the following models are most reliable:
-*   `gemini-3-flash` (Fast, highly available)
-*   `gemini-2.5-flash-lite` (Lightweight)
-*   `claude-opus-4-6-thinking` (Powerful, includes reasoning)
+Verified with live chat calls on a consumer account (2026-12-07):
+*   `gemini-4-hydrogen-medium` (Default)
+*   `gemini-4-hydrogen-low`
+*   `gemini-4-hydrogen-high`
+*   `gemini-4-hydrogen-xhigh`
+
+Paid plans may offer more models. Run `khunquant auth models` to see what your account has; IDs ending in `-disabled` are not available to it.

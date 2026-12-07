@@ -15,7 +15,7 @@ const (
 	DefaultOpenAIModel          = "openai/" + DefaultOpenAIModelName
 	DefaultAnthropicModelName   = "claude-sonnet-5.5"
 	DefaultAnthropicModel       = "anthropic/claude-sonnet-5-5"
-	DefaultAntigravityModelName = "gemini-3.8-flash-medium"
+	DefaultAntigravityModelName = "gemini-4-hydrogen-medium"
 	DefaultAntigravityModel     = "antigravity/" + DefaultAntigravityModelName
 	DefaultGeminiModelName      = "gemini-flash-codeassist"
 	DefaultGeminiModel          = "gemini-code-assist/gemini-2.5-flash"

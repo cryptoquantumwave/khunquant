@@ -56,7 +56,7 @@ func TestModelNameFromPreset(t *testing.T) {
 		{oauthProviderOpenAI, "openai/gpt-6-astra", "gpt-6-astra"},
 		{oauthProviderAnthropic, "anthropic/claude-opus-5-5", "claude-opus-5.5"},
 		{oauthProviderAnthropic, "anthropic/claude-sonnet-5-5", "claude-sonnet-5.5"},
-		{oauthProviderGoogleAntigravity, "antigravity/gemini-3.8-flash-medium", "gemini-3.8-flash-medium"},
+		{oauthProviderGoogleAntigravity, "antigravity/gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium"},
 		// Not in presets → suffix after last /
 		{oauthProviderOpenAI, "openai/future-model", "future-model"},
 		// No / → returned as-is
@@ -81,7 +81,7 @@ func TestDefaultModelConfigForProvider(t *testing.T) {
 	}{
 		{oauthProviderOpenAI, "oauth", "openai/gpt-6.1-sol", "gpt-6.1-sol"},
 		{oauthProviderAnthropic, "token", "anthropic/claude-sonnet-5-5", "claude-sonnet-5.5"},
-		{oauthProviderGoogleAntigravity, "oauth", "antigravity/gemini-3.8-flash-medium", "gemini-3.8-flash-medium"},
+		{oauthProviderGoogleAntigravity, "oauth", "antigravity/gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.provider, func(t *testing.T) {

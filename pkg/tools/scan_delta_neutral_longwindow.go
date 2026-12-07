@@ -41,10 +41,23 @@ const (
 	longEarnShortlist = 20
 	// longEarnDisplayCap bounds the earn-history fetches made only to fill displayed rows.
 	longEarnDisplayCap = 40
-	// scanHistoryRows is the funding-history row limit of the default stability stage; the
-	// long-window stage asks for at least as many so both share one cache entry.
-	scanHistoryRows = 800
+	// stabilityDays is how far back the default stability stage reads: its longest window
+	// (30d) plus a margin.
+	stabilityDays = 33
 )
+
+// stabilityHistoryLimit is the row limit of the default stability stage: stabilityDays of
+// rows at the row's funding cadence. Binance serves 500 rows a page when there is no
+// startTime, so this is one request per symbol at 8h (99 rows) and 4h (198), two at 1h (792),
+// where a limit sized for the 6M stage would double the requests of every default scan
+// against Binance's shared 500 per 5 minutes per IP limit.
+func stabilityHistoryLimit(r *opportunityRow) int {
+	ppd := r.fundingPeriodsPerDay
+	if ppd <= 0 {
+		ppd = 3
+	}
+	return int(math.Ceil(stabilityDays * ppd))
+}
 
 // longSortSpec reports whether sortBy is a long-window sort, and which window it ranks
 // on (index into longWindows) and whether it ranks on funding + earn.
@@ -143,8 +156,8 @@ func (t *ScanDeltaNeutralOpportunitiesTool) fundingHistory(ctx context.Context, 
 // ---- window computation ------------------------------------------------------
 
 // longHistoryLimit is the row limit that reaches 6 months back at the row's funding
-// cadence (or as far as the exchange keeps history), never below the default stage's
-// limit so the cache entry is shared with it.
+// cadence (or as far as the exchange keeps history), and no more. A cached entry serves a
+// smaller request, so a long-window scan after a default one refetches.
 func longHistoryLimit(r *opportunityRow) int {
 	days := longWindows[1].days
 	if d := deltaneutral.KnownFundingHistoryDays[r.exchange]; d > 0 && d < days {
@@ -155,9 +168,6 @@ func longHistoryLimit(r *opportunityRow) int {
 		ppd = 3
 	}
 	n := int(math.Ceil(float64(days)*ppd)) + int(3*ppd)
-	if n < scanHistoryRows {
-		n = scanHistoryRows
-	}
 	return n
 }
 

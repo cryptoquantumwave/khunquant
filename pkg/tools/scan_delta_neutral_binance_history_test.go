@@ -59,7 +59,7 @@ func TestLongWindow_Binance166DayListingKeepsTheListedNote(t *testing.T) {
 // A fetch that returned all the rows it asked for was ended by the row limit, not by the
 // listing: it never says "listed less than", and says the limit ended it.
 func TestLongWindow_LimitTruncatedFetchIsNotAShortListing(t *testing.T) {
-	// 8h reported, but the rows are 4h apart (a cadence change): the 800-row limit reaches only 133 days.
+	// 8h reported, but the rows are 4h apart (a cadence change): the 549-row limit reaches only 91 days.
 	x := &lwExchange{
 		rates:   map[string]float64{"AAA/USDT:USDT": 0.0001},
 		history: map[string][]ccxt.FundingRateHistory{"AAA/USDT:USDT": flat(2000, 4, 0.0001)},
@@ -73,7 +73,7 @@ func TestLongWindow_LimitTruncatedFetchIsNotAShortListing(t *testing.T) {
 	if strings.Contains(res.ForUser, "listed less than") {
 		t.Fatalf("a limit-truncated fetch must not claim a short listing:\n%s", res.ForUser)
 	}
-	if !strings.Contains(res.ForUser, "6M n/a, the fetch hit its row limit before the window's start, so the listing age is unknown (days fetched in brackets): binance AAA(133d)") {
+	if !strings.Contains(res.ForUser, "6M n/a, the fetch hit its row limit before the window's start, so the listing age is unknown (days fetched in brackets): binance AAA(91d)") {
 		t.Fatalf("missing the row-limit note:\n%s", res.ForUser)
 	}
 }
@@ -158,5 +158,67 @@ func TestLongWindow_CombinedSortWithoutEarnIsNotARanking(t *testing.T) {
 	}
 	if got := lwAssetOrder(res.ForUser, "AAA", "BBB"); strings.Join(got, ",") != "BBB,AAA" {
 		t.Errorf("order = %v, want current-|APR| order BBB,AAA", got)
+	}
+}
+
+// binanceRequests is the number of /fapi/v1/fundingRate requests the Binance adapter makes
+// for a fetch of limit rows: it gets 500 rows a page when there is no startTime.
+func binanceRequests(limit int) int { return (limit + 499) / 500 }
+
+// A default scan must not cost Binance more requests than it did: one funding-history
+// request per 8h symbol (the stability stage reads 33 days, 99 rows), where the 6M stage's
+// 549 rows are two. The budget is shared with fundingInfo (500 per 5 minutes per IP).
+func TestScanRequestCounts_DefaultIsOnePerSymbolLongWindowIsTwo(t *testing.T) {
+	syms := []string{"AAA", "BBB", "CCC", "DDD", "EEE"}
+	newX := func() *lwExchange {
+		x := &lwExchange{rates: map[string]float64{}, history: map[string][]ccxt.FundingRateHistory{}}
+		for _, s := range syms {
+			x.rates[s+"/USDT:USDT"] = 0.0001
+			x.history[s+"/USDT:USDT"] = flat(1500, 8, 0.0001)
+		}
+		return x
+	}
+	total := func(x *lwExchange) (requests int) {
+		for _, l := range x.limits {
+			requests += binanceRequests(l)
+		}
+		return requests
+	}
+
+	x := newX()
+	res := lwRun(t, newLWTool(), syms, map[string]*mockFuturesProvider{"binance": x.provider()}, nil,
+		map[string]any{"provider": "binance", "include_earn": false})
+	if res.IsError {
+		t.Fatal(res.ForLLM)
+	}
+	if got := total(x); len(x.limits) != len(syms) || got != len(syms) {
+		t.Errorf("default scan of %d 8h symbols: %d fetches, %d requests (limits %v), want %d of each", len(syms), len(x.limits), got, x.limits, len(syms))
+	}
+	for _, l := range x.limits {
+		if l != 99 {
+			t.Errorf("default stage limit = %d, want 99 (33 days at 8h)", l)
+		}
+	}
+
+	x = newX()
+	res = lwRun(t, newLWTool(), syms, map[string]*mockFuturesProvider{"binance": x.provider()}, nil,
+		map[string]any{"provider": "binance", "sort_by": "apr_6m", "include_earn": false})
+	if res.IsError {
+		t.Fatal(res.ForLLM)
+	}
+	if got := total(x); len(x.limits) != len(syms) || got != 2*len(syms) {
+		t.Errorf("long-window scan of %d symbols: %d fetches, %d requests (limits %v), want %d requests", len(syms), len(x.limits), got, x.limits, 2*len(syms))
+	}
+	for _, l := range x.limits {
+		if l != 549 {
+			t.Errorf("long-window limit = %d, want 549 (180 days + 3 at 8h)", l)
+		}
+	}
+
+	if got := stabilityHistoryLimit(&opportunityRow{fundingPeriodsPerDay: 6}); got != 198 {
+		t.Errorf("4h stability limit = %d, want 198", got)
+	}
+	if got := stabilityHistoryLimit(&opportunityRow{fundingPeriodsPerDay: 24}); got != 792 {
+		t.Errorf("1h stability limit = %d, want 792", got)
 	}
 }

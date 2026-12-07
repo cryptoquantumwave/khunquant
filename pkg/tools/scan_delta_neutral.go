@@ -435,9 +435,9 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args ma
 				continue
 			}
 			eg.Go(func() error {
-				// 800 records cover ≥30d even at 1h cadence (24/day → ~33d) so the
-				// 30d stability/APR window is not silently under-sampled.
-				history, err := t.fundingHistory(egCtx, fp, opportunities[i].exchange, account, opportunities[i].symbol, scanHistoryRows)
+				// The stability stage reads 7/14/30d only: 33 days of rows at the symbol's
+				// cadence (99 rows at 8h, one request on Binance), never the long-window depth.
+				history, err := t.fundingHistory(egCtx, fp, opportunities[i].exchange, account, opportunities[i].symbol, stabilityHistoryLimit(&opportunities[i]))
 				if err != nil || len(history) == 0 {
 					return nil // Silently skip on error / no data.
 				}

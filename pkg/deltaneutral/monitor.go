@@ -525,21 +525,30 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 	}
 
 	// Matched-window combined APY = funding window avg (annualised) + earn window avg.
-	// Each funding window falls back to the current funding APY when no history exists.
-	fundingWindowAPY := func(window time.Duration) float64 {
-		if mean, n := FundingWindowMeanRate(fundingHistory, window, now); n > 0 {
-			return AnnualizeFundingRatePct(mean, fundingInterval)
+	// A funding window the history does not reach back over (OKX keeps ~94 days; a new
+	// listing; no history at all) is nil, with its combined window: never the shorter
+	// window relabelled, never the current rate, never 0.
+	fundingWindowAPY := func(window time.Duration) *float64 {
+		mean, _, ok := FundingWindowMeanCovered(fundingHistory, window, now)
+		if !ok {
+			return nil
 		}
-		return eval.Snapshot.FundingAPYPct
+		v := AnnualizeFundingRatePct(mean, fundingInterval)
+		return &v
 	}
-	// Persist the funding windows too (OKX funding history caps at ~3 months, so its
-	// 180d/365d collapse to the 90d value; Binance retains >1y and stays distinct).
+	combined := func(fund *float64, earn float64) *float64 {
+		if fund == nil {
+			return nil
+		}
+		v := *fund + earn
+		return &v
+	}
 	eval.Snapshot.Funding90dAPYPct = fundingWindowAPY(90 * 24 * time.Hour)
 	eval.Snapshot.Funding180dAPYPct = fundingWindowAPY(180 * 24 * time.Hour)
 	eval.Snapshot.Funding365dAPYPct = fundingWindowAPY(365 * 24 * time.Hour)
-	eval.Snapshot.Combined90dAPYPct = eval.Snapshot.Funding90dAPYPct + eval.Snapshot.Earn90dAPYPct
-	eval.Snapshot.Combined180dAPYPct = eval.Snapshot.Funding180dAPYPct + eval.Snapshot.Earn180dAPYPct
-	eval.Snapshot.Combined365dAPYPct = eval.Snapshot.Funding365dAPYPct + eval.Snapshot.Earn365dAPYPct
+	eval.Snapshot.Combined90dAPYPct = combined(eval.Snapshot.Funding90dAPYPct, eval.Snapshot.Earn90dAPYPct)
+	eval.Snapshot.Combined180dAPYPct = combined(eval.Snapshot.Funding180dAPYPct, eval.Snapshot.Earn180dAPYPct)
+	eval.Snapshot.Combined365dAPYPct = combined(eval.Snapshot.Funding365dAPYPct, eval.Snapshot.Earn365dAPYPct)
 
 	eval.Snapshot.PlanID = planID
 	eval.Snapshot.CreatedAt = now

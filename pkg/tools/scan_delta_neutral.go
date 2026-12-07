@@ -45,11 +45,12 @@ func resolveScanProviders(provider string) []string {
 }
 
 type ScanDeltaNeutralOpportunitiesTool struct {
-	cfg *config.Config
+	cfg  *config.Config
+	hist *fundingHistoryCache // funding history per symbol, so a follow-up scan does not refetch
 }
 
 func NewScanDeltaNeutralOpportunitiesTool(cfg *config.Config) *ScanDeltaNeutralOpportunitiesTool {
-	return &ScanDeltaNeutralOpportunitiesTool{cfg: cfg}
+	return &ScanDeltaNeutralOpportunitiesTool{cfg: cfg, hist: newFundingHistoryCache()}
 }
 
 func (t *ScanDeltaNeutralOpportunitiesTool) Name() string {
@@ -102,8 +103,8 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Parameters() map[string]any {
 			},
 			"sort_by": map[string]any{
 				"type":        "string",
-				"enum":        []string{"funding_rate", "apr", "7d_avg", "14d_avg", "combined_apy", "combined_apy_14d", "combined_apy_30d"},
-				"description": "Field to sort by (default 'funding_rate'). Values are SIGNED: 'funding_rate'/'apr' use the current funding/APR; '7d_avg'/'14d_avg'/'30d_avg' use the funding-history mean; 'combined_apy' uses funding APR + spot-earn APY; 'combined_apy_14d'/'combined_apy_30d' use 14-day/30-day-averaged funding APR + earn rate. Sorting by stability/combined fields computes funding history for all candidates (more API calls).",
+				"enum":        []string{"funding_rate", "apr", "7d_avg", "14d_avg", "combined_apy", "combined_apy_14d", "combined_apy_30d", "apr_3m", "apr_6m", "combined_apy_3m", "combined_apy_6m"},
+				"description": "SIGNED sort field (default funding_rate). Current: funding_rate, apr. Trailing means: 7d_avg, 14d_avg. Funding + earn: combined_apy, combined_apy_14d, combined_apy_30d. LONG HISTORY (3/6-month average APR, own narrower table): apr_3m, apr_6m, combined_apy_3m, combined_apy_6m. History sorts fetch funding history for all candidates.",
 			},
 			"sort_order": map[string]any{
 				"type":        "string",
@@ -147,6 +148,20 @@ type opportunityRow struct {
 	apr30d               *float64 // trailing-30d average funding APR (percent); nil if no history
 	combined30d          *float64 // 30d APR + 30d Earn (percent); nil if both not present
 	label                string
+
+	// Long-window (3M/6M) fields, filled only by the long-window path.
+	interval        *string        // funding interval the exchange reported (for annualising)
+	lw              [2]longFigures // 3M, 6M (see longWindows)
+	histFetched     bool           // funding history was requested (even if it failed or was empty)
+	histDays        int            // days of funding history the exchange returned
+	earnHistFetched bool
+}
+
+// longFigures are one trailing window's figures (percent); nil = not available.
+type longFigures struct {
+	apr      *float64 // mean funding rate annualised
+	earn     *float64 // mean flexible-earn rate
+	combined *float64 // apr + earn, only when both exist
 }
 
 func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
@@ -170,7 +185,7 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args ma
 		sortBy = "funding_rate"
 	}
 	if !validSortBy(sortBy) {
-		return ErrorResult(fmt.Sprintf("invalid sort_by %q (valid: funding_rate, apr, 7d_avg, 14d_avg, combined_apy, combined_apy_14d, combined_apy_30d)", sortBy))
+		return ErrorResult(fmt.Sprintf("invalid sort_by %q (valid: funding_rate, apr, 7d_avg, 14d_avg, combined_apy, combined_apy_14d, combined_apy_30d, apr_3m, apr_6m, combined_apy_3m, combined_apy_6m)", sortBy))
 	}
 	if sortOrder == "" {
 		sortOrder = "desc"
@@ -184,9 +199,10 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args ma
 		includeStability = true
 	}
 	// Sorting by combined APY requires earn data.
-	if sortBy == "combined_apy" || sortBy == "combined_apy_14d" || sortBy == "combined_apy_30d" {
+	if sortBy == "combined_apy" || sortBy == "combined_apy_14d" || sortBy == "combined_apy_30d" || sortBy == "combined_apy_3m" || sortBy == "combined_apy_6m" {
 		includeEarn = true
 	}
+	_, _, longSort := longSortSpec(sortBy)
 	if topN <= 0 || topN > 500 {
 		topN = 100
 	}
@@ -295,6 +311,13 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args ma
 			earnPct = *opportunities[i].earnApy
 		}
 		opportunities[i].combinedApy = opportunities[i].apr + earnPct
+	}
+
+	// Long-window sorts (3M/6M trailing averages) have their own stages and table; the
+	// 7d/14d/30d stages below do not run for them.
+	if longSort {
+		return UserResult(t.longWindowScan(ctx, opportunities, provHandles, account, sortBy, sortOrder,
+			limitResults, includeEarn, scanProviders, providerErrs, earnErrs))
 	}
 
 	// Order the rows BEFORE deciding which get stability, so the stability fetch
@@ -413,7 +436,7 @@ func (t *ScanDeltaNeutralOpportunitiesTool) Execute(ctx context.Context, args ma
 			eg.Go(func() error {
 				// 800 records cover ≥30d even at 1h cadence (24/day → ~33d) so the
 				// 30d stability/APR window is not silently under-sampled.
-				history, err := fp.FetchPublicFundingRateHistory(egCtx, opportunities[i].symbol, nil, 800)
+				history, err := t.fundingHistory(egCtx, fp, opportunities[i].exchange, account, opportunities[i].symbol, scanHistoryRows)
 				if err != nil || len(history) == 0 {
 					return nil // Silently skip on error / no data.
 				}
@@ -476,7 +499,8 @@ const maxStabilityFetch = 200
 // validSortBy reports whether s is a recognized sort field.
 func validSortBy(s string) bool {
 	switch s {
-	case "funding_rate", "apr", "7d_avg", "14d_avg", "combined_apy", "combined_apy_14d", "combined_apy_30d":
+	case "funding_rate", "apr", "7d_avg", "14d_avg", "combined_apy", "combined_apy_14d", "combined_apy_30d",
+		"apr_3m", "apr_6m", "combined_apy_3m", "combined_apy_6m":
 		return true
 	}
 	return false
@@ -514,6 +538,16 @@ func sortOpportunities(rows []opportunityRow, sortBy, sortOrder string) {
 				return 0, false
 			}
 			return *r.combined30d, true
+		case "apr_3m", "apr_6m", "combined_apy_3m", "combined_apy_6m":
+			win, combined, _ := longSortSpec(sortBy)
+			v := r.lw[win].apr
+			if combined {
+				v = r.lw[win].combined
+			}
+			if v == nil {
+				return 0, false
+			}
+			return *v, true
 		default: // funding_rate
 			return r.fundingPercent, true
 		}
@@ -617,6 +651,7 @@ func (t *ScanDeltaNeutralOpportunitiesTool) scanProvider(
 		spotStatus := spotStatusFor(spotMarkets, spotSym)
 
 		row := opportunityRow{
+			interval:             rate.Interval,
 			rank:                 symbolToIdx[futSym] + 1,
 			exchange:             provider,
 			asset:                base,
@@ -886,6 +921,23 @@ func formatScanResults(opportunities []opportunityRow, limitResults int, include
 		sb.WriteString(line)
 	}
 
+	writeScanCautions(&sb, display, providerErrs, earnErrs)
+	if includeEarn {
+		sb.WriteString("⚠️  Earn APY is variable, tiered by amount, and not guaranteed — verify on the exchange before committing.\n")
+		if includeStability {
+			sb.WriteString("⚠️  14d columns show trailing-14-day averages (14d APR% = 14-day-avg funding * periods/day * 365 * 100; 14d Earn% = 14-day-avg rate*100). 14d Combined% requires both 14d APR% and 14d Earn% to be non-nil.\n")
+		}
+	}
+	sb.WriteString("Note: Funding-only screen — drill into top picks with get_orderbook/futures_risk_summary before building a plan.\n")
+	sb.WriteString("Legend: 'attractive' = positive carry + stable | 'watch' = near-zero/unstable/no-spot | 'blocked' = no perp or no funding\n")
+
+	return sb.String()
+}
+
+// writeScanCautions writes the blank line after a table and the cautions every scan
+// table shares: partial exchanges, missing earn data, perps without a spot pair, and
+// the Spot column legend. display is the rows shown.
+func writeScanCautions(sb *strings.Builder, display []opportunityRow, providerErrs, earnErrs []string) {
 	// Caution: list any displayed assets that have a perp but no spot pair here.
 	var noSpot []string
 	var unknownSpot bool
@@ -915,16 +967,6 @@ func formatScanResults(opportunities []opportunityRow, limitResults int, include
 		sb.WriteString("⚠️  Spot availability could not be verified for some rows (spot markets unavailable) — shown as 'unknown'.\n")
 	}
 	sb.WriteString("Spot column: 'yes' = spot pair available | 'no-spot' = perp only on that exchange | 'unknown' = could not verify.\n")
-	if includeEarn {
-		sb.WriteString("⚠️  Earn APY is variable, tiered by amount, and not guaranteed — verify on the exchange before committing.\n")
-		if includeStability {
-			sb.WriteString("⚠️  14d columns show trailing-14-day averages (14d APR% = 14-day-avg funding * periods/day * 365 * 100; 14d Earn% = 14-day-avg rate*100). 14d Combined% requires both 14d APR% and 14d Earn% to be non-nil.\n")
-		}
-	}
-	sb.WriteString("Note: Funding-only screen — drill into top picks with get_orderbook/futures_risk_summary before building a plan.\n")
-	sb.WriteString("Legend: 'attractive' = positive carry + stable | 'watch' = near-zero/unstable/no-spot | 'blocked' = no perp or no funding\n")
-
-	return sb.String()
 }
 
 // spotCell renders the spot-availability status for the table column.

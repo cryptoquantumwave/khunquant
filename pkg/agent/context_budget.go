@@ -6,10 +6,9 @@
 package agent
 
 import (
-	"encoding/json"
-	"unicode/utf8"
-
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers"
+	"github.com/cryptoquantumwave/khunquant/pkg/tokenizer"
 )
 
 // parseTurnBoundaries returns the starting index of each Turn in the history.
@@ -86,88 +85,57 @@ func findSafeBoundary(history []providers.Message, targetIndex int) int {
 	return 0
 }
 
-// estimateMessageTokens estimates the token count for a single message,
-// including Content, ReasoningContent, ToolCalls arguments, ToolCallID
-// metadata, and Media items. Uses a heuristic of 2.5 characters per token.
+// estimateMessageTokens estimates the tokens one message adds to a request. It
+// is the calibrated, script-aware estimate in pkg/tokenizer; see the
+// calibration notes there for the measurements behind it.
 func estimateMessageTokens(msg providers.Message) int {
-	contentChars := utf8.RuneCountInString(msg.Content)
-
-	// SystemParts are structured system blocks used for cache-aware adapters.
-	// They carry the same content as Content, but in multiple blocks.
-	// We estimate them as an alternative representation, not additive.
-	systemPartsChars := 0
-	if len(msg.SystemParts) > 0 {
-		for _, part := range msg.SystemParts {
-			systemPartsChars += utf8.RuneCountInString(part.Text)
-		}
-		// Per-part overhead for JSON structure (type, text, cache_control).
-		const perPartOverhead = 20
-		systemPartsChars += len(msg.SystemParts) * perPartOverhead
-	}
-
-	// Use the larger of the two representations to stay conservative.
-	chars := contentChars
-	if systemPartsChars > chars {
-		chars = systemPartsChars
-	}
-
-	chars += utf8.RuneCountInString(msg.ReasoningContent)
-
-	for _, tc := range msg.ToolCalls {
-		chars += len(tc.ID) + len(tc.Type)
-		if tc.Function != nil {
-			// Count function name + arguments (the wire format for most providers).
-			// tc.Name mirrors tc.Function.Name — count only once to avoid double-counting.
-			chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-		} else {
-			// Fallback: some provider formats use top-level Name without Function.
-			chars += len(tc.Name)
-		}
-	}
-
-	if msg.ToolCallID != "" {
-		chars += len(msg.ToolCallID)
-	}
-
-	// Per-message overhead for role label, JSON structure, separators.
-	const messageOverhead = 12
-	chars += messageOverhead
-
-	tokens := chars * 2 / 5
-
-	// Media items (images, files) are serialized by provider adapters into
-	// multipart or image_url payloads. Add a fixed per-item token estimate
-	// directly (not through the chars heuristic) since actual cost depends
-	// on resolution and provider-specific image tokenization.
-	const mediaTokensPerItem = 256
-	tokens += len(msg.Media) * mediaTokensPerItem
-
-	return tokens
+	return tokenizer.EstimatePromptMessageTokens(msg)
 }
 
-// estimateToolDefsTokens estimates the total token cost of tool definitions
-// as they appear in the LLM request. Each tool's name, description, and
-// JSON schema parameters contribute to the context window budget.
+// estimateToolDefsTokens estimates the tokens the tool definitions add to a
+// request: name, description and JSON-schema parameters of each.
 func estimateToolDefsTokens(defs []providers.ToolDefinition) int {
-	if len(defs) == 0 {
-		return 0
-	}
+	return tokenizer.EstimatePromptToolDefsTokens(defs)
+}
 
-	totalChars := 0
-	for _, d := range defs {
-		totalChars += len(d.Function.Name) + len(d.Function.Description)
+// contextBudget is the estimated cost of one request against a model's window.
+// The same numbers drive the compression trigger and the per-turn log line, so
+// the line explains the decision.
+type contextBudget struct {
+	System  int // the system message (prompt, workspace files, skills, summary)
+	Tools   int // tool definitions
+	History int // every message after the system message, the new user turn included
+	Reserve int // the max_tokens the provider is asked for
+	Window  int // the model's context window
+}
 
-		if d.Function.Parameters != nil {
-			if paramJSON, err := json.Marshal(d.Function.Parameters); err == nil {
-				totalChars += len(paramJSON)
-			}
+// Used is what the request needs: input plus the output reserve.
+func (b contextBudget) Used() int { return b.System + b.Tools + b.History + b.Reserve }
+
+// Over reports whether the request exceeds the window.
+func (b contextBudget) Over() bool { return b.Used() > b.Window }
+
+// HistoryRoom is how many tokens of history fit beside everything else. It is
+// negative when the system prompt, tools and reserve alone exceed the window.
+func (b contextBudget) HistoryRoom() int { return b.Window - b.Reserve - b.System - b.Tools }
+
+// measureContextBudget prices an assembled request. messages[0] is the system
+// message when the first message has role "system".
+func measureContextBudget(
+	contextWindow int,
+	messages []providers.Message,
+	toolDefs []providers.ToolDefinition,
+	maxTokens int,
+) contextBudget {
+	b := contextBudget{Tools: estimateToolDefsTokens(toolDefs), Reserve: maxTokens, Window: contextWindow}
+	for i, m := range messages {
+		if i == 0 && m.Role == "system" {
+			b.System = estimateMessageTokens(m)
+			continue
 		}
-
-		// Per-tool overhead: type field, JSON structure, separators.
-		totalChars += 20
+		b.History += estimateMessageTokens(m)
 	}
-
-	return totalChars * 2 / 5
+	return b
 }
 
 // isOverContextBudget checks whether the assembled messages plus tool definitions
@@ -179,13 +147,35 @@ func isOverContextBudget(
 	toolDefs []providers.ToolDefinition,
 	maxTokens int,
 ) bool {
-	msgTokens := 0
-	for _, m := range messages {
-		msgTokens += estimateMessageTokens(m)
+	return measureContextBudget(contextWindow, messages, toolDefs, maxTokens).Over()
+}
+
+// logContextBudget writes the one line per turn that explains the budget
+// decision: what the request costs, in estimated tokens, part by part, and
+// whether history had to be trimmed to make it fit. When it did, the numbers
+// are those before the trim (the cause) and after it (the result). A request
+// that is still over after the trim is a warning, since the provider may
+// reject it.
+func logContextBudget(sessionKey string, before, after contextBudget, droppedMsgs int) {
+	fields := map[string]any{
+		"session_key": sessionKey,
+		"system":      before.System,
+		"tools":       before.Tools,
+		"history":     before.History,
+		"reserve":     before.Reserve,
+		"window":      before.Window,
+		"used":        before.Used(),
+		"over":        before.Over(),
 	}
-
-	toolTokens := estimateToolDefsTokens(toolDefs)
-	total := msgTokens + toolTokens + maxTokens
-
-	return total > contextWindow
+	if before.Over() {
+		fields["dropped_msgs"] = droppedMsgs
+		fields["history_after"] = after.History
+		fields["used_after"] = after.Used()
+		fields["over_after"] = after.Over()
+	}
+	if after.Over() {
+		logger.WarnCF("agent", "Context budget: still over the window after trimming", fields)
+		return
+	}
+	logger.InfoCF("agent", "Context budget", fields)
 }

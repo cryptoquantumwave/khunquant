@@ -338,69 +338,79 @@ func (t *liquidation) candidate(acct string, p worldmodel.FuturesView, tier int,
 
 func liqTitle(thai bool, acct string, p worldmodel.FuturesView, tier int, distKnown bool, dist float64,
 	marginKnown bool, margin, marginLine float64) string {
-	head := "Liquidation distance"
-	if tier == liqTierCritical {
-		head = "Liquidation risk"
+	critical := tier == liqTierCritical
+	side := sideLabel(p)
+	showMargin := marginKnown && margin > marginLine
+	var who string
+	switch {
+	case thai && side == "position":
+		who = "สถานะ " + p.Symbol + " ของคุณบน " + acct
+	case thai:
+		who = p.Symbol + " " + side + " ของคุณบน " + acct
+	case side == "position":
+		who = "Your " + p.Symbol + " position on " + acct
+	default:
+		who = "Your " + p.Symbol + " " + side + " on " + acct
+	}
+	var out string
+	switch {
+	case distKnown && thai && critical:
+		out = who + " ใกล้ถูกล้างพอร์ตมาก เหลือระยะห่างเพียง " + pctText(dist)
+	case distKnown && thai:
+		out = who + " ห่างจากจุดล้างพอร์ต " + pctText(dist)
+	case distKnown && critical:
+		out = who + " is very close to liquidation, only " + pctText(dist) + " away."
+	case distKnown:
+		out = who + " is " + pctText(dist) + " from liquidation."
+	case thai && critical:
+		out = who + " เสี่ยงถูกล้างพอร์ต"
+	case thai:
+		out = who + " เริ่มใกล้จุดล้างพอร์ต"
+	case critical:
+		out = who + " is at risk of liquidation."
+	default:
+		out = who + " is getting close to liquidation."
 	}
 	if thai {
-		head = "ระยะห่างจุดล้างพอร์ต"
-		if tier == liqTierCritical {
-			head = "เสี่ยงถูกล้างพอร์ต"
-		}
+		out += "ครับ"
 	}
-	who := p.Symbol + " " + sideLabel(p) + " (" + acct + ")"
-	var parts []string
-	if distKnown {
+	if showMargin {
 		if thai {
-			parts = append(parts, "ห่างจุดล้างพอร์ต "+pct1(dist))
+			out += " อัตรามาร์จินอยู่ที่ " + marginText(true, margin) + " ครับ"
 		} else {
-			parts = append(parts, pct1(dist)+" from liquidation")
+			out += " Its margin ratio is " + marginText(false, margin) + "."
 		}
 	}
-	if marginKnown && margin > marginLine {
-		if thai {
-			parts = append(parts, "อัตรามาร์จิน "+marginText(true, margin))
-		} else {
-			parts = append(parts, "margin ratio "+marginText(false, margin))
-		}
-	}
-	return head + ": " + who + " — " + strings.Join(parts, ", ")
+	return clipTitle(out)
 }
 
-// liqDetail is the evidence block of the message: every figure, in at most four lines,
-// made from numbers only. A Critical is delivered as it is, so it has to be complete.
+// liqDetail is the evidence block of the message: every figure, in at most three
+// sentences, made from numbers only. A Critical is delivered as it is, so it has to be
+// complete.
 func liqDetail(thai bool, p worldmodel.FuturesView, distKnown bool, dist float64, marginKnown bool, margin float64) string {
 	var lines []string
 	if distKnown {
-		if thai {
-			lines = append(lines, "ราคามาร์ก "+fmtNumber(p.MarkPrice)+" · ราคาล้างพอร์ต "+fmtNumber(p.LiqPrice)+" · ห่าง "+pct1(dist))
-		} else {
-			lines = append(lines, "Mark "+fmtNumber(p.MarkPrice)+" · liquidation "+fmtNumber(p.LiqPrice)+" · distance "+pct1(dist))
-		}
+		lines = append(lines, say(thai,
+			"The mark price is "+fmtPrice(p.MarkPrice)+" and liquidation is at "+fmtPrice(p.LiqPrice)+".",
+			"ราคามาร์กอยู่ที่ "+fmtPrice(p.MarkPrice)+" ส่วนราคาล้างพอร์ตอยู่ที่ "+fmtPrice(p.LiqPrice)+" ครับ"))
 	}
 	size := ""
 	if p.ContractSizeKnown {
-		size = " × " + fmtNumber(p.ContractSize)
+		size = say(thai, ", "+fmtPrice(p.ContractSize)+" each", " สัญญาละ "+fmtPrice(p.ContractSize))
 	}
 	margins := ""
 	if marginKnown {
-		if thai {
-			margins = " · อัตรามาร์จิน " + marginText(true, margin)
-		} else {
-			margins = " · margin ratio " + marginText(false, margin)
-		}
+		margins = say(thai, ", with a margin ratio of "+marginText(false, margin), " อัตรามาร์จิน "+marginText(true, margin))
 	}
 	if thai {
-		lines = append(lines, "สัญญา "+fmtNumber(p.Contracts)+size+" · มูลค่า "+notionalText(thai, p)+margins)
+		lines = append(lines, "ถือ "+fmtPrice(p.Contracts)+" สัญญา"+size+" มูลค่า "+notionalText(thai, p)+margins+" ครับ")
 	} else {
-		lines = append(lines, "Contracts "+fmtNumber(p.Contracts)+size+" · notional "+notionalText(thai, p)+margins)
+		lines = append(lines, "You hold "+fmtPrice(p.Contracts)+" contracts"+size+", worth "+notionalText(thai, p)+margins+".")
 	}
 	if p.UnrealizedKnown {
-		if thai {
-			lines = append(lines, "กำไร/ขาดทุนที่ยังไม่รับรู้ "+fmtNumber(p.UnrealizedPnl))
-		} else {
-			lines = append(lines, "Unrealized P&L "+fmtNumber(p.UnrealizedPnl))
-		}
+		lines = append(lines, say(thai,
+			"Unrealized P&L so far is "+fmtMoney(p.UnrealizedPnl)+".",
+			"กำไร/ขาดทุนที่ยังไม่รับรู้ตอนนี้ "+fmtMoney(p.UnrealizedPnl)+" ครับ"))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -412,7 +422,7 @@ func liqDetail(thai bool, p worldmodel.FuturesView, distKnown bool, dist float64
 func notionalText(thai bool, p worldmodel.FuturesView) string {
 	switch {
 	case p.NotionalKnown && finite(p.NotionalUSD):
-		return usd(p.NotionalUSD)
+		return moneyUSD(p.NotionalUSD)
 	case p.ContractSizeKnown && p.MarkPriceKnown && p.ContractSize > 0 && p.MarkPrice > 0:
 		q := quoteOf(p.Symbol)
 		n := p.Contracts * p.ContractSize * p.MarkPrice
@@ -420,9 +430,9 @@ func notionalText(thai bool, p worldmodel.FuturesView) string {
 			break
 		}
 		if thai {
-			return fmtNumber(n) + " " + q + " (ไม่ได้แปลงเป็น USD)"
+			return fmtMoney(n) + " " + q + " (ไม่ได้แปลงเป็น USD)"
 		}
-		return fmtNumber(n) + " " + q + " (not converted to USD)"
+		return fmtMoney(n) + " " + q + " (not converted to USD)"
 	}
 	if thai {
 		return "ไม่ทราบ"
@@ -461,5 +471,5 @@ func marginText(thai bool, margin float64) string {
 		}
 		return "over 100%"
 	}
-	return pct1(margin)
+	return pctText(margin)
 }

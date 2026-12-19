@@ -48,6 +48,13 @@ type CompactRequest struct {
 	SessionKey string                // session identifier
 	Reason     ContextCompressReason // proactive_budget | llm_retry | summarize
 	Budget     int                   // context window budget (used for retry aggressive compaction)
+
+	// FitHistory asks an emergency trim to drop as few old Turns as it can so
+	// the history costs at most HistoryRoom tokens. Without it the trim does
+	// not know what fits (the provider already rejected the request) and drops
+	// the oldest half. Either way the newest Turns are kept.
+	FitHistory  bool
+	HistoryRoom int
 }
 
 // IngestRequest is the input to Ingest.

@@ -41,7 +41,7 @@ func (m *legacyContextManager) Compact(_ context.Context, req *CompactRequest) e
 	switch req.Reason {
 	case ContextCompressReasonProactive, ContextCompressReasonRetry:
 		// Sync emergency compression — budget exceeded.
-		m.forceCompression(req.SessionKey)
+		m.forceCompression(req)
 	case ContextCompressReasonSummarize:
 		m.maybeSummarize(req.SessionKey)
 	}
@@ -96,89 +96,10 @@ func (m *legacyContextManager) maybeSummarize(sessionKey string) {
 }
 
 // forceCompression is the legacy manager's emergency reducer. It delegates to
-// the shared forceCompressSessionHistory helper, which both the legacy and
+// the shared trimSessionHistory helper, which both the legacy and
 // seahorse managers use for emergency (proactive + retry) compaction.
-func (m *legacyContextManager) forceCompression(sessionKey string) {
-	forceCompressSessionHistory(m.al.registry.GetDefaultAgent(), sessionKey)
-}
-
-// forceCompressSessionHistory aggressively reduces context when the limit is hit.
-// It drops the oldest ~50% of Turns (a Turn is a complete user→LLM→response
-// cycle, as defined in #1316), so tool-call sequences are never split.
-//
-// If the history is a single Turn with no safe split point, the function
-// falls back to keeping only the most recent user message. This breaks
-// Turn atomicity as a last resort to avoid a context-exceeded loop.
-//
-// Session history contains only user/assistant/tool messages — the system
-// prompt is built dynamically by BuildMessages and is NOT stored here.
-// The compression note is recorded in the session summary so that
-// BuildMessages can include it in the next system prompt.
-//
-// It writes the trimmed history back to the session store — the source of
-// truth the agent loop reads from on every (re-)build — so a re-read after
-// compaction sees the shrunk result.
-func forceCompressSessionHistory(agent *AgentInstance, sessionKey string) {
-	if agent == nil {
-		return
-	}
-
-	history := agent.Sessions.GetHistory(sessionKey)
-	if len(history) <= 2 {
-		return
-	}
-
-	// Split at a Turn boundary so no tool-call sequence is torn apart.
-	// parseTurnBoundaries gives us the start of each Turn; we drop the
-	// oldest half of Turns and keep the most recent ones.
-	turns := parseTurnBoundaries(history)
-	var mid int
-	if len(turns) >= 2 {
-		mid = turns[len(turns)/2]
-	} else {
-		// Fewer than 2 Turns — fall back to message-level midpoint
-		// aligned to the nearest Turn boundary.
-		mid = findSafeBoundary(history, len(history)/2)
-	}
-	var keptHistory []providers.Message
-	if mid <= 0 {
-		// No safe Turn boundary — the entire history is a single Turn
-		// (e.g. one user message followed by a massive tool response).
-		// Keeping everything would leave the agent stuck in a context-
-		// exceeded loop, so fall back to keeping only the most recent
-		// user message. This breaks Turn atomicity as a last resort.
-		for i := len(history) - 1; i >= 0; i-- {
-			if history[i].Role == "user" {
-				keptHistory = []providers.Message{history[i]}
-				break
-			}
-		}
-	} else {
-		keptHistory = history[mid:]
-	}
-
-	droppedCount := len(history) - len(keptHistory)
-
-	// Record compression in the session summary so BuildMessages includes it
-	// in the system prompt. We do not modify history messages themselves.
-	existingSummary := agent.Sessions.GetSummary(sessionKey)
-	compressionNote := fmt.Sprintf(
-		"[Emergency compression dropped %d oldest messages due to context limit]",
-		droppedCount,
-	)
-	if existingSummary != "" {
-		compressionNote = existingSummary + "\n\n" + compressionNote
-	}
-	agent.Sessions.SetSummary(sessionKey, compressionNote)
-
-	agent.Sessions.SetHistory(sessionKey, keptHistory)
-	agent.Sessions.Save(sessionKey)
-
-	logger.WarnCF("agent", "Forced compression executed", map[string]any{
-		"session_key":  sessionKey,
-		"dropped_msgs": droppedCount,
-		"new_count":    len(keptHistory),
-	})
+func (m *legacyContextManager) forceCompression(req *CompactRequest) {
+	trimSessionHistory(m.al.registry.GetDefaultAgent(), req.SessionKey, req.FitHistory, req.HistoryRoom)
 }
 
 // summarizeSession summarizes the conversation history for a session.

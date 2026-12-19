@@ -204,9 +204,38 @@ func (t *Trust) UnmarshalJSON(data []byte) error {
 }
 
 // ErrTurnSkipped is the error of a model turn the cognition scheduler chose not
-// to run (its budget is spent). It is not a failure of the turn: callers that
-// count failures must not count it, and callers with a template deliver that.
-var ErrTurnSkipped = errors.New("proactive: turn skipped by the cognition budget")
+// to run or to finish: its budget is spent, its queue is full, or it yielded the
+// model (ErrTurnYielded, which a yielded turn wraps as well). It is not a failure
+// of the turn: callers that count failures must not count it, and callers with a
+// template deliver that.
+var ErrTurnSkipped = errors.New("proactive: turn skipped by the cognition scheduler")
+
+// ErrTurnYielded says a heartbeat sweep stood down between two model calls
+// because a compose turn was waiting for the model. It always travels wrapped
+// together with ErrTurnSkipped, so callers that only test for a skip treat it as
+// one; a caller that reports why can tell the two apart.
+var ErrTurnYielded = errors.New("proactive: turn yielded the model to a queued compose turn")
+
+// Time a model note may take. They live here so that the agent's scheduler wait,
+// the agent's turn deadline and the attention outbox's composeTimeout are one set
+// of figures, not three that drift. The outbox's lease arithmetic (maxQueueAge +
+// composeTimeout + deliverTimeout inside pendingLease) rests on ComposeTotal alone.
+const (
+	// DefaultTurnDeadline bounds a proactive turn from the moment it starts to
+	// run, when its caller names no other.
+	DefaultTurnDeadline = 60 * time.Second
+	// ComposeQueueWait is how long the turn that writes the model's note on an
+	// escalated alert may wait for the model slot (a heartbeat sweep may hold it)
+	// before it gives up and the template goes out alone. It is not model time: the
+	// turn's own deadline starts when it gets the slot, so a wait does not eat it
+	// (only ComposeTotal does).
+	ComposeQueueWait = 45 * time.Second
+	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
+	// is what the outbox allows one composition (composeTimeout), so a note that
+	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait
+	// to be written, and one that did not wait has DefaultTurnDeadline.
+	ComposeTotal = 90 * time.Second
+)
 
 // TurnKind classifies every LLM turn; tool ceilings and budgets key on it.
 type TurnKind string
@@ -309,7 +338,11 @@ type Candidate struct {
 	// It is shown to the owner under Detail as quoted lines; it is NEVER written into
 	// the owner's session and never given to a model. The registry refuses more than
 	// MaxQuoteRunes characters or MaxQuoteLines lines, and control characters.
-	Quote       string
+	Quote string
+	// Source says who suggested the memory a memory-suggestion candidate announces ("the
+	// assistant", "you", or a person's cleaned name and channel). It is built by code from
+	// the stored proposal and shown by the digest on a line of its own.
+	Source      string
 	Evidence    map[string]any // numbers for templates; never restated by the LLM
 	IntentID    string
 	Trust       Trust

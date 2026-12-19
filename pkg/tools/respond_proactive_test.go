@@ -108,6 +108,24 @@ func TestRespondProactive_TextRules(t *testing.T) {
 	}
 }
 
+// Chat-template markup is not prose: the call is refused so the model can say it
+// again, and no decision is recorded.
+func TestRespondProactive_RefusesModelMarkup(t *testing.T) {
+	tool := NewRespondProactiveTool(nil, true)
+	for name, args := range map[string]map[string]any{
+		"text":     {"decision": "notify", "text": "<|tool_call>call:get_total_value(exchange: own_default)<tool_call|>"},
+		"question": {"decision": "ask", "text": "ok", "question": "<end_of_turn>"},
+	} {
+		ctx, c := proactiveCtx(proactive.TurnProactive)
+		if res := tool.Execute(ctx, args); !res.IsError || !strings.Contains(res.ForLLM, "model markup") {
+			t.Errorf("%s: accepted or wrong error: %+v", name, res)
+		}
+		if len(c.Decisions()) != 0 {
+			t.Errorf("%s: a decision was recorded", name)
+		}
+	}
+}
+
 func TestRespondProactive_TextTrimmedTruncatedOnRuneBoundary(t *testing.T) {
 	tool := NewRespondProactiveTool(nil, false)
 	ctx, c := proactiveCtx(proactive.TurnProactive)

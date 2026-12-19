@@ -188,6 +188,17 @@ func TestSweepHandler_ModelTierToolsAndDeadlineAreTheOwners(t *testing.T) {
 		q.Deadline != heartbeatDeadline(2*time.Hour) || !q.CallerSuppliesChanges {
 		t.Fatalf("turn request = %+v", q)
 	}
+	// It is the sweep's turn (lean prompt, call cap, no closing call after silence), and
+	// its prompt carries what a scan would have fetched: the portfolio summary, written
+	// by code from the world model's snapshot, and the rules for judging it.
+	if !q.Sweep {
+		t.Fatalf("the sweep's turn request is not marked Sweep: %+v", q)
+	}
+	for _, want := range []string{"## Portfolio now", "Total 94000", "## How to judge"} {
+		if !strings.Contains(q.Prompt, want) {
+			t.Errorf("the sweep prompt lacks %q:\n%s", want, q.Prompt)
+		}
+	}
 	if !strings.Contains(q.Prompt, "the heartbeat prompt") || !strings.Contains(q.Prompt, "Changes since your last look") {
 		t.Fatalf("prompt:\n%s", q.Prompt)
 	}
@@ -310,8 +321,8 @@ func TestSweepTopicSubject_RealKeyFormatsOfAllTenKinds(t *testing.T) {
 		key, logAsset string
 		asset, plan   string
 	}{
-		triggers.KindMoveVsVol:            {triggers.MoveKey("BTC", "1h", 1), "BTC", "BTC", ""},
-		triggers.KindMoveVsVol + "/key":   {triggers.MoveKey("AAPL", "1h", 2), "", "AAPL", ""},
+		triggers.KindMoveVsVol:            {triggers.MoveKey("BTC", "1h", "up", 1), "BTC", "BTC", ""},
+		triggers.KindMoveVsVol + "/key":   {triggers.MoveKey("AAPL", "1h", "down", 2), "", "AAPL", ""},
 		triggers.KindPriceCross:           {triggers.PriceCrossKey("binance", "BTC/USDT", "above", "70000"), "BTC", "BTC", ""},
 		triggers.KindPriceCross + "/key":  {triggers.PriceCrossKey("binance", "SOL/USDT", "below", "100"), "", "SOL", ""},
 		triggers.KindIndicatorCross:       {triggers.IndicatorCrossKey("binance", "ETH/USDT", "1h", "rsi", 14, "above", "70"), "", "ETH", ""},

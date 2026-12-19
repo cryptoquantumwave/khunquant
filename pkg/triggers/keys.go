@@ -11,10 +11,12 @@ import (
 // same functions the kinds use. Every key is "<kind>:<subject…>", as the registry
 // requires.
 
-// MoveKey is move_vs_vol:<asset>:<window>:tier<n>. The asset is a holding's name as
-// the portfolio snapshot has it.
-func MoveKey(asset, window string, tier int) string {
-	return fmt.Sprintf("%s:%s:%s:tier%d", KindMoveVsVol, asset, window, tier)
+// MoveKey is move_vs_vol:<asset>:<window>:<up|down>:tier<n>. The asset is a holding's
+// name as the portfolio snapshot has it. The direction is part of the key because a
+// rise and a fall are different situations: attention keeps a key for the dedup window,
+// and a shared key would let a rise hide the crash that follows it.
+func MoveKey(asset, window, direction string, tier int) string {
+	return fmt.Sprintf("%s:%s:%s:%s:tier%d", KindMoveVsVol, asset, window, direction, tier)
 }
 
 // DrawdownKey is drawdown:portfolio:<reference>:tier<n>.

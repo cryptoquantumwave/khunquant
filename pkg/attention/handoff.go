@@ -56,8 +56,10 @@ const (
 	// with a margin: past it the message would be delivered outside its lease.
 	maxQueueAge = 6 * time.Minute
 
-	// composeTimeout bounds one Composer call.
-	composeTimeout = 90 * time.Second
+	// composeTimeout bounds one Composer call, all of it: the wait of its model
+	// turn for the model slot (a heartbeat sweep may hold it) and the turn itself.
+	// The figure is the agent's, in pkg/proactive, so that the two cannot disagree.
+	composeTimeout = proactive.ComposeTotal
 
 	// maxDeferBacklog caps decisions waiting for Tick to defer or release them.
 	// Past it a decision is abandoned: its reservation lapses with pendingLease,

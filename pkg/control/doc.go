@@ -13,8 +13,10 @@
 // # What is recognised
 //
 //	/approve CODE, /reject CODE   the owner's decision on a proposal (a 4-character code)
-//	"yes" etc. as a reply to a    approves THAT card's proposal, only if the replied-to
-//	  pending approval card       message is a pending card
+//	"yes" etc. as a reply to a    approves (yes, y, ok, okay, approve, ใช่, ตกลง, โอเค, อนุมัติ) or
+//	  pending approval card       rejects (no, n, reject, ไม่, ไม่ใช่, ปฏิเสธ) THAT card's proposal,
+//	                                only if the replied-to message is a pending card; any other
+//	                                reply to it is chat plus a hint (see approveReplyWords)
 //	/snooze [1h|4h|1d]            as a reply to an alert: mute exactly its dedup keys (default 1h)
 //	/mute TRIGGER, /unmute        mute or unmute a trigger kind or id (30 days)
 //	/useful, /notuseful           as a reply to an alert: recorded in pkg/feedback with
@@ -74,8 +76,10 @@
 // Kill.Stop is the whole of /stop, also behind POST /api/control/kill. In this
 // order, each step bounded and none stopped by another's failure: (1) engage the
 // flag; (2) cancel the running model turns; (3) cancel the non-protective workflows
-// at their next step boundary; (4) revoke every mandate and cancel every pending
-// proposal, editing the cards; (5) withdraw the open orders the agent placed in the
+// at their next step boundary; (4) revoke every mandate and cancel the pending
+// proposals that could add risk, editing the cards (a pending exit or protective
+// close is kept, so the owner can still approve it: it only reduces exposure, and
+// the flag never stops it); (5) withdraw the open orders the agent placed in the
 // last 7 days; (6) reply with a summary built by code. What it leaves running, and
 // why that is safe:
 //

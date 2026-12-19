@@ -453,6 +453,78 @@ func TestHandleUpdateModel_UpdatesAPIKey(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateModel_ContextSizing(t *testing.T) {
+	configPath, cleanup := setupOAuthTestEnv(t)
+	defer cleanup()
+
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.ModelList = []config.ModelConfig{{
+		ModelName: "local", Model: "mlx_lm/gemma", APIKey: *config.NewSecureString("k"),
+		ContextWindow: 131072, MaxTokens: 8192,
+	}}
+	cfg.Agents.Defaults.ModelName = "local"
+	if err := config.SaveConfig(configPath, cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	h := NewHandler(configPath)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	put := func(body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/models/0", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+	stored := func() config.ModelConfig {
+		t.Helper()
+		c, err := config.LoadConfig(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ModelList[0]
+	}
+
+	// An update that does not carry the fields keeps them.
+	put(`{"model_name":"local","model":"mlx_lm/gemma","rpm":5}`)
+	if m := stored(); m.ContextWindow != 131072 || m.MaxTokens != 8192 || m.RPM != 5 {
+		t.Fatalf("absent fields were not preserved: %+v", m)
+	}
+	// An update that carries them sets them.
+	put(`{"model_name":"local","model":"mlx_lm/gemma","context_window":262144,"max_tokens":4096}`)
+	if m := stored(); m.ContextWindow != 262144 || m.MaxTokens != 4096 {
+		t.Fatalf("fields were not set: %+v", m)
+	}
+	// An explicit 0 clears.
+	put(`{"model_name":"local","model":"mlx_lm/gemma","context_window":0,"max_tokens":0}`)
+	if m := stored(); m.ContextWindow != 0 || m.MaxTokens != 0 {
+		t.Fatalf("explicit 0 did not clear: %+v", m)
+	}
+
+	// The list returns them.
+	put(`{"model_name":"local","model":"mlx_lm/gemma","context_window":65536,"max_tokens":2048}`)
+	req := httptest.NewRequest(http.MethodGet, "/api/models", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	var resp struct {
+		Models []modelResponse `json:"models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Models) != 1 {
+		t.Fatalf("list: %v %s", err, rec.Body.String())
+	}
+	if m := resp.Models[0]; m.ContextWindow != 65536 || m.MaxTokens != 2048 {
+		t.Fatalf("list lacks the fields: %+v", m)
+	}
+}
+
 func TestFetchOpenAICompatibleModels_ResponseShapes(t *testing.T) {
 	tests := []struct {
 		name      string

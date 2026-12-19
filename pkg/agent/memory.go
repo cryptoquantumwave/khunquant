@@ -153,7 +153,16 @@ func (ms *MemoryStore) GetRecentDailyNotes(days int) string {
 // GetMemoryContext returns formatted memory context for the agent prompt.
 // Includes long-term memory and recent daily notes.
 func (ms *MemoryStore) GetMemoryContext() string {
-	longTerm := ms.ReadLongTerm()
+	return ms.memoryContext(true)
+}
+
+// memoryContext is GetMemoryContext, with the long-term memory left out when
+// includeLongTerm is false (a lean prompt does that for the untouched template).
+func (ms *MemoryStore) memoryContext(includeLongTerm bool) string {
+	longTerm := ""
+	if includeLongTerm {
+		longTerm = ms.ReadLongTerm()
+	}
 	recentNotes := ms.GetRecentDailyNotes(recentDailyNoteDays)
 
 	if longTerm == "" && recentNotes == "" {

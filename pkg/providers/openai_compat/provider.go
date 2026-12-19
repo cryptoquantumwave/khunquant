@@ -172,7 +172,14 @@ func (p *Provider) Chat(
 		return nil, common.HandleErrorResponse(resp, p.apiBase)
 	}
 
-	return common.ReadAndParseResponse(resp, p.apiBase)
+	out, err := common.ReadAndParseResponse(resp, p.apiBase)
+	if err != nil {
+		return nil, err
+	}
+	// A local server that cannot parse a model's native tool-call syntax returns
+	// it as content. Recover it only into a tool offered in this request.
+	common.RecoverResponseToolCalls(out, tools)
+	return out, nil
 }
 
 func normalizeModel(model, apiBase string) string {

@@ -45,7 +45,7 @@ func computeContextUsageFor(
 	history := agent.Sessions.GetHistory(sessionKey)
 	historyTokens := 0
 	for _, m := range history {
-		historyTokens += tokenizer.EstimateMessageTokens(m)
+		historyTokens += tokenizer.EstimatePromptMessageTokens(m)
 	}
 
 	// System message tokens: uses EstimateSystemTokensFor which mirrors
@@ -60,7 +60,7 @@ func computeContextUsageFor(
 	// Tool definition tokens
 	toolTokens := 0
 	if agent.Tools != nil {
-		toolTokens = tokenizer.EstimateToolDefsTokens(agent.Tools.ToProviderDefsFor(ctx))
+		toolTokens = tokenizer.EstimatePromptToolDefsTokens(agent.Tools.ToProviderDefsFor(ctx))
 	}
 
 	// Used = history + system (includes summary) + tools

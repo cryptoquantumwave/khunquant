@@ -28,7 +28,7 @@ const (
 	alertCompareEvery = 24 * time.Hour
 	// alertSyncTimeout bounds one pass of the migration.
 	alertSyncTimeout = 30 * time.Second
-	// alertProfileTimeout bounds the one read of the owner's language.
+	// alertProfileTimeout bounds one read of the owner's language.
 	alertProfileTimeout = 5 * time.Second
 )
 
@@ -134,8 +134,8 @@ func (b alertBackend) Remove(ctx context.Context, id string) error {
 }
 
 // alertTriggerFactories are the trigger kinds of this change. The owner's language
-// is read once, here, when the generation is built; the factories and the triggers
-// never touch the database.
+// is read through ownerLanguage (a short cache over the profile); the triggers never
+// touch the database themselves.
 func alertTriggerFactories(d assemblyDeps) map[string]triggers.Factory {
 	cfg := triggers.CrossConfig{Language: ownerLanguage(d)}
 	if d.Alerts != nil {
@@ -147,22 +147,69 @@ func alertTriggerFactories(d assemblyDeps) map[string]triggers.Factory {
 	}
 }
 
-// ownerLanguage reads the owner's profile language once and returns a function that
-// returns it. English when it cannot be read or is not set.
+// ownerLanguageTTL is how long the owner's language is cached: a change made through
+// update_profile (chat, CLI or web) applies to the alert titles within this time, with
+// no restart or reload. The intent store has no change notification, so this is a
+// short read-through cache of one small row.
+const ownerLanguageTTL = 30 * time.Second
+
+// ownerLanguage returns a function that gives the owner's profile language as it is
+// now, read from the intent store at most every ownerLanguageTTL. English when it has
+// never been read or is not Thai. A failed read keeps the last good value (and is
+// retried after the next window, not on every call). A read is a local database read
+// bounded by alertProfileTimeout, so a trigger evaluation is never held up longer.
+//
+// It reads once when it is built, as it always did, so the first call is warm.
 func ownerLanguage(d assemblyDeps) func() string {
-	lang := intent.LanguageEnglish
-	if d.Cfg != nil {
-		if db, err := proactiveDB(d); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), alertProfileTimeout)
-			defer cancel()
-			if store, err := openIntentStore(ctx, d, db); err == nil {
-				if p, err := store.Profile(ctx); err == nil && p.Language == intent.LanguageThai {
-					lang = intent.LanguageThai
-				}
+	return newOwnerLanguage(d, ownerLanguageTTL)
+}
+
+func newOwnerLanguage(d assemblyDeps, ttl time.Duration) func() string {
+	var (
+		mu    sync.Mutex
+		lang  = intent.LanguageEnglish
+		store *intent.Store
+		at    time.Time
+		read  bool
+	)
+	now := d.nowFn()
+	refresh := func() {
+		at, read = now(), true
+		if d.Cfg == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), alertProfileTimeout)
+		defer cancel()
+		if store == nil {
+			db, err := proactiveDB(d)
+			if err != nil {
+				return
+			}
+			if store, err = openIntentStore(ctx, d, db); err != nil {
+				store = nil
+				return
 			}
 		}
+		p, err := store.Profile(ctx)
+		if err != nil {
+			return // keep the last good value
+		}
+		lang = intent.LanguageEnglish
+		if p.Language == intent.LanguageThai {
+			lang = intent.LanguageThai
+		}
 	}
-	return func() string { return lang }
+	mu.Lock()
+	refresh()
+	mu.Unlock()
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if !read || now().Sub(at) >= ttl || now().Before(at) {
+			refresh()
+		}
+		return lang
+	}
 }
 
 // attach runs once per generation, after perception is built. With a registry it

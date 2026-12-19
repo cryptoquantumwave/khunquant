@@ -459,7 +459,11 @@ func (cb *ContextBuilder) BuildMessagesWithOptions(
 	staticPrompt := cb.BuildSystemPromptFor(o)
 
 	// Build short dynamic context (time, runtime, session) — changes per request
-	dynamicCtx := cb.buildDynamicContextFor(channel, chatID, o.Mode == PromptLight || o.Mode == PromptProactive)
+	sessChannel, sessChatID := channel, chatID
+	if o.Mode == PromptProactive && o.Lean {
+		sessChannel, sessChatID = "", "" // a turn that sends nothing has no use for the chat id
+	}
+	dynamicCtx := cb.buildDynamicContextFor(sessChannel, sessChatID, o.Mode == PromptLight || o.Mode == PromptProactive)
 	// Background turns, and only they, also carry the sections attached for them.
 	// A user turn's dynamic context is exactly what it always was.
 	if (o.Mode == PromptLight || o.Mode == PromptProactive) && !o.NoBackgroundSections {

@@ -112,7 +112,7 @@ func TestMemoryDigest_NeedsAQuoteToBeASuggestion(t *testing.T) {
 	if isMemoryItem(d) {
 		t.Error("an item with no fact is a suggestion")
 	}
-	if _, body, sess := renderDigest([]Decision{d}); sess != "" || strings.Contains(body, "Save:") {
+	if _, body, sess := renderDigest([]Decision{d}, false); sess != "" || strings.Contains(body, "Save:") {
 		t.Errorf("body %q, session %q", body, sess)
 	}
 }

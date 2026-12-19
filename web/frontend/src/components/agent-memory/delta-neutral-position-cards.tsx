@@ -596,7 +596,7 @@ function DailyPill({
 
 // ApyPill renders a compact APY window value (e.g. Now / 7d / 14d / 30d).
 // Shows an em-dash when the value is zero/unavailable.
-function ApyPill({ label, value, color }: { label: string; value: number; color: string }) {
+function ApyPill({ label, value, color }: { label: string; value: number | null; color: string }) {
   const v = safeNum(value)
   return (
     <div className="rounded-md bg-muted/30 px-1.5 py-1.5">

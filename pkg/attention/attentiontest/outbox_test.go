@@ -35,7 +35,7 @@ func TestOutbox_OverFakeGovernor(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := del.Messages()
-	if len(msgs) != 1 || len(msgs[0].Decisions) != 2 || msgs[0].Title != "2 updates" {
+	if len(msgs) != 1 || len(msgs[0].Decisions) != 2 || msgs[0].Title != "A few things happened:" {
 		t.Fatalf("messages = %+v", msgs)
 	}
 	got := f.Deliveries()

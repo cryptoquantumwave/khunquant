@@ -46,10 +46,18 @@ var (
 
 // NewsRelevantFactory builds the news_relevant trigger. It takes no parameters.
 func NewsRelevantFactory(spec Spec) (Trigger, error) {
-	if p := strings.TrimSpace(string(spec.Params)); p != "" && p != "{}" && p != "null" {
-		return nil, errors.New("the news_relevant trigger takes no parameters")
+	return NewsRelevantFactoryFor(CrossConfig{})(spec)
+}
+
+// NewsRelevantFactoryFor is NewsRelevantFactory with the owner's language (cfg.Language),
+// which words the title and the header of the quote; nothing else of cfg is used.
+func NewsRelevantFactoryFor(cfg CrossConfig) Factory {
+	return func(spec Spec) (Trigger, error) {
+		if p := strings.TrimSpace(string(spec.Params)); p != "" && p != "{}" && p != "null" {
+			return nil, errors.New("the news_relevant trigger takes no parameters")
+		}
+		return newsRelevant{id: spec.Kind + ":" + spec.ID, cfg: cfg}, nil
 	}
-	return newsRelevant{id: spec.Kind + ":" + spec.ID}, nil
 }
 
 // newsRelevant turns a perception.news.item into at most one candidate. It reads text
@@ -67,7 +75,10 @@ func NewsRelevantFactory(spec Spec) (Trigger, error) {
 //
 // It never returns an error for what an item contains (the registry switches a spec
 // off after ten in a row): what it cannot use it ignores.
-type newsRelevant struct{ id string }
+type newsRelevant struct {
+	id  string
+	cfg CrossConfig
+}
 
 func (t newsRelevant) ID() string { return t.id }
 
@@ -75,7 +86,7 @@ func (newsRelevant) Kinds() []events.Kind { return []events.Kind{events.KindPerc
 
 func (newsRelevant) Demands() []perception.Demand { return nil }
 
-func (newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Diff, _ *State) ([]proactive.Candidate, error) {
+func (t newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Diff, _ *State) ([]proactive.Candidate, error) {
 	var it perception.NewsItem
 	switch p := d.Payload.(type) {
 	case perception.NewsItem:
@@ -95,6 +106,7 @@ func (newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 		(it.Magnitude != perception.NewsMedium && it.Magnitude != perception.NewsHigh) {
 		return nil, nil
 	}
+	thai := t.cfg.isThai()
 	weight, held := newsHolding(v, it.Asset)
 	if !held && !it.Watched {
 		return nil, nil
@@ -109,8 +121,8 @@ func (newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 		Protective: false,
 		Salience:   salience,
 		Subject:    it.Asset,
-		Title:      fmt.Sprintf("News: %s, %s (%s impact, likely %s)", it.Asset, strings.ReplaceAll(it.EventType, "_", " "), it.Magnitude, it.Direction),
-		Quote:      newsQuote(it, domains),
+		Title:      newsTitle(thai, it),
+		Quote:      newsQuote(thai, it, domains),
 		Evidence: map[string]any{
 			"asset": it.Asset, "direction": it.Direction, "magnitude": it.Magnitude, "event_type": it.EventType,
 			"corroboration": len(domains), "held": held, "weight_pct": weight,
@@ -170,8 +182,8 @@ func plainNewsLink(u string) bool {
 
 // newsQuote is the only place text from an article appears: a header that counts the
 // sites, the parser's line, and up to newsQuoteSources "domain link" lines.
-func newsQuote(it perception.NewsItem, srcs []perception.NewsSource) string {
-	lines := []string{fmt.Sprintf("Reported by %d sources", len(srcs))}
+func newsQuote(thai bool, it perception.NewsItem, srcs []perception.NewsSource) string {
+	lines := []string{say(thai, fmt.Sprintf("Reported by %d sources", len(srcs)), fmt.Sprintf("รายงานโดย %d แหล่งข่าว", len(srcs)))}
 	if s := perception.CleanNewsLine(it.Summary, 200); s != "" {
 		lines = append(lines, s)
 	}
@@ -186,4 +198,45 @@ func newsQuote(it perception.NewsItem, srcs []perception.NewsSource) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+var newsEventEN = map[string]string{
+	"hack": "a hack", "listing": "a listing", "delisting": "a delisting", "regulation": "a regulation update",
+	"earnings": "an earnings report", "macro": "a macro development", "partnership": "a partnership", "other": "an event",
+}
+
+var newsEventTH = map[string]string{
+	"hack": "เหตุแฮ็ก", "listing": "การขึ้นทะเบียนเหรียญ", "delisting": "การถอดเหรียญออกจากตลาด", "regulation": "ข่าวด้านกฎระเบียบ",
+	"earnings": "ผลประกอบการ", "macro": "ปัจจัยเศรษฐกิจมหภาค", "partnership": "ความร่วมมือทางธุรกิจ", "other": "เหตุการณ์",
+}
+
+// newsTitle is the headline, one sentence made of the asset symbol and three closed
+// enumerations (event type, direction, magnitude) and nothing from an article.
+func newsTitle(thai bool, it perception.NewsItem) string {
+	events, event := newsEventEN, ""
+	if thai {
+		events = newsEventTH
+	}
+	event = events[it.EventType]
+	if event == "" {
+		event = events["other"]
+	}
+	var direction, magnitude string
+	switch it.Direction {
+	case perception.NewsUp:
+		direction = say(thai, "looks positive", "ดูเป็นบวก")
+	case perception.NewsDown:
+		direction = say(thai, "looks negative", "ดูเป็นลบ")
+	default:
+		direction = say(thai, "looks neutral", "ดูเป็นกลาง")
+	}
+	if it.Magnitude == perception.NewsHigh {
+		magnitude = say(thai, "high impact", "ผลกระทบสูง")
+	} else {
+		magnitude = say(thai, "medium impact", "ผลกระทบปานกลาง")
+	}
+	if thai {
+		return "ข่าวเกี่ยวกับ " + it.Asset + ": " + event + " ซึ่ง" + direction + " (" + magnitude + ") ครับ"
+	}
+	return "News on " + it.Asset + ": " + event + " that " + direction + " (" + magnitude + ")."
 }

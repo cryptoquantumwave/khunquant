@@ -278,12 +278,17 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 			}
 
 			// Fetch trailing funding history (≥1y) for windowed combined-APY averages.
-			// limit>100 enables ccxt pagination; ~1100 records cover 365d at 8h cadence
-			// (3/day → ~366d). Non-fatal: leaves fundingHistory nil when unavailable.
+			// The adapter pages up to the row limit; YearHistoryRows covers 365d at the symbol's
+			// cadence (1100 rows at 8h). Non-fatal: leaves fundingHistory nil when unavailable.
+			var fundingInterval *string
+			if futureFundingRate != nil {
+				fundingInterval = futureFundingRate.Interval
+			}
+			historyRows := YearHistoryRows(fundingInterval)
 			fundingKey := "funding|" + plan.FuturesProvider + "|" + plan.FuturesAccount + "|" + plan.FuturesSymbol
 			if h, ok := m.cached(fundingKey, now); ok {
 				fundingHistory = h.funding
-			} else if hist, histErr := futuresProv.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, 1100); histErr == nil {
+			} else if hist, histErr := futuresProv.FetchPublicFundingRateHistory(ctx, plan.FuturesSymbol, nil, historyRows); histErr == nil {
 				fundingHistory = hist
 				m.keep(fundingKey, cachedHistory{at: now, funding: hist})
 			} else {
@@ -338,15 +343,18 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 				}
 
 				totalQty := 0.0
-				fetchedAny := false
+				balanceRead := false // the spot balance reply was received (it may hold no row)
+				earnReadFailed := false
 
-				// 1. Real spot / trading-account balance.
+				// 1. Real spot / trading-account balance. A reply with no row for the
+				// asset is a zero balance (exchanges leave zero balances out), not a
+				// failed read.
 				if pp, ok := spotFetcher.(balanceReader); ok {
 					if balances, balErr := pp.GetBalances(ctx); balErr == nil {
+						balanceRead = true
 						for _, b := range balances {
 							if b.Asset == baseCur {
 								totalQty += b.Free
-								fetchedAny = true
 							}
 						}
 					} else {
@@ -364,10 +372,10 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 						for _, p := range positions {
 							if p.Asset == baseCur {
 								totalQty += p.Amount
-								fetchedAny = true
 							}
 						}
 					} else {
+						earnReadFailed = true
 						logger.WarnCF("dn-monitor", "Failed to fetch earn positions", map[string]any{
 							"plan_id": planID, "error": epErr.Error(),
 						})
@@ -418,27 +426,39 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 					}
 				}
 
-				// Fall back to plan notional in two cases:
-				//  a) Both API calls failed (APIs down) — avoid false drift alarm.
-				//  b) Balance found but < 1% of expected notional — spot is likely
-				//     subscribed to an earn product whose API is not accessible
-				//     (e.g. OKX Simple Earn Flexible, which is not exposed by CCXT).
-				//     Use plan notional as proxy so the monitor doesn't false-alarm.
+				// The spot leg is never assumed. Three outcomes, none of them the plan notional:
+				//  - visible: a quantity worth at least 1% of the plan's spot notional was
+				//    read: it is judged as read;
+				//  - not visible: the reads SUCCEEDED and the asset has no row, or under 1%
+				//    of the notional (sold, transferred, liquidated, or held in an earn
+				//    product the API cannot read, e.g. OKX Simple Earn Flexible): the real
+				//    (small or zero) quantity is kept and the plan is flagged;
+				//  - unknown: a read FAILED (or there is no price): data not OK, exactly as
+				//    when the ticker fails. An earn read that failed only matters when the
+				//    balance alone shows no leg, since earn can only add to it.
 				valueUSDT := totalQty * spotState.Price
-				earnGap := plan.SpotNotionalUSDT > 0 &&
-					valueUSDT < plan.SpotNotionalUSDT*0.01
-
-				if fetchedAny && !earnGap {
+				gap := totalQty <= 0 || (plan.SpotNotionalUSDT > 0 && valueUSDT < plan.SpotNotionalUSDT*0.01)
+				switch {
+				case !balanceRead || spotState.Price <= 0:
+					spotState.Available = false
+					logger.WarnCF("dn-monitor", "Spot leg unknown: the spot balance could not be read; data not OK", map[string]any{
+						"plan_id": planID, "balance_read": balanceRead, "price": spotState.Price,
+					})
+				case gap && earnReadFailed:
+					spotState.Available = false
+					logger.WarnCF("dn-monitor", "Spot leg unknown: no spot balance and the earn read failed; data not OK", map[string]any{
+						"plan_id": planID, "real_value_usdt": valueUSDT, "plan_notional_usdt": plan.SpotNotionalUSDT,
+					})
+				case gap:
 					spotState.Quantity = totalQty
 					spotState.ValueUSDT = valueUSDT
-				} else {
-					if fetchedAny && earnGap {
-						logger.WarnCF("dn-monitor", "Spot balance near-zero vs plan notional — assuming spot leg is in an inaccessible earn product; using plan notional for drift", map[string]any{
-							"plan_id": planID, "real_value_usdt": valueUSDT, "plan_notional_usdt": plan.SpotNotionalUSDT,
-						})
-					}
-					spotState.Quantity = plan.SpotNotionalUSDT / spotState.Price
-					spotState.ValueUSDT = plan.SpotNotionalUSDT
+					spotState.NotVisible = true
+					logger.WarnCF("dn-monitor", "Spot leg not visible: sold, or in an earn product the API cannot read", map[string]any{
+						"plan_id": planID, "quantity": totalQty, "real_value_usdt": valueUSDT, "plan_notional_usdt": plan.SpotNotionalUSDT,
+					})
+				default:
+					spotState.Quantity = totalQty
+					spotState.ValueUSDT = valueUSDT
 				}
 			}
 		}
@@ -510,21 +530,30 @@ func (m *Monitor) Check(ctx context.Context, plan Plan) (MonitorResult, error) {
 	}
 
 	// Matched-window combined APY = funding window avg (annualised) + earn window avg.
-	// Each funding window falls back to the current funding APY when no history exists.
-	fundingWindowAPY := func(window time.Duration) float64 {
-		if mean, n := FundingWindowMeanRate(fundingHistory, window, now); n > 0 {
-			return AnnualizeFundingRatePct(mean, fundingInterval)
+	// A funding window the history does not reach back over (OKX keeps ~94 days; a new
+	// listing; no history at all) is nil, with its combined window: never the shorter
+	// window relabelled, never the current rate, never 0.
+	fundingWindowAPY := func(window time.Duration) *float64 {
+		mean, _, ok := FundingWindowMeanCovered(fundingHistory, window, now)
+		if !ok {
+			return nil
 		}
-		return eval.Snapshot.FundingAPYPct
+		v := AnnualizeFundingRatePct(mean, fundingInterval)
+		return &v
 	}
-	// Persist the funding windows too (OKX funding history caps at ~3 months, so its
-	// 180d/365d collapse to the 90d value; Binance retains >1y and stays distinct).
+	combined := func(fund *float64, earn float64) *float64 {
+		if fund == nil {
+			return nil
+		}
+		v := *fund + earn
+		return &v
+	}
 	eval.Snapshot.Funding90dAPYPct = fundingWindowAPY(90 * 24 * time.Hour)
 	eval.Snapshot.Funding180dAPYPct = fundingWindowAPY(180 * 24 * time.Hour)
 	eval.Snapshot.Funding365dAPYPct = fundingWindowAPY(365 * 24 * time.Hour)
-	eval.Snapshot.Combined90dAPYPct = eval.Snapshot.Funding90dAPYPct + eval.Snapshot.Earn90dAPYPct
-	eval.Snapshot.Combined180dAPYPct = eval.Snapshot.Funding180dAPYPct + eval.Snapshot.Earn180dAPYPct
-	eval.Snapshot.Combined365dAPYPct = eval.Snapshot.Funding365dAPYPct + eval.Snapshot.Earn365dAPYPct
+	eval.Snapshot.Combined90dAPYPct = combined(eval.Snapshot.Funding90dAPYPct, eval.Snapshot.Earn90dAPYPct)
+	eval.Snapshot.Combined180dAPYPct = combined(eval.Snapshot.Funding180dAPYPct, eval.Snapshot.Earn180dAPYPct)
+	eval.Snapshot.Combined365dAPYPct = combined(eval.Snapshot.Funding365dAPYPct, eval.Snapshot.Earn365dAPYPct)
 
 	eval.Snapshot.PlanID = planID
 	eval.Snapshot.CreatedAt = now

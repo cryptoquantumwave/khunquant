@@ -346,6 +346,7 @@ type fillState struct {
 
 type sourceState struct {
 	lastEvent   time.Time
+	lastOK      time.Time // the last event that was not a failure report
 	lastErr     time.Time
 	reason      string
 	whole       bool                // degraded as a whole, not by account

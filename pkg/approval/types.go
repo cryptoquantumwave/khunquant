@@ -65,19 +65,40 @@ const (
 // exempt: it is never abandoned for a price move.
 const DefaultCollarPct = 1.0
 
+type orderOriginKey struct{}
+
+// WithOrderOrigin returns ctx carrying the origin of the proposal whose order is
+// about to be prepared or rechecked. The service sets it from the proposal's own
+// origin (never from an argument), so an OrderBackend can hold a background
+// proposal to rules the owner's own proposal is not held to.
+func WithOrderOrigin(ctx context.Context, o Origin) context.Context {
+	return context.WithValue(ctx, orderOriginKey{}, o)
+}
+
+// OrderOriginFrom returns the origin set by WithOrderOrigin, or "" when none is.
+func OrderOriginFrom(ctx context.Context) Origin {
+	o, _ := ctx.Value(orderOriginKey{}).(Origin)
+	return o
+}
+
 // OrderParams is the canonical, stored description of an order: everything the
 // card shows and everything the executor places comes from these fields, and the
 // hash covers them. Amount is in base units for spot and in CONTRACTS for futures
 // (computed by code from a notional; never taken from the model).
 type OrderParams struct {
-	Provider string   `json:"provider"`
-	Account  string   `json:"account"`
-	Market   string   `json:"market"`
-	Symbol   string   `json:"symbol"`
-	Side     string   `json:"side"` // buy | sell
-	Type     string   `json:"type"` // market | limit
-	Amount   float64  `json:"amount"`
-	Price    *float64 `json:"price,omitempty"` // limit price
+	Provider string  `json:"provider"`
+	Account  string  `json:"account"`
+	Market   string  `json:"market"`
+	Symbol   string  `json:"symbol"`
+	Side     string  `json:"side"` // buy | sell
+	Type     string  `json:"type"` // market | limit
+	Amount   float64 `json:"amount"`
+	// QuoteAmount is the quote-currency amount a spot order was sized from
+	// ("buy 20 USDT of BTC"); Amount is the base quantity computed from it, and
+	// is what is placed. Informational: it is in the hash and on the card so the
+	// owner sees what they were asked for, and nothing executes from it.
+	QuoteAmount float64  `json:"quote_amount,omitempty"`
+	Price       *float64 `json:"price,omitempty"` // limit price
 	// ReduceOnly is a futures order that can only shrink a position.
 	ReduceOnly bool `json:"reduce_only"`
 	// PositionSide and MarginMode are futures-only, read from the account by code.
@@ -148,6 +169,10 @@ type OrderRequest struct {
 	// are computed from it); it is ignored for spot.
 	Amount      float64
 	NotionalUSD float64
+	// QuoteAmount sizes a SPOT order in the symbol's quote currency, as an
+	// alternative to Amount (exactly one of them); the backend converts it to a base
+	// amount. It is refused for futures.
+	QuoteAmount float64
 	// Contracts is an exact futures contract count for a REDUCE-ONLY order, set by
 	// code only (the delta-neutral recovery closes exactly the quantity it assessed;
 	// a notional would round it). propose_order never sets it, and the backend
@@ -278,6 +303,10 @@ var (
 	ErrHourlyLimit = errors.New("approval: too many proposals in the last hour")
 	// ErrUnavailable: approvals cannot run (no owner route, delivery disabled, service not wired).
 	ErrUnavailable = errors.New("approval: approvals are not available")
+	// ErrCardNotDelivered: the proposal's card did not reach the owner (the chat channel is down),
+	// so the proposal was cancelled and nobody saw it. It is an ErrUnavailable, and a refusal that
+	// may pass: trying again once the channel is back can succeed.
+	ErrCardNotDelivered = fmt.Errorf("%w: the card could not be delivered to the owner", ErrUnavailable)
 )
 
 // PendingError is the refusal for a fourth pending proposal; it names the codes.
@@ -304,6 +333,17 @@ const (
 	MaxPending = 3
 	// MaxPerHour is how many may be created in a rolling hour.
 	MaxPerHour = 10
+	// MaxPendingExit and MaxExitPerHour are the same two bounds for an order that only
+	// reduces exposure. They are counted apart from MaxPending and MaxPerHour so that
+	// risk-increasing proposals can never keep an exit from being proposed. A pending
+	// exit stops counting when it expires; the hourly count covers every exit created in
+	// the rolling hour, decided or not.
+	MaxPendingExit = 3
+	MaxExitPerHour = 10
+	// MaxPendingProtective and MaxProtectivePerHour bound the protective close that code
+	// proposes (ProposeRequest.ProtectiveKey), counted apart from every other exit.
+	MaxPendingProtective = 3
+	MaxProtectivePerHour = 10
 	// MaxPendingMandate and MaxMandatePerHour are the same two bounds for mandate cards
 	// and the questions of mandated runs, counted apart from orders so that they can
 	// never keep an order (an exit above all) from being proposed.

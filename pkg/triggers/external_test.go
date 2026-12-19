@@ -83,7 +83,7 @@ func TestExternalTrigger_TitleKeyAndEvidence(t *testing.T) {
 		t.Fatalf("%d candidates", len(cs))
 	}
 	c := cs[0]
-	if c.Title != "backup-done" || c.Subject != "backup-done" {
+	if c.Title != "backup-done sent you an alert." || c.Subject != "backup-done" {
 		t.Errorf("title %q subject %q", c.Title, c.Subject)
 	}
 	if !strings.HasPrefix(c.DedupKey, "external:backup-done:") || len(c.DedupKey) != len("external:backup-done:")+8 {
@@ -137,7 +137,7 @@ func TestExternalTrigger_IgnoresWhatIsNotItsOwn(t *testing.T) {
 func TestExternalTrigger_AcceptsAPointer(t *testing.T) {
 	e := externalEnv(t)
 	r := extReq("ping", "", "")
-	if cs := evalExternal(t, e, &r); len(cs) != 1 || cs[0].Title != "ping" {
+	if cs := evalExternal(t, e, &r); len(cs) != 1 || cs[0].Title != "ping sent you an alert." {
 		t.Fatalf("candidates = %+v", cs)
 	}
 }

@@ -222,6 +222,10 @@ var migrations = []string{
 	// A row stored before this column has 0: it reads as known when margin_ratio_pct is not 0
 	// (MonitorSnapshot.MarginIsKnown), and as unknown when it is exactly 0.
 	`ALTER TABLE delta_neutral_monitor_snapshots ADD COLUMN margin_ratio_known INTEGER NOT NULL DEFAULT 0;`,
+	// Which of the 3M/6M/12M funding (and so combined) windows the exchange history covered when the
+	// row was written: bit0 90d, bit1 180d, bit2 365d. A window that was not covered has 0 in its APY
+	// columns and is read back as nil, never as a 0% average. Rows from before this column read 7.
+	`ALTER TABLE delta_neutral_monitor_snapshots ADD COLUMN funding_windows_known INTEGER NOT NULL DEFAULT 7;`,
 }
 
 // Alert represents a delta-neutral alert in the database.
@@ -762,16 +766,16 @@ func (s *Store) SaveSnapshot(ctx context.Context, snapshot *MonitorSnapshot) (in
 		  entry_spread_pct, exit_spread_pct,
 		  liquidation_price, liquidation_distance_pct, margin_ratio_pct, margin_ratio_known, margin_state,
 		  health_score, health_label, cross_exchange, threshold_breached, breach_codes_json,
-		  data_status, error_msg, agent_invoked, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  data_status, error_msg, agent_invoked, created_at, funding_windows_known)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		snapshot.PlanID, snapshot.CheckedAt.Format(time.RFC3339),
 		snapshot.SpotPrice, snapshot.SpotQuantity, snapshot.SpotValueUSDT,
 		snapshot.FuturesMarkPrice, snapshot.FuturesContracts, snapshot.FuturesNotionalUSDT,
 		snapshot.FuturesUnrealizedPnLUSDT,
 		snapshot.CurrentFundingRate, snapshot.FundingAPYPct, snapshot.EarnAPYPct, snapshot.CombinedAPYPct,
-		snapshot.Funding90dAPYPct, snapshot.Funding180dAPYPct, snapshot.Funding365dAPYPct,
+		pctOrZero(snapshot.Funding90dAPYPct), pctOrZero(snapshot.Funding180dAPYPct), pctOrZero(snapshot.Funding365dAPYPct),
 		snapshot.Earn90dAPYPct, snapshot.Earn180dAPYPct, snapshot.Earn365dAPYPct,
-		snapshot.Combined90dAPYPct, snapshot.Combined180dAPYPct, snapshot.Combined365dAPYPct,
+		pctOrZero(snapshot.Combined90dAPYPct), pctOrZero(snapshot.Combined180dAPYPct), pctOrZero(snapshot.Combined365dAPYPct),
 		snapshot.EstimatedNextFundingUSDT, snapshot.FundingState,
 		snapshot.DeltaDriftPct, snapshot.EntrySpreadPct, snapshot.ExitSpreadPct,
 		snapshot.LiquidationPrice, snapshot.LiquidationDistancePct,
@@ -779,7 +783,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, snapshot *MonitorSnapshot) (in
 		snapshot.HealthScore, snapshot.HealthLabel, boolToInt(snapshot.CrossExchange),
 		boolToInt(snapshot.ThresholdBreached), breachCodesJSON,
 		snapshot.DataStatus, snapshot.ErrorMsg, boolToInt(snapshot.AgentInvoked),
-		snapshot.CreatedAt.Format(time.RFC3339),
+		snapshot.CreatedAt.Format(time.RFC3339), snapshot.fundingWindowsKnown(),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("deltaneutral: insert snapshot: %w", err)
@@ -812,7 +816,7 @@ func (s *Store) ListSnapshots(ctx context.Context, planID int64, limit, offset i
 		        entry_spread_pct, exit_spread_pct,
 		        liquidation_price, liquidation_distance_pct, margin_ratio_pct, margin_ratio_known, margin_state,
 		        health_score, health_label, cross_exchange, threshold_breached, breach_codes_json,
-		        data_status, error_msg, agent_invoked, created_at
+		        data_status, error_msg, agent_invoked, created_at, funding_windows_known
 		 FROM delta_neutral_monitor_snapshots
 		 WHERE plan_id = ?
 		 ORDER BY checked_at DESC LIMIT ? OFFSET ?`,
@@ -847,7 +851,7 @@ func (s *Store) LatestSnapshot(ctx context.Context, planID int64) (*MonitorSnaps
 		        entry_spread_pct, exit_spread_pct,
 		        liquidation_price, liquidation_distance_pct, margin_ratio_pct, margin_ratio_known, margin_state,
 		        health_score, health_label, cross_exchange, threshold_breached, breach_codes_json,
-		        data_status, error_msg, agent_invoked, created_at
+		        data_status, error_msg, agent_invoked, created_at, funding_windows_known
 		 FROM delta_neutral_monitor_snapshots
 		 WHERE plan_id = ? ORDER BY checked_at DESC LIMIT 1`,
 		planID,
@@ -1577,15 +1581,17 @@ func scanSnapshot(scan func(dest ...any) error) (*MonitorSnapshot, error) {
 	var checkedAt, createdAt string
 	var crossExchangeInt, thresholdBreachedInt, agentInvokedInt, marginKnownInt int
 	var breachCodesJSON string
+	var f90, f180, f365, c90, c180, c365 float64
+	var windowsKnown int
 
 	err := scan(
 		&s.ID, &s.PlanID, &checkedAt,
 		&s.SpotPrice, &s.SpotQuantity, &s.SpotValueUSDT,
 		&s.FuturesMarkPrice, &s.FuturesContracts, &s.FuturesNotionalUSDT, &s.FuturesUnrealizedPnLUSDT,
 		&s.CurrentFundingRate, &s.FundingAPYPct, &s.EarnAPYPct, &s.CombinedAPYPct,
-		&s.Funding90dAPYPct, &s.Funding180dAPYPct, &s.Funding365dAPYPct,
+		&f90, &f180, &f365,
 		&s.Earn90dAPYPct, &s.Earn180dAPYPct, &s.Earn365dAPYPct,
-		&s.Combined90dAPYPct, &s.Combined180dAPYPct, &s.Combined365dAPYPct,
+		&c90, &c180, &c365,
 		&s.EstimatedNextFundingUSDT, &s.FundingState,
 		&s.DeltaDriftPct, &s.EntrySpreadPct, &s.ExitSpreadPct,
 		&s.LiquidationPrice, &s.LiquidationDistancePct,
@@ -1593,11 +1599,12 @@ func scanSnapshot(scan func(dest ...any) error) (*MonitorSnapshot, error) {
 		&s.HealthScore, &s.HealthLabel, &crossExchangeInt,
 		&thresholdBreachedInt, &breachCodesJSON,
 		&s.DataStatus, &s.ErrorMsg, &agentInvokedInt,
-		&createdAt,
+		&createdAt, &windowsKnown,
 	)
 	if err != nil {
 		return nil, err
 	}
+	s.setFundingWindows(windowsKnown, [6]float64{f90, f180, f365, c90, c180, c365})
 
 	s.CheckedAt, _ = time.Parse(time.RFC3339, checkedAt)
 	s.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)

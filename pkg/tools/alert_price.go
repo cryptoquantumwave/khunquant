@@ -54,7 +54,7 @@ func (t *SetPriceAlertTool) Parameters() map[string]any {
 				"description": "Alert condition: 'above' fires when price exceeds threshold, 'below' fires when price drops below.",
 			},
 			"threshold":        map[string]any{"type": "number", "description": "Price threshold."},
-			"message":          map[string]any{"type": "string", "description": "Custom message to include in the alert notification."},
+			"message":          map[string]any{"type": "string", "description": "A note the owner asked to have shown with the alert. Leave it empty unless the owner asked for a specific note; then pass their words. Never write a prediction or a market observation here (such as 'BTC rose 0.1%'): it is shown at fire time labelled as the note set with the alert, long after it was written."},
 			"channel":          map[string]any{"type": "string", "description": "Optional: target notification channel (e.g. line, telegram). Defaults to the current channel."},
 			"chat_id":          map[string]any{"type": "string", "description": "Optional: target chat/user ID for the notification. Required when specifying a custom channel."},
 			"recurring":        map[string]any{"type": "boolean", "description": "If true, keep the alert active after it fires (default: false = one-shot)."},
@@ -168,7 +168,7 @@ func (t *SetPriceAlertTool) createAlert(ctx context.Context, args map[string]any
 }
 
 func (t *SetPriceAlertTool) listAlerts(ctx context.Context) *ToolResult {
-	return listAlertsAll(ctx, t.cronService, t.triggers)
+	return listAlertsAll(ctx, t.cronService, t.triggers, t.cfg)
 }
 
 func (t *SetPriceAlertTool) cancelAlert(ctx context.Context, id string) *ToolResult {
@@ -192,6 +192,7 @@ func (t *SetPriceAlertTool) createTriggerAlert(ctx context.Context, at AlertTrig
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
 	}
-	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s",
-		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote))
+	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s%s",
+		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote,
+		notWatchedNote(marketWatchProblem(t.cfg, providerID, account))))
 }

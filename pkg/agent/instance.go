@@ -369,20 +369,16 @@ func NewAgentInstance(
 		maxIter = 20
 	}
 
-	maxTokens := defaults.MaxTokens
-	if maxTokens == 0 {
-		maxTokens = 8192
+	// The model entry the agent runs, resolved once: it carries this model's
+	// own context sizing and thinking level.
+	modelCfg, modelCfgErr := cfg.GetModelConfig(model)
+	if modelCfgErr != nil {
+		modelCfg = nil
 	}
-
-	contextWindow := defaults.ContextWindow
-	if contextWindow == 0 {
-		// Default heuristic: 4x the output token limit.
-		// Most models have context windows well above their output limits
-		// (e.g., GPT-4o 128k ctx / 16k out, Claude 200k ctx / 8k out).
-		// 4x is a conservative lower bound that avoids premature
-		// summarization while remaining safe — the reactive
-		// forceCompression handles any overshoot.
-		contextWindow = maxTokens * 4
+	maxTokens, contextWindow := resolveContextSizing(defaults, modelCfg)
+	if maxTokens >= contextWindow {
+		logger.WarnCF("agent", "max_tokens is not smaller than context_window: no room is left for the conversation",
+			map[string]any{"model": model, "max_tokens": maxTokens, "context_window": contextWindow})
 	}
 
 	temperature := 0.7
@@ -391,8 +387,8 @@ func NewAgentInstance(
 	}
 
 	var thinkingLevelStr string
-	if mc, err := cfg.GetModelConfig(model); err == nil {
-		thinkingLevelStr = mc.ThinkingLevel
+	if modelCfg != nil {
+		thinkingLevelStr = modelCfg.ThinkingLevel
 	}
 	thinkingLevel := parseThinkingLevel(thinkingLevelStr)
 
@@ -530,6 +526,36 @@ func resolveAgentWorkspace(agentCfg *config.AgentConfig, defaults *config.AgentD
 	// For named agents without explicit workspace, use default workspace with agent ID suffix
 	id := routing.NormalizeAgentID(agentCfg.ID)
 	return filepath.Join(expandHome(defaults.Workspace), "..", "workspace-"+id)
+}
+
+// resolveContextSizing returns the output limit requested from the provider
+// (also reserved out of the window) and the context window, for the model the
+// agent runs. The model_list entry wins, then agents.defaults, then the
+// built-in fallbacks: 8192 output tokens and a window of four times that.
+//
+// The 4x window is a guess for a model nothing is known about, not a fact: it
+// is only the fallback when neither the model entry nor agents.defaults sets
+// context_window. Nothing here asks a server for its context length, so
+// startup never depends on the network; set context_window on the model_list
+// entry when the model's real window differs.
+func resolveContextSizing(defaults *config.AgentDefaults, mc *config.ModelConfig) (maxTokens, contextWindow int) {
+	switch {
+	case mc != nil && mc.MaxTokens > 0:
+		maxTokens = mc.MaxTokens
+	case defaults.MaxTokens > 0:
+		maxTokens = defaults.MaxTokens
+	default:
+		maxTokens = 8192
+	}
+	switch {
+	case mc != nil && mc.ContextWindow > 0:
+		contextWindow = mc.ContextWindow
+	case defaults.ContextWindow > 0:
+		contextWindow = defaults.ContextWindow
+	default:
+		contextWindow = maxTokens * 4
+	}
+	return maxTokens, contextWindow
 }
 
 // resolveAgentModel resolves the primary model for an agent.

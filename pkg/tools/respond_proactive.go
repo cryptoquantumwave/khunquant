@@ -172,6 +172,9 @@ func (t *RespondProactiveTool) Execute(ctx context.Context, args map[string]any)
 	}
 	text = CleanProactiveText(text)
 	question = CleanProactiveText(question)
+	if tok := proactive.MarkupToken(text + "\n" + question); tok != "" {
+		return ErrorResult("text and question must be plain prose: they contain model markup (" + tok + ")")
+	}
 	if kind != proactive.DecideSilent && text == "" {
 		return ErrorResult("text is required for notify, ask and propose: say why it matters and what to do next")
 	}

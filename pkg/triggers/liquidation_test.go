@@ -48,10 +48,11 @@ func TestLiquidationDistance_Protective(t *testing.T) {
 	if c.Evidence["base_asset"] != "BTC" || c.Evidence["distance_pct"].(float64) < 11.9 || c.Evidence["distance_pct"].(float64) > 12.1 {
 		t.Fatalf("evidence %+v", c.Evidence)
 	}
-	for _, want := range []string{"12.0%", "Mark 100", "liquidation 88"} {
-		if !strings.Contains(c.Title+"\n"+c.Detail, want) {
-			t.Errorf("%q missing from\n%s\n%s", want, c.Title, c.Detail)
-		}
+	if want := "Your BTC/USDT:USDT long on okx/main is very close to liquidation, only 12.0% away."; c.Title != want {
+		t.Errorf("title = %q, want %q", c.Title, want)
+	}
+	if want := "The mark price is 100 and liquidation is at 88.\nYou hold 5 contracts, 0.01 each, worth 5 USD."; !strings.HasPrefix(c.Detail, want) {
+		t.Errorf("detail = %q, want it to start with %q", c.Detail, want)
 	}
 	noActions(t, c)
 	if c.Quote != "" {
@@ -90,12 +91,12 @@ func TestLiquidationDistance_BothSidesAndContractSizes(t *testing.T) {
 			if got < tc.wantDist-0.001 || got > tc.wantDist+0.001 {
 				t.Fatalf("distance %v, want %v", got, tc.wantDist)
 			}
-			wantText := fmtNumber(tc.wantNotional) + " USDT (not converted to USD)"
+			wantText := fmtMoney(tc.wantNotional) + " USDT (not converted to USD)"
 			if !strings.Contains(c[0].Detail, wantText) {
 				t.Fatalf("notional: want %q in\n%s", wantText, c[0].Detail)
 			}
 			// the wrong arithmetic (contracts x mark) must not appear
-			if bad := fmtNumber(tc.n * tc.mark); strings.Contains(c[0].Detail, bad+" USDT") {
+			if bad := fmtMoney(tc.n * tc.mark); strings.Contains(c[0].Detail, bad+" USDT") {
 				t.Fatalf("contracts x mark %q used as the notional:\n%s", bad, c[0].Detail)
 			}
 		})
@@ -108,7 +109,7 @@ func TestLiquidationDistance_UsesKnownUSDNotional(t *testing.T) {
 	p := longPos(noon, "BTC/USDT:USDT", 200, 0.01, 60000, 54000) // 10%
 	r.positions("okx/main", p)
 	c := mustOne(t, r.eval(futKind, noon))
-	if !strings.Contains(c.Detail, "120000 USD") {
+	if !strings.Contains(c.Detail, "worth 120,000 USD") {
 		t.Fatalf("detail %q", c.Detail)
 	}
 	if c.Evidence["notional_usd"].(float64) != 120000 {
@@ -272,7 +273,7 @@ func TestLiquidationDistance_MarginRatio(t *testing.T) {
 	if c.Severity != proactive.SeverityCritical || !c.Protective || c.Evidence["margin_ratio_pct"].(float64) < 84.9 {
 		t.Fatalf("%+v", c)
 	}
-	if !strings.Contains(c.Title, "margin ratio 85.0%") {
+	if c.Title != "Your ETH/USDT:USDT long on okx/main is at risk of liquidation. Its margin ratio is 85.0%." {
 		t.Fatalf("title %q", c.Title)
 	}
 	// 80% exactly and an out-of-range reading are not Critical.
@@ -315,7 +316,7 @@ func TestLiquidationDistance_CriticalSurvivesMarginPast100(t *testing.T) {
 			t.Fatalf("ratio %v: %+v", ratio, c)
 		}
 		if ratio > 1 {
-			if !strings.Contains(c.Title, "margin ratio over 100%") || c.Evidence["margin_ratio_over_100"] != true {
+			if !strings.HasSuffix(c.Title, "Its margin ratio is over 100%.") || c.Evidence["margin_ratio_over_100"] != true {
 				t.Fatalf("ratio %v: title %q evidence %+v", ratio, c.Title, c.Evidence)
 			}
 			if _, ok := c.Evidence["margin_ratio_pct"]; ok {
@@ -358,7 +359,7 @@ func TestLiquidationDistance_UnknownSideJudgedOnMargin(t *testing.T) {
 	if c.Severity != proactive.SeverityCritical || !c.Protective || c.DedupKey != "liquidation_distance:okx/main:ETH/USDT_USDT:position:critical" {
 		t.Fatalf("%+v", c)
 	}
-	if !strings.Contains(c.Title, "ETH/USDT:USDT position (okx/main)") || strings.Contains(c.Title, "from liquidation") {
+	if c.Title != "Your ETH/USDT:USDT position on okx/main is at risk of liquidation. Its margin ratio is 85.0%." {
 		t.Fatalf("title %q", c.Title)
 	}
 	if _, ok := c.Evidence["distance_pct"]; ok {
@@ -429,8 +430,11 @@ func TestLiquidationDistance_Thai(t *testing.T) {
 	r := newRig(t, KindLiquidationDistance, `{}`, func(c *PortfolioConfig) { c.Language = func() string { return "th" } })
 	r.positions("okx/main", longPos(noon, "BTC/USDT:USDT", 5, 0.01, 100, 88))
 	c := mustOne(t, r.eval(futKind, noon))
-	if !strings.Contains(c.Title, "เสี่ยงถูกล้างพอร์ต") {
-		t.Fatalf("title %q", c.Title)
+	if want := "BTC/USDT:USDT long ของคุณบน okx/main ใกล้ถูกล้างพอร์ตมาก เหลือระยะห่างเพียง 12.0%ครับ"; c.Title != want {
+		t.Fatalf("title %q, want %q", c.Title, want)
+	}
+	if want := "ราคามาร์กอยู่ที่ 100 ส่วนราคาล้างพอร์ตอยู่ที่ 88 ครับ"; !strings.HasPrefix(c.Detail, want) {
+		t.Fatalf("detail %q, want it to start with %q", c.Detail, want)
 	}
 }
 

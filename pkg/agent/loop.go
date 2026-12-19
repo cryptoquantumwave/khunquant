@@ -123,6 +123,16 @@ type processOptions struct {
 	OfferLoadSkill bool
 	// NoBackgroundSections is BuildOptions.NoBackgroundSections.
 	NoBackgroundSections bool
+	// LeanPrompt is BuildOptions.Lean for a PromptProactive turn.
+	LeanPrompt bool
+	// MaxIterations, when positive and below the agent's own limit, is the limit of
+	// this turn's model calls. Zero keeps the agent's.
+	MaxIterations int
+	// EndTurnWhen, when set, is asked after every iteration that ran tools, once their
+	// results are in the transcript: true ends the turn there, with no further model
+	// call. It is for a turn whose answer is a recorded decision, so that the model is
+	// not called once more only to write a reply nobody reads.
+	EndTurnWhen func() bool
 	// ModelOverride pins the model tier for every iteration of the turn,
 	// instead of letting the router score the message.
 	ModelOverride modelOverride
@@ -156,8 +166,18 @@ const (
 func (o processOptions) promptBuildOptions() BuildOptions {
 	return BuildOptions{
 		Mode: o.PromptMode, ForcedSkills: o.ForcedSkills, OfferLoadSkill: o.OfferLoadSkill,
-		NoBackgroundSections: o.NoBackgroundSections,
+		NoBackgroundSections: o.NoBackgroundSections, Lean: o.LeanPrompt,
 	}
+}
+
+// iterationLimit is the number of model calls the turn may make: the agent's limit,
+// or the turn's own when that is lower.
+func (o processOptions) iterationLimit(agent *AgentInstance) int {
+	limit := agent.MaxIterations
+	if o.MaxIterations > 0 && (limit <= 0 || o.MaxIterations < limit) {
+		limit = o.MaxIterations
+	}
+	return limit
 }
 
 type continuationTarget struct {
@@ -166,8 +186,12 @@ type continuationTarget struct {
 	ChatID     string
 }
 
+// errMalformedModelOutput marks a turn that ended with the model's own
+// tool-call or chat-template markup where a tool call or an answer belonged.
+var errMalformedModelOutput = errors.New("model reply was tool-call markup, not a tool call or an answer")
+
 const (
-	defaultResponse           = "The model returned an empty response. This may indicate a provider error or token limit."
+	defaultResponse          = "The model returned an empty response. This may indicate a provider error or token limit."
 	toolLimitResponse         = "I've reached `max_tool_iterations` without a final response. Increase `max_tool_iterations` in config.json if this task needs more tool steps."
 	sessionKeyAgentPrefix     = "agent:"
 	metadataKeyAccountID      = "account_id"
@@ -1543,6 +1567,10 @@ func (al *AgentLoop) runAgentLoop(
 		// so a cron job - which tags at its own call site, before the loop is
 		// entered - keeps its "cron" tag here rather than being relabelled.
 		ctx = tools.WithToolOrigin(ctx, tools.OriginForChannel(opts.Channel))
+		// An autonomous turn carries a taint, whatever started it: the ledger of "has
+		// this turn read outside text" lives there (tools.checkEgress). RunProactiveTurn
+		// attached one already; the legacy heartbeat and cron turns come in without.
+		ctx = withAutonomousTaint(ctx)
 		// The sender is what an operator approval is bound to: only the person
 		// who made a request can approve it.
 		ctx = tools.WithToolSender(ctx, opts.SenderID)
@@ -1655,23 +1683,37 @@ func (al *AgentLoop) runAgentLoop(
 	// rather than waiting for a 400 context-length error.
 	if !opts.NoHistory {
 		toolDefs := agent.Tools.ToProviderDefsFor(tools.WithToolContext(ctx, opts.Channel, opts.ChatID))
-		if isOverContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens) {
-			logger.WarnCF("agent", "Proactive compression: context budget exceeded before LLM call",
-				map[string]any{"session_key": opts.SessionKey})
+		before := measureContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens)
+		after := before
+		dropped := 0
+		if before.Over() {
+			// What the history may cost: the window less everything else the
+			// request carries (system prompt, tools, output reserve, the new
+			// user turn, and the note a trim adds to the summary).
+			oldHistoryTokens := 0
+			for _, m := range history {
+				oldHistoryTokens += estimateMessageTokens(m)
+			}
+			room := before.HistoryRoom() - (before.History - oldHistoryTokens) - summaryNoteMargin
 			_ = al.contextManager.Compact(ctx, &CompactRequest{
-				SessionKey: opts.SessionKey,
-				Reason:     ContextCompressReasonProactive,
-				Budget:     agent.ContextWindow,
+				SessionKey:  opts.SessionKey,
+				Reason:      ContextCompressReasonProactive,
+				Budget:      agent.ContextWindow,
+				FitHistory:  true,
+				HistoryRoom: max(room, 0),
 			})
 			newHistory := agent.Sessions.GetHistory(opts.SessionKey)
 			newSummary := agent.Sessions.GetSummary(opts.SessionKey)
+			dropped = len(history) - len(newHistory)
 			messages = agent.ContextBuilder.BuildMessagesWithOptions(
 				newHistory, newSummary, opts.UserMessage,
 				opts.Media, opts.Channel, opts.ChatID,
 				opts.promptBuildOptions(),
 			)
 			messages = resolveMediaRefs(messages, al.mediaStore, maxMediaSize)
+			after = measureContextBudget(agent.ContextWindow, messages, toolDefs, agent.MaxTokens)
 		}
+		logContextBudget(opts.SessionKey, before, after, dropped)
 	}
 
 	// 2. Save user message to session
@@ -1732,7 +1774,7 @@ func (al *AgentLoop) runAgentLoop(
 
 	// 4. Handle empty response
 	if finalContent == "" {
-		if iteration >= agent.MaxIterations && agent.MaxIterations > 0 {
+		if limit := opts.iterationLimit(agent); iteration >= limit && limit > 0 {
 			finalContent = toolLimitResponse
 		} else {
 			finalContent = opts.DefaultResponse
@@ -1886,6 +1928,7 @@ func (al *AgentLoop) runLLMIteration(
 	var finalContent string
 	var pendingMessages []providers.Message
 	var ephemeralMessages []providers.Message // injected into LLM context only, not saved to session
+	markupRetried := false                    // one corrective retry per turn for a reply that is chat-template markup
 
 	// Determine effective model tier for this conversation turn.
 	// selectCandidates evaluates routing once and the decision is sticky for
@@ -1897,7 +1940,8 @@ func (al *AgentLoop) runLLMIteration(
 		activeProvider = agent.LightProvider
 	}
 
-	for iteration < agent.MaxIterations {
+	iterationLimit := opts.iterationLimit(agent)
+	for iteration < iterationLimit {
 		iteration++
 
 		// Check if parent turn has ended (graceful finish).
@@ -1917,6 +1961,18 @@ func (al *AgentLoop) runLLMIteration(
 				"iteration": iteration,
 				"turn_id":   ts.turnID,
 			})
+		}
+
+		// A job that named a kind to give way to (the heartbeat sweep, to a compose
+		// turn) stands down here: the previous call has returned and its tool results
+		// are in the transcript, and the next call has not been sent, so nothing is
+		// cut mid-response and no tool call is left without its result. The scheduler
+		// never interrupts a running job; this is the only point it is asked to.
+		if iteration > 1 && cognition.ShouldYield(ctx) {
+			logger.InfoCF("agent", "Turn yields the model to a waiting job", map[string]any{
+				"agent_id": agent.ID, "iteration": iteration, "session_key": opts.SessionKey,
+			})
+			return "", iteration - 1, false, cognition.ErrYielded
 		}
 
 		// Inject ephemeral steering messages (nudge) into context only — not saved to session.
@@ -1947,7 +2003,7 @@ func (al *AgentLoop) runLLMIteration(
 			map[string]any{
 				"agent_id":  agent.ID,
 				"iteration": iteration,
-				"max":       agent.MaxIterations,
+				"max":       iterationLimit,
 			})
 
 		// Build tool definitions
@@ -2276,6 +2332,38 @@ func (al *AgentLoop) runLLMIteration(
 			if finalContent == "" && response.ReasoningContent != "" {
 				finalContent = response.ReasoningContent
 			}
+			// A reply that is a model's own tool-call or chat-template markup is
+			// not an answer: the provider layer already turned every call it could
+			// recover into a structured one, so what is left is unusable. Ask once
+			// within the turn's iteration budget, then fail the turn rather than
+			// hand markup on as text.
+			if tok := proactive.MarkupToken(finalContent); tok != "" {
+				markupFields := map[string]any{
+					"agent_id":      agent.ID,
+					"iteration":     iteration,
+					"token":         tok,
+					"content_chars": len(finalContent),
+				}
+				if markupRetried {
+					logger.WarnCF("agent", "Model replied with tool-call markup again; failing the turn", markupFields)
+				} else {
+					logger.InfoCF("agent", "Model replied with tool-call markup; asking once more", markupFields)
+				}
+				if !markupRetried {
+					markupRetried = true
+					finalContent = ""
+					ephemeralMessages = append(ephemeralMessages, providers.Message{
+						Role: "user",
+						Content: "Your last reply was raw tool-call markup and could not be run. " +
+							"To use a tool, call it through the tool-calling interface with arguments as a JSON object. " +
+							"Otherwise answer in plain prose with no special tokens.",
+					})
+					continue
+				}
+				// The token is in the WARN above; the error may reach a chat, so it
+				// carries none.
+				return "", iteration, false, errMalformedModelOutput
+			}
 			if finalContent == "" {
 				usageInfo := ""
 				if response.Usage != nil {
@@ -2508,6 +2596,14 @@ func (al *AgentLoop) runLLMIteration(
 					"iteration":  iteration,
 					"tool_count": len(agentResults),
 				})
+			return "", iteration, true, nil
+		}
+
+		// A turn whose answer is a recorded decision ends here once it is recorded:
+		// the tool results are in the transcript and nothing is left to say.
+		if opts.EndTurnWhen != nil && opts.EndTurnWhen() {
+			logger.InfoCF("agent", "Turn ended after its decision; no closing model call",
+				map[string]any{"agent_id": agent.ID, "iteration": iteration, "tool_count": len(agentResults)})
 			return "", iteration, true, nil
 		}
 
@@ -2820,6 +2916,9 @@ func (al *AgentLoop) buildCommandsRuntime(agent *AgentInstance, opts *processOpt
 			agent.Provider = nextProvider
 			agent.Candidates = nextCandidates
 			agent.ThinkingLevel = parseThinkingLevel(modelCfg.ThinkingLevel)
+			// The window and output limit belong to the model: take the new
+			// model's own, not the startup model's.
+			agent.MaxTokens, agent.ContextWindow = resolveContextSizing(&cfg.Agents.Defaults, modelCfg)
 
 			if oldProvider != nil && oldProvider != nextProvider {
 				if stateful, ok := oldProvider.(providers.StatefulProvider); ok {
@@ -2913,4 +3012,16 @@ func extractProvider(registry *AgentRegistry) (providers.LLMProvider, bool) {
 		return nil, false
 	}
 	return defaultAgent.Provider, true
+}
+
+// withAutonomousTaint gives an autonomous turn that has no taint one that starts at
+// untrusted. Untrusted is what the policy engine saw for such a turn before it had a
+// taint (turnTrust: no holder and no person means untrusted), so attaching the
+// holder for the egress ledger must not raise the trust the engine reads. A turn that
+// already carries a taint (RunProactiveTurn's) is returned unchanged.
+func withAutonomousTaint(ctx context.Context) context.Context {
+	if tools.IsAutonomousOrigin(tools.ToolOrigin(ctx)) && proactive.TaintFrom(ctx) == nil {
+		return proactive.WithTaint(ctx, proactive.NewTaint(proactive.TrustUntrusted))
+	}
+	return ctx
 }

@@ -106,6 +106,13 @@ var (
 	ErrDeadline = errors.New("cognition: deadline exceeded")
 	// ErrQueueFull is returned by Submit when maxQueued jobs already wait.
 	ErrQueueFull = errors.New("cognition: queue full")
+	// ErrQueueWait is the Result error of a job dropped unrun because it waited
+	// longer than its MaxQueueWait. Its Fallback does not run.
+	ErrQueueWait = errors.New("cognition: waited too long for a worker")
+	// ErrYielded is what a job's Run returns when it stood down at a safe point
+	// because ShouldYield said a job it yields to was waiting. It is not a failure:
+	// the work was not done and is for the caller to try again.
+	ErrYielded = errors.New("cognition: yielded to a waiting job")
 )
 
 // Usage is what one job spent.
@@ -133,6 +140,18 @@ type Job struct {
 	// of the Submit ctx and is cancelled by the deadline, by CancelAll, by the
 	// scheduler stopping and by the Submit ctx.
 	Run func(ctx context.Context) (Usage, error)
+	// MaxQueueWait, when positive, bounds how long the job may wait to start. A job
+	// still queued after it is dropped unrun with ErrQueueWait, and the time spent
+	// waiting is not part of Deadline, which starts when Run does. Zero = no bound
+	// (the Submit ctx still ends the wait).
+	MaxQueueWait time.Duration
+	// YieldTo lists turn kinds this job gives way to: while it runs, ShouldYield on
+	// its ctx reports true once a job of one of these kinds is queued. The job
+	// decides where it is safe to stand down (between two model calls, never in the
+	// middle of one); the scheduler never interrupts a running job. Priority is not
+	// consulted: it is how a job at the same priority as the one waiting (the
+	// heartbeat sweep and the composer) lets the waiting one in.
+	YieldTo []proactive.TurnKind
 	// Fallback runs instead of Run when the job is over budget
 	// (ReasonBudgetExhausted) and after Run overran its deadline
 	// (ReasonDeadline), on a fresh short context. It never runs for a job
@@ -167,6 +186,22 @@ type item struct {
 	// stopping scheduler cancel, with a cause.
 	base   context.Context
 	cancel context.CancelCauseFunc
+	// stopWait and endWait end the MaxQueueWait timer; nil without one. Both are
+	// safe to call more than once and from any goroutine.
+	stopWait func() bool
+	endWait  context.CancelFunc
+}
+
+type yieldKey struct{}
+
+// ShouldYield reports whether ctx belongs to a running job that named kinds in
+// YieldTo and a job of one of them is now waiting. The job calls it at a point
+// where it can stand down without losing anything (between two model calls), and
+// returns ErrYielded. It is false for any other ctx, so a caller outside the
+// scheduler pays nothing.
+func ShouldYield(ctx context.Context) bool {
+	f, _ := ctx.Value(yieldKey{}).(func() bool)
+	return f != nil && f()
 }
 
 // Scheduler runs Jobs on MaxConcurrentLLM workers. Construct it with New, start
@@ -249,6 +284,14 @@ func (s *Scheduler) Submit(ctx context.Context, j Job) (<-chan Result, error) {
 	}
 	if s.queued >= maxQueued && j.Priority != PriUser {
 		return nil, ErrQueueFull
+	}
+	if j.MaxQueueWait > 0 {
+		// A wall-time bound on how long the machine may keep the job waiting, which
+		// is a context deadline like every other timeout here. AfterFunc runs once,
+		// on its own goroutine, and takes s.mu: next() takes the item under the same
+		// lock and stops the timer first, so an item is either started or expired.
+		wctx, wcancel := context.WithTimeout(context.Background(), j.MaxQueueWait)
+		it.stopWait, it.endWait = context.AfterFunc(wctx, func() { s.expire(it) }), wcancel
 	}
 	s.queues[j.Priority] = append(s.queues[j.Priority], it)
 	s.queued++
@@ -375,6 +418,7 @@ func (s *Scheduler) next() (it *item, wake <-chan struct{}, stop bool) {
 			}
 			s.queues[p] = slices.Delete(s.queues[p], i, i+1)
 			s.queued--
+			c.releaseWait()
 			if k := c.job.SessionKey; k != "" {
 				s.busy[k] = true
 			}
@@ -434,6 +478,9 @@ func (s *Scheduler) runItem(it *item) Result {
 
 	ctx, cancel := context.WithTimeout(it.base, s.deadline(j))
 	defer cancel()
+	if len(j.YieldTo) > 0 {
+		ctx = context.WithValue(ctx, yieldKey{}, func() bool { return s.waitingKind(it, j.YieldTo) })
+	}
 	start := s.clock.Now()
 	usage, err := safe(func() (Usage, error) { return j.Run(ctx) })
 	if usage.Duration <= 0 {
@@ -505,7 +552,56 @@ func safe(f func() (Usage, error)) (u Usage, err error) {
 	return f()
 }
 
+// releaseWait ends the MaxQueueWait timer of a job that has left the queue.
+func (it *item) releaseWait() {
+	if it.stopWait != nil {
+		it.stopWait()
+		it.endWait()
+	}
+}
+
+// expire drops it unrun if it is still queued. It runs when MaxQueueWait ends.
+func (s *Scheduler) expire(it *item) {
+	s.mu.Lock()
+	found := false
+	for p := range s.queues {
+		if i := slices.Index(s.queues[p], it); i >= 0 {
+			s.queues[p] = slices.Delete(s.queues[p], i, i+1)
+			s.queued--
+			found = true
+			break
+		}
+	}
+	if found {
+		s.broadcastLocked()
+	}
+	s.mu.Unlock()
+	if !found {
+		return
+	}
+	logger.InfoCF("cognition", "job dropped: it waited too long for a worker", map[string]any{
+		"kind": string(it.job.Kind), "priority": it.job.Priority.String(), "max_wait": it.job.MaxQueueWait.String(),
+	})
+	it.finish(Result{Err: fmt.Errorf("%w (%s)", ErrQueueWait, it.job.MaxQueueWait)})
+}
+
+// waitingKind reports whether a job other than self, of one of kinds, is queued
+// and its submitter still waits for it.
+func (s *Scheduler) waitingKind(self *item, kinds []proactive.TurnKind) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p := range s.queues {
+		for _, c := range s.queues[p] {
+			if c != self && slices.Contains(kinds, c.job.Kind) && c.submit.Err() == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (it *item) finish(r Result) {
+	it.releaseWait()
 	it.res <- r // buffered 1, written once
 	close(it.res)
 }

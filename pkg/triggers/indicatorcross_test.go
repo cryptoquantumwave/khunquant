@@ -52,7 +52,7 @@ func TestIndicatorCross_ClosedBarOnly(t *testing.T) {
 		t.Fatalf("the closed bar crossing: %d candidates, want 1", len(cs))
 	}
 	c := cs[0]
-	if c.Title != "BTC/USDT SMA(5) 1h crossed above 105 — now 106.4" {
+	if c.Title != "SMA(5) 1h of BTC/USDT just crossed above your 105 line on OKX — it's at 106.4 now." {
 		t.Fatalf("title = %q", c.Title)
 	}
 	if want := "indicator_cross:okx:BTC/USDT:1h:sma5:above:105"; c.DedupKey != want {
@@ -170,7 +170,7 @@ func TestIndicatorCross_RSIAndEMA(t *testing.T) {
 	ce.add("r", KindIndicatorCross, ModeLive, indParams(IndRSI, 14, DirAbove, 70, ""))
 	ce.add("e", KindIndicatorCross, ModeLive, indParams(IndEMA, 10, DirBelow, 50, ""))
 	cs := ce.bar(rising)
-	if len(cs) != 1 || !strings.Contains(cs[0].Title, "RSI(14) 1h crossed above 70 — now 100") {
+	if len(cs) != 1 || !strings.Contains(cs[0].Title, "RSI(14) 1h of BTC/USDT just crossed above your 70 line on OKX — it's at 100 now.") {
 		t.Fatalf("got %+v", cs)
 	}
 }
@@ -343,11 +343,14 @@ func TestCleanAlertMessage(t *testing.T) {
 			t.Errorf("CleanAlertMessage(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if err := checkDetail(crossDetail(false, "okx", "60000", "61000")); err != nil {
-		t.Fatalf("a maximal detail is refused by the registry check: %v", err)
-	}
-	if err := checkDetail(crossDetail(true, strings.Repeat("p", 64), "60000.12345678", "61000.12345678")); err != nil {
-		t.Fatalf("a maximal Thai detail is refused by the registry check: %v", err)
+	// The longest title an alert can have (a 64-character pair and exchange name, a long
+	// indicator and numbers with every decimal), in both languages, fits the registry's bound.
+	for _, thai := range []bool{false, true} {
+		title := "Standing order: " + crossTitle(thai, "MACD signal 999w of "+strings.Repeat("S", 64), true,
+			strings.Repeat("p", 64), "฿60,000.12345678", "฿61,000.12")
+		if len(title) > MaxTitleBytes {
+			t.Fatalf("thai=%v: a maximal title is %d bytes, the registry's limit is %d", thai, len(title), MaxTitleBytes)
+		}
 	}
 	if err := checkQuote(CleanAlertMessage(long)); err != nil {
 		t.Fatalf("a maximal note is refused by the registry check: %v", err)

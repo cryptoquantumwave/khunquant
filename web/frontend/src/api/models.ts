@@ -17,6 +17,8 @@ export interface ModelInfo {
   max_tokens_field?: string
   request_timeout?: number
   thinking_level?: string
+  context_window?: number
+  max_tokens?: number
   // Meta
   configured: boolean
   is_default: boolean

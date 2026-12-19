@@ -208,7 +208,7 @@ func (v view) SourceState(name string) (SourceView, bool) {
 	}
 	out := SourceView{
 		Name: name, Degraded: st.degraded(), Reason: st.reason,
-		LastEventAt: st.lastEvent, LastErrorAt: st.lastErr, ConsecutiveDegraded: st.consecutive,
+		LastEventAt: st.lastEvent, LastOKAt: st.lastOK, LastErrorAt: st.lastErr, ConsecutiveDegraded: st.consecutive,
 	}
 	for n := range st.failed {
 		out.Failed = append(out.Failed, n)

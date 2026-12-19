@@ -72,7 +72,7 @@ type kindInfo struct {
 // pkg/triggers/keys.go; the gateway tests build a key with each of those functions
 // and check what this table makes of it, and that every registered kind is here.
 var kinds = map[string]kindInfo{
-	"move_vs_vol":          {classMove, subjAsset, 1},        // move_vs_vol:<asset>:<window>:tier<n>
+	"move_vs_vol":          {classMove, subjAsset, 1},        // move_vs_vol:<asset>:<window>:<up|down>:tier<n>
 	"price_cross":          {classLevel, subjAsset, 2},       // price_cross:<provider>:<symbol>:<dir>:<threshold>
 	"indicator_cross":      {classIndicator, subjAsset, 2},   // indicator_cross:<provider>:<symbol>:…
 	"drawdown":             {classDrawdown, subjNone, 0},     // drawdown:portfolio:<ref>:tier<n>

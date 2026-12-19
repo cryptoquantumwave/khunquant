@@ -279,7 +279,7 @@ func TestSweep_TriggerCandidatesNotDuplicated(t *testing.T) {
 
 	// The prompt told the model what was handled.
 	if len(v.prompt) != 1 || !strings.Contains(v.prompt[0], "Already handled") ||
-		!strings.Contains(v.prompt[0], "move_vs_vol:BTC:1h:tier1 (BTC)") || !strings.Contains(v.prompt[0], "drawdown:portfolio:day:tier1") {
+		!strings.Contains(v.prompt[0], "move_vs_vol:BTC:1h:down:tier1 (BTC)") || !strings.Contains(v.prompt[0], "drawdown:portfolio:day:tier1") {
 		t.Fatalf("the model was not told what the triggers handled:\n%v", v.prompt)
 	}
 

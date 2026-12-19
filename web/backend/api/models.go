@@ -64,6 +64,8 @@ type modelResponse struct {
 	MaxTokensField string `json:"max_tokens_field,omitempty"`
 	RequestTimeout int    `json:"request_timeout,omitempty"`
 	ThinkingLevel  string `json:"thinking_level,omitempty"`
+	ContextWindow  int    `json:"context_window,omitempty"`
+	MaxTokens      int    `json:"max_tokens,omitempty"`
 	// Meta
 	Configured bool `json:"configured"`
 	IsDefault  bool `json:"is_default"`
@@ -108,6 +110,8 @@ func (h *Handler) handleListModels(w http.ResponseWriter, r *http.Request) {
 			MaxTokensField: m.MaxTokensField,
 			RequestTimeout: m.RequestTimeout,
 			ThinkingLevel:  m.ThinkingLevel,
+			ContextWindow:  m.ContextWindow,
+			MaxTokens:      m.MaxTokens,
 			Configured:     configured[i],
 			IsDefault:      m.ModelName == defaultModel,
 		})
@@ -224,6 +228,17 @@ func (h *Handler) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		mc.ModelConfig.APIKey = cfg.ModelList[idx].APIKey
 	} else {
 		mc.ModelConfig.APIKey = *config.NewSecureString(mc.APIKey)
+	}
+
+	// Context sizing is optional in the editor: a request that does not carry
+	// the key keeps the stored value. A request that carries it (0 clears) sets it.
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(body, &present)
+	if _, ok := present["context_window"]; !ok {
+		mc.ModelConfig.ContextWindow = cfg.ModelList[idx].ContextWindow
+	}
+	if _, ok := present["max_tokens"]; !ok {
+		mc.ModelConfig.MaxTokens = cfg.ModelList[idx].MaxTokens
 	}
 
 	cfg.ModelList[idx] = mc.ModelConfig

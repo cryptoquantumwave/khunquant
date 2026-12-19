@@ -12,6 +12,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/channels"
+	"github.com/cryptoquantumwave/khunquant/pkg/cognition"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
@@ -81,8 +82,10 @@ func newPipeline(t *testing.T, mode string, comp attention.Composer, deliver fun
 
 func TestEngine_EscalationFailureFallsBackToTemplate(t *testing.T) {
 	failures := map[string]*fakeRunner{
-		"error":              {err: errors.New("provider down")},
-		"timeout":            {err: fmt.Errorf("proactive turn exceeded its deadline: %w", context.DeadlineExceeded)},
+		"error":   {err: errors.New("provider down")},
+		"timeout": {err: fmt.Errorf("proactive turn exceeded its deadline: %w", context.DeadlineExceeded)},
+		// The turn never got the model slot within its bound (a heartbeat sweep held it).
+		"slot wait expired":  {err: fmt.Errorf("proactive turn: %w (1m30s)", cognition.ErrQueueWait)},
 		"contract violation": {res: TurnResult{ContractViolated: true, Decisions: []proactive.Decision{{Kind: proactive.DecideSilent}}}},
 		"silent":             {res: TurnResult{Decisions: []proactive.Decision{{Kind: proactive.DecideSilent}}}},
 	}
@@ -116,7 +119,8 @@ func TestEngine_EscalationAddsProseWhenTheTurnSucceeds(t *testing.T) {
 	c.Severity, c.Compose = proactive.SeverityWarning, proactive.ComposeLLM
 	p.eng.Emitter().Emit(candEvent(c))
 	waitFor(t, "the message", func() bool { return len(p.del.messages()) == 1 })
-	if m := p.del.messages()[0]; m.Title != "title esc" || m.Body != "Funding flipped negative." {
+	// The model leads: its note first, then the code's headline, under it; no separate title.
+	if m := p.del.messages()[0]; m.Title != "" || m.Note != "" || m.Body != "Funding flipped negative.\n\n──────────\n\ntitle esc" {
 		t.Fatalf("message = %+v", m)
 	}
 }

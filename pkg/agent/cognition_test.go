@@ -682,9 +682,9 @@ func TestStoppedScheduler_BudgetedTurnsAreSkippedAndOthersRunInline(t *testing.T
 	}
 }
 
-// The deadline of a proactive turn covers its wait in the queue: behind a busy
-// worker it is given up at its deadline, unrun, and the caller falls back to its
-// template.
+// The deadline of a heartbeat sweep covers its wait in the queue: behind a busy
+// worker it is given up at its deadline, unrun, and the tick is lost, not late.
+// (A compose turn's is different: see TestComposeTurn_NotStarvedBySweep.)
 func TestRunProactiveTurn_DeadlineCoversTheQueueWait(t *testing.T) {
 	holding := newSignal()
 	release := newSignal()
@@ -708,7 +708,7 @@ func TestRunProactiveTurn_DeadlineCoversTheQueueWait(t *testing.T) {
 
 	start := time.Now()
 	_, err := al.RunProactiveTurn(context.Background(), ProactiveTurnRequest{
-		Kind: proactive.TurnProactive, Prompt: "WAITING", Deadline: 150 * time.Millisecond,
+		Kind: proactive.TurnHeartbeatLegacy, Prompt: "WAITING", Deadline: 150 * time.Millisecond,
 	})
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want a deadline error", err)

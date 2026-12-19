@@ -1050,6 +1050,15 @@ type ModelConfig struct {
 	MaxTokensField string `json:"max_tokens_field,omitempty"` // Field name for max tokens (e.g., "max_completion_tokens")
 	RequestTimeout int    `json:"request_timeout,omitempty"`
 	ThinkingLevel  string `json:"thinking_level,omitempty"` // Extended thinking: off|low|medium|high|xhigh|adaptive
+
+	// Context sizing for this model. Zero means "use agents.defaults". A model
+	// whose real window differs from the default (a local 262144-token Gemma, a
+	// 32k Ollama model, a 1M-token Gemini) sets its own here; the agent uses
+	// the entry of the model it runs. ContextWindow is the model's input
+	// window in tokens; MaxTokens is the output limit requested from the
+	// provider, which the agent also reserves out of that window.
+	ContextWindow int `json:"context_window,omitempty"`
+	MaxTokens     int `json:"max_tokens,omitempty"`
 }
 
 // Validate checks if the ModelConfig has all required fields.

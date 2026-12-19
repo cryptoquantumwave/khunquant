@@ -130,7 +130,7 @@ func (m *seahorseContextManager) Compact(ctx context.Context, req *CompactReques
 	// oversized history and overflow again. Mirror the legacy turn-dropping
 	// logic on the live session store.
 	if req.Reason == ContextCompressReasonProactive || req.Reason == ContextCompressReasonRetry {
-		forceCompressSessionHistory(m.al.registry.GetDefaultAgent(), req.SessionKey)
+		trimSessionHistory(m.al.registry.GetDefaultAgent(), req.SessionKey, req.FitHistory, req.HistoryRoom)
 		// Best-effort: keep the seahorse engine roughly in sync for its grep/
 		// expand tools. Non-load-bearing (the loop doesn't read it), so a
 		// failure here must not abort the shrink above.

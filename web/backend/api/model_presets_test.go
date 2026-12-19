@@ -9,7 +9,7 @@ func TestDefaultModelForProvider(t *testing.T) {
 	}{
 		{oauthProviderOpenAI, "openai/gpt-6.1-sol"},
 		{oauthProviderAnthropic, "anthropic/claude-sonnet-5-5"},
-		{oauthProviderGoogleAntigravity, "antigravity/gemini-3.8-flash-medium"},
+		{oauthProviderGoogleAntigravity, "antigravity/gemini-4-hydrogen-medium"},
 		{oauthProviderGoogleGemini, "gemini-code-assist/gemini-2.5-flash"},
 		{"unknown", ""},
 		{"", ""},

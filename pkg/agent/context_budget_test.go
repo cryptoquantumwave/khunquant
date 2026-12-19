@@ -482,8 +482,8 @@ func TestEstimateMessageTokens_LargeArguments(t *testing.T) {
 	}
 
 	tokens := estimateMessageTokens(msg)
-	// 5000+ chars → at least 2000 tokens with the 2.5 char/token heuristic
-	if tokens < 2000 {
+	// 5000+ ASCII chars → at least 1500 tokens at 3.2 chars/token
+	if tokens < 1500 {
 		t.Errorf("large tool call arguments should produce significant token count, got %d", tokens)
 	}
 }

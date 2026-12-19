@@ -418,10 +418,31 @@ func TestSweep_PromptIsDeterministic(t *testing.T) {
 		{Key: "c:1", Kind: "c", Severity: proactive.SeverityWarning, At: t0},
 	}
 	d := bigMove()
-	p1 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), topics, "hb")
-	p2 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), []Topic{topics[2], topics[1], topics[0]}, "hb")
+	p1 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), "", topics, "hb")
+	p2 := BuildPrompt(worldmodel.RenderChanges(d, 20, 3200), "", []Topic{topics[2], topics[1], topics[0]}, "hb")
 	if p1 != p2 {
 		t.Fatalf("order of the topics changed the prompt:\n%s\n---\n%s", p1, p2)
+	}
+}
+
+// A sweep that yielded the model to an alert's note is a skip like a budget one
+// (the mark stays, no failure), but it says so: the summary must not claim that
+// the budget is spent.
+func TestSweep_YieldIsASkipWithItsOwnSummary(t *testing.T) {
+	r := newRig(bigMove())
+	r.turn.errs = []error{fmt.Errorf("proactive turn: %w: %w", proactive.ErrTurnSkipped, proactive.ErrTurnYielded)}
+	res := r.run.Run(context.Background(), "p")
+	if res.Outcome != ResultSkipped || res.Err != nil {
+		t.Fatalf("result = %+v, want a skip without an error", res)
+	}
+	if strings.Contains(res.Summary, "budget") || !strings.Contains(res.Summary, "yielded") || !strings.Contains(res.Summary, "mark stayed") {
+		t.Fatalf("summary = %q", res.Summary)
+	}
+	if len(r.world.sets) != 0 {
+		t.Fatalf("a yielded sweep moved the mark: %v", r.world.sets)
+	}
+	if st := r.state.Stats(); st.TurnFailures != 0 || st.RangesAbandoned != 0 {
+		t.Fatalf("stats = %+v, want no failures", st)
 	}
 }
 

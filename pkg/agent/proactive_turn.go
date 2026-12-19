@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/cryptoquantumwave/khunquant/pkg/randsrc"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,10 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 )
 
+// proactiveQueueWait is how long a compose turn waits for the model slot. It is a
+// variable only so that tests need not wait it out.
+var proactiveQueueWait = proactive.ComposeQueueWait
+
 // proactiveContract is the standing instruction of a proactive turn: what the
 // turn is for and how it must answer. It opens the turn's user message.
 //
@@ -29,7 +34,7 @@ var proactiveContract string
 
 const (
 	// DefaultProactiveDeadline bounds a proactive turn that does not set its own.
-	DefaultProactiveDeadline = 60 * time.Second
+	DefaultProactiveDeadline = proactive.DefaultTurnDeadline
 
 	// proactiveHistoryKeep is how many messages of the proactive session are
 	// kept between turns. A turn never reads them (NoHistory); they exist so a
@@ -45,6 +50,12 @@ const (
 	// last active chat.
 	proactiveFallbackChannel = "system"
 	proactiveFallbackChatID  = "proactive"
+
+	// sweepMaxIterations is how many model calls a sweep turn may make. A silent sweep
+	// needs one; a material one a few lookups and its decisions. A model that loops is
+	// ended here, with the failure a turn without a decision always had, instead of
+	// at the agent's 30 calls.
+	sweepMaxIterations = 6
 
 	// Bounds on the candidate list rendered into the prompt. Candidate text can
 	// come from outside the process, so every field and the list are capped.
@@ -68,8 +79,10 @@ type ProactiveTurnRequest struct {
 	Candidates []proactive.Candidate
 	// ForcedSkills are skills carried in full in the light prompt.
 	ForcedSkills []string
-	// Deadline bounds the whole turn, including waiting for its session; zero
-	// means DefaultProactiveDeadline.
+	// Deadline bounds the whole turn, including (for every kind but TurnProactive)
+	// its wait for the model; a TurnProactive turn's Deadline starts when it does
+	// and its wait is bounded apart (see RunProactiveTurn). Zero means
+	// DefaultProactiveDeadline.
 	Deadline time.Duration
 	// Model is the model tier the turn runs on. The zero value is the normal
 	// model; proactive.ModelTierLight runs it on the agent's light model when it
@@ -96,6 +109,15 @@ type ProactiveTurnRequest struct {
 	// next turn that does show it still sees the changes since ITS last look. The
 	// default (false) is every other turn exactly as before.
 	CallerSuppliesChanges bool
+	// Sweep marks the turn of a heartbeat sweep (TurnHeartbeatLegacy only; ignored for
+	// any other kind). The sweep's prompt carries the changes and a portfolio summary
+	// that code wrote, so the turn is built to judge them, not to scan: a lean system
+	// prompt (BuildOptions.Lean), the sweep's own default tool subset (sweepTools),
+	// at most sweepMaxIterations model calls, and no model call after a silent
+	// decision. The ceiling, the kind, the decisions and their handling are those of
+	// every heartbeat turn. The default (false) is the governed heartbeat exactly as
+	// before.
+	Sweep bool
 	// DeliverNow says attention decided to deliver the candidates' message now (the
 	// composer runs only for a message that is about to be delivered), so quiet
 	// hours were respected upstream. A turn without it can never call propose_order.
@@ -195,11 +217,26 @@ func (al *AgentLoop) RunProactiveTurn(
 	if agent := al.GetRegistry().GetDefaultAgent(); agent != nil {
 		spec.Session = sessionKeyAgentPrefix + agent.ID + ":proactive"
 	}
-	// The deadline bounds the whole turn, as it always did, so it starts here and
-	// covers the wait in the queue: a caller whose job has waited it out stops
-	// waiting (the job is dropped unrun) and sends its template.
-	waitCtx, cancel := context.WithTimeout(ctx, deadline)
-	defer cancel()
+	waitCtx := ctx
+	if req.Kind == proactive.TurnProactive {
+		// A compose turn writes the model's note on an alert that attention already
+		// decided to deliver. On a one-slot model it can queue behind a heartbeat
+		// sweep that runs for minutes, so its own deadline must not include that
+		// wait: the wait is bounded on its own (proactiveQueueWait) and the
+		// deadline starts when the turn does. The caller's ctx still bounds the two
+		// together (the outbox's composeTimeout = proactive.ComposeTotal), which is
+		// what keeps the delivery inside the decision's lease. A turn that waits
+		// out its bound is dropped unrun and its caller sends the template.
+		spec.MaxQueueWait = proactiveQueueWait
+	} else {
+		// The sweep's deadline bounds the whole turn, as it always did, so it starts
+		// here and covers the wait in the queue. It gives way to a compose turn at
+		// the next boundary between two model calls (see runLLMIteration).
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, deadline)
+		defer cancel()
+		spec.YieldTo = []proactive.TurnKind{proactive.TurnProactive}
+	}
 	var box turnBox[ProactiveTurnResult]
 	err, scheduled := al.submitTurn(waitCtx, spec, func(jctx context.Context) error {
 		res, runErr := al.runProactiveTurn(jctx, req)
@@ -212,7 +249,14 @@ func (al *AgentLoop) RunProactiveTurn(
 	if err != nil { // skipped, cancelled or dropped before it ran: say so
 		err = fmt.Errorf("proactive turn: %w", err)
 	}
-	return box.outcome(err)
+	res, err := box.outcome(err)
+	if errors.Is(err, cognition.ErrYielded) {
+		// It stood down for a compose turn without deciding anything. Like a turn the
+		// budget skipped, this is not a failure: the sweep keeps its mark and looks at
+		// the same changes on its next tick.
+		err = fmt.Errorf("%w: %w", proactive.ErrTurnSkipped, proactive.ErrTurnYielded)
+	}
+	return res, err
 }
 
 // runProactiveTurn is RunProactiveTurn's turn, with or without a scheduler.
@@ -301,7 +345,12 @@ func (al *AgentLoop) runProactiveTurn(
 	// The tools of the turn: its subset, narrowed further by the ceiling at
 	// definition and execution time. The skills listing is only worth its bytes
 	// when the turn can load a skill, so it follows load_skill.
-	subset := proactiveToolFilter(req.Kind, req.Tools)
+	sweep := req.Sweep && req.Kind == proactive.TurnHeartbeatLegacy
+	requested := req.Tools
+	if sweep {
+		requested = sweepToolNames(req.Tools)
+	}
+	subset := proactiveToolFilter(req.Kind, requested)
 	offerSkills := false
 	if subset == nil || subset(tools.NameLoadSkill) {
 		_, offerSkills = agent.Tools.Get(tools.NameLoadSkill)
@@ -318,6 +367,27 @@ func (al *AgentLoop) runProactiveTurn(
 
 	report := &turnReport{}
 	sessionKey := sessionKeyAgentPrefix + agent.ID + ":proactive"
+
+	var endTurnWhen func() bool
+	maxIterations := 0
+	// A candidate-driven (compose) turn writes one note on a message attention has
+	// already decided to deliver: its answer is the decision, so it too has the lean
+	// prompt and ends when the decision is recorded (see composeDecided).
+	compose := req.Kind == proactive.TurnProactive && !composeTurnLegacy
+	if compose && len(req.Candidates) > 0 {
+		endTurnWhen = func() bool { return composeDecided(collector.Decisions(), req.Candidates) }
+	}
+	if sweep {
+		maxIterations = sweepMaxIterations
+		// A silent decision is the whole answer ("nothing is material"): the turn ends
+		// when it is recorded. A decision to tell the owner does not end it, because a
+		// model that calls one tool a step has more topics to declare.
+		endTurnWhen = func() bool {
+			return slices.ContainsFunc(collector.Decisions(), func(d proactive.Decision) bool {
+				return d.Kind == proactive.DecideSilent
+			})
+		}
+	}
 
 	final, err := al.runAgentLoop(ctx, agent, processOptions{
 		SessionKey:           sessionKey,
@@ -338,6 +408,9 @@ func (al *AgentLoop) runProactiveTurn(
 		NoOutbound:           true,
 		Report:               report,
 		NoBackgroundSections: req.CallerSuppliesChanges,
+		LeanPrompt:           sweep || compose,
+		MaxIterations:        maxIterations,
+		EndTurnWhen:          endTurnWhen,
 	})
 
 	res.InputTokens, res.OutputTokens, res.Model = report.snapshot()
@@ -355,6 +428,15 @@ func (al *AgentLoop) runProactiveTurn(
 	}
 
 	res.FinalText = final
+	if len(collector.Decisions()) == 0 {
+		// Free text that is a model's own markup is not a notice. The loop already
+		// fails such a reply; this is the second lock on the same door.
+		if tok := proactive.MarkupToken(final); tok != "" {
+			logger.WarnCF("agent", "Proactive turn ended in chat-template markup; nothing to deliver",
+				map[string]any{"token": tok, "text_len": len(final)})
+			return res, fmt.Errorf("proactive turn: %w", errMalformedModelOutput)
+		}
+	}
 	res.Decisions, res.ContractViolated = settleDecisions(collector, final)
 	if res.Decisions == nil {
 		// Out of iterations with nothing declared: no decision to act on.
@@ -377,6 +459,36 @@ func (al *AgentLoop) runProactiveTurn(
 		"model":             res.Model,
 	})
 	return res, nil
+}
+
+// composeTurnLegacy turns off what makes a compose turn cheap (the lean system prompt
+// and the end on its decision) so that a test can measure the turn as it was. Nothing
+// in production sets it.
+var composeTurnLegacy = false
+
+// composeDecided reports whether the decisions recorded so far answer a compose turn:
+// a silent decision (nothing to add), or notify, ask and propose decisions that
+// together cover every candidate (one that cites none covers all of them, as the
+// severity cap reads it). Until then the model may still be declaring the rest.
+func composeDecided(decisions []proactive.Decision, cands []proactive.Candidate) bool {
+	covered := map[string]bool{}
+	for _, d := range decisions {
+		switch {
+		case d.Kind == proactive.DecideSilent:
+			return true
+		case len(d.CandidateIDs) == 0:
+			return true
+		}
+		for _, id := range d.CandidateIDs {
+			covered[id] = true
+		}
+	}
+	for _, c := range cands {
+		if !covered[c.ID] {
+			return false
+		}
+	}
+	return len(decisions) > 0
 }
 
 // trimProactiveSession keeps the last proactiveHistoryKeep messages of the

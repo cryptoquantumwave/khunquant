@@ -384,7 +384,7 @@ func ConvertProvidersToModelList(cfg *Config) []ModelConfig {
 				}
 				return ModelConfig{
 					ModelName:  "antigravity",
-					Model:      "antigravity/gemini-2.0-flash",
+					Model:      DefaultAntigravityModel,
 					APIKey:     *NewSecureString(p.Antigravity.APIKey),
 					AuthMethod: p.Antigravity.AuthMethod,
 				}, true

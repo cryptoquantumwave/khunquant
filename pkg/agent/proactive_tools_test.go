@@ -328,6 +328,9 @@ func TestProactiveTools_SkillsIndexFollowsLoadSkill(t *testing.T) {
 		prov := script(respondResponse(silentDecision))
 		al, _ := defaultWorkspaceLoop(t, prov)
 		req := proactiveReq()
+		// A heartbeat turn: a candidate-driven turn has the lean prompt, which has no
+		// skills index at all (see TestComposeTurn_LeanPromptContents).
+		req.Kind = proactive.TurnHeartbeatLegacy
 		req.Tools = list
 		mustRun(t, al, req)
 		prov.mu.Lock()

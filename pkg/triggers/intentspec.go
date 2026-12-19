@@ -50,9 +50,9 @@ func (r intentRef) shape(kind, symbol string, thai bool, c proactive.Candidate) 
 	}
 	if r.order {
 		if thai {
-			c.Title = "คำสั่งประจำ: " + c.Title
+			c.Title = clipTitle("คำสั่งประจำ: " + c.Title)
 		} else {
-			c.Title = "Standing order: " + c.Title
+			c.Title = clipTitle("Standing order: " + c.Title)
 		}
 	}
 	return c

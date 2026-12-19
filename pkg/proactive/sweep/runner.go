@@ -80,6 +80,11 @@ type Config struct {
 	// Deliver submits the decisions that remain after the filter, and returns a
 	// one-line summary for the log.
 	Deliver func(ctx context.Context, kept []proactive.Decision, o Outcome) string
+	// Portfolio gives the latest complete portfolio snapshot of the world model, for
+	// the summary in the prompt (RenderPortfolio). Optional: without it, or while
+	// there is no snapshot, the prompt has no summary. *worldmodel.Store's
+	// View().Portfolio satisfies it.
+	Portfolio func() (worldmodel.PortfolioView, bool)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
@@ -281,7 +286,13 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 	if diff.Truncated && !strings.Contains(changes, lostMarker) {
 		changes += "## Changes since your last look\n(" + lostMarker + "; none of the ones that remain is worth listing)\n"
 	}
-	prompt := BuildPrompt(changes, topics, heartbeatPrompt)
+	portfolio := ""
+	if r.cfg.Portfolio != nil {
+		if pv, ok := r.cfg.Portfolio(); ok {
+			portfolio = RenderPortfolio(pv, r.cfg.Now())
+		}
+	}
+	prompt := BuildPrompt(changes, portfolio, topics, heartbeatPrompt)
 	st.modelCalls.Add(1)
 	counts["handled_topics"] = len(topics)
 	logger.InfoCF("heartbeat", "heartbeat: asking the model about the changes", counts)
@@ -305,6 +316,11 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 			// The budget is spent, not the turn broken: the mark stays and the failure
 			// count is untouched, so these changes are looked at once the budget is back
 			// instead of being abandoned after MaxFailures ticks.
+			if errors.Is(err, proactive.ErrTurnYielded) {
+				// Not the budget: a compose turn (an alert's note) needed the model and
+				// the sweep stood down between two calls. Same outcome, the mark stays.
+				return Result{Outcome: ResultSkipped, Summary: "yielded the model to an alert note; the mark stayed"}
+			}
 			return Result{Outcome: ResultSkipped, Summary: "skipped: the cognition budget is spent; the mark stayed"}
 		}
 		st.turnFailures.Add(1)

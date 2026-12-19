@@ -14,9 +14,12 @@
 //  3. diff: what changed since the sweep's own mark, less what is below the noise
 //     floor (Material). With nothing material there is no model call, and one INFO
 //     line says so;
-//  4. ask: the model is given the changes, the topics the triggers already decided
-//     (as advice) and the owner's HEARTBEAT.md, and answers with respond_proactive
-//     decisions. A decision that repeats a topic a trigger decided is dropped in
+//  4. ask: the model is given the changes, a summary of the portfolio from the latest
+//     snapshot (RenderPortfolio: every figure written by code, so that the common
+//     sweep needs no tool call), the topics the triggers already decided (as advice),
+//     how to judge, and the owner's own heartbeat tasks (the untouched default
+//     template's portfolio scan is left out; an owner-edited file is kept whole), and
+//     answers with respond_proactive decisions. A decision that repeats a topic a trigger decided is dropped in
 //     code (Filter), whatever the model did with the advice; the rest go to
 //     attention, which is the only way anything reaches the owner;
 //  5. mark: only after the decisions were handed over does the mark move. A failed

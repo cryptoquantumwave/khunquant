@@ -32,7 +32,7 @@ import (
 
 var (
 	reHeading    = regexp.MustCompile(`^#{1,6}\s+(.+)$`)
-	reBlockquote = regexp.MustCompile(`^>\s*(.*)$`)
+	reQuoteLine  = regexp.MustCompile(`^[ \t]{0,3}>[ \t]?(.*)$`)
 	reLink       = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 	reBoldStar   = regexp.MustCompile(`\*\*(.+?)\*\*`)
 	reBoldUnder  = regexp.MustCompile(`__(.+?)__`)
@@ -1063,12 +1063,17 @@ func markdownToTelegramHTML(text string) string {
 	codeBlocks := extractCodeBlocks(text)
 	text = codeBlocks.text
 
+	// Quoted lines ("> text", the form attention gives text that came from outside, such
+	// as an alert's note or a news summary) become a blockquote whose content is only
+	// HTML-escaped. They leave the text here, before any markdown pass, so that a quote
+	// cannot make a bold run, a link or a code span out of what it says.
+	quotes := extractBlockquotes(text)
+	text = quotes.text
+
 	inlineCodes := extractInlineCodes(text)
 	text = inlineCodes.text
 
 	text = reHeading.ReplaceAllString(text, "$1")
-
-	text = reBlockquote.ReplaceAllString(text, "$1")
 
 	// Extract markdown links and raw URLs to placeholders BEFORE markdown
 	// processing so bold/italic regexes cannot corrupt URL characters (e.g.
@@ -1097,6 +1102,12 @@ func markdownToTelegramHTML(text string) string {
 	text = reStrike.ReplaceAllString(text, "<s>$1</s>")
 
 	text = reListItem.ReplaceAllString(text, "• ")
+
+	// Before the code placeholders: a quote that held a code block's placeholder gets it
+	// back as code like any other text.
+	for i, q := range quotes.quotes {
+		text = strings.ReplaceAll(text, fmt.Sprintf("\x00BQ%d\x00", i), "<blockquote>"+escapeHTML(q)+"</blockquote>")
+	}
 
 	for i, lnk := range links.links {
 		label := escapeHTML(lnk[0])
@@ -1151,6 +1162,38 @@ func extractCodeBlocks(text string) codeBlockMatch {
 	})
 
 	return codeBlockMatch{text: text, codes: codes}
+}
+
+type blockquoteMatch struct {
+	text   string
+	quotes []string
+}
+
+// extractBlockquotes replaces each run of consecutive "> " lines with a placeholder line
+// and keeps the lines' text, without the marker, joined by newlines.
+func extractBlockquotes(text string) blockquoteMatch {
+	if !strings.Contains(text, ">") {
+		return blockquoteMatch{text: text}
+	}
+	var out, run, quotes []string
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		out = append(out, fmt.Sprintf("\x00BQ%d\x00", len(quotes)))
+		quotes = append(quotes, strings.Join(run, "\n"))
+		run = nil
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if m := reQuoteLine.FindStringSubmatch(line); m != nil {
+			run = append(run, m[1])
+			continue
+		}
+		flush()
+		out = append(out, line)
+	}
+	flush()
+	return blockquoteMatch{text: strings.Join(out, "\n"), quotes: quotes}
 }
 
 type inlineCodeMatch struct {

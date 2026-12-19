@@ -46,15 +46,15 @@ export interface DeltaNeutralMonitorSnapshot {
   funding_apy_pct: number
   earn_apy_pct: number
   combined_apy_pct: number
-  funding_apy_90d_pct: number
-  funding_apy_180d_pct: number
-  funding_apy_365d_pct: number
+  funding_apy_90d_pct: number | null
+  funding_apy_180d_pct: number | null
+  funding_apy_365d_pct: number | null
   earn_apy_90d_pct: number
   earn_apy_180d_pct: number
   earn_apy_365d_pct: number
-  combined_apy_90d_pct: number
-  combined_apy_180d_pct: number
-  combined_apy_365d_pct: number
+  combined_apy_90d_pct: number | null
+  combined_apy_180d_pct: number | null
+  combined_apy_365d_pct: number | null
   estimated_next_funding_usdt: number
   funding_state: string
   delta_drift_pct: number

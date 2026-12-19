@@ -280,11 +280,11 @@ func TestTimeAt_FiresForItsOwnTimerOnly(t *testing.T) {
 		t.Fatalf("got %d candidates", len(cs))
 	}
 	c := cs[0]
-	if c.Title != "Reminder" || c.Severity != proactive.SeverityNotice || c.Compose != proactive.ComposeTemplate {
-		t.Fatalf("candidate = %+v", c)
+	if c.Title != "Here's your reminder, set for 16 Oct 09:00 +07." || c.Severity != proactive.SeverityNotice || c.Compose != proactive.ComposeTemplate {
+		t.Fatalf("candidate = %+v: the due time is shown in the owner's zone", c)
 	}
-	if c.Detail != "Due 2026-10-16 09:00 +07" {
-		t.Fatalf("Detail = %q: the due time is shown in the owner's zone", c.Detail)
+	if c.Detail != "" {
+		t.Fatalf("Detail = %q: the reminder's words are the Quote", c.Detail)
 	}
 	if c.Quote != intentMarker || !c.OwnerRequested {
 		t.Fatalf("Quote = %q, OwnerRequested = %v", c.Quote, c.OwnerRequested)
@@ -344,7 +344,7 @@ func TestTimeAt_MissedIsOneNoticeAndDoesNotCount(t *testing.T) {
 	due := time.Date(2026, 10, 16, 2, 0, 0, 0, time.UTC)
 	te.addTimeAt("01HMISS", IntentOrigin("01HMISS"), TimeAtParams{AtMS: due.UnixMilli(), Zone: "Asia/Bangkok", Budget: 1, Message: intentMarker})
 	cs := te.fire(perception.TimerDue{ID: "01HMISS", Due: due, Late: true, Missed: true})
-	if len(cs) != 1 || cs[0].Title != "Reminder missed" || !strings.Contains(cs[0].Detail, "2026-10-16 09:00") {
+	if len(cs) != 1 || cs[0].Title != "I missed your reminder for 16 Oct 09:00 +07 — I wasn't running at that time." {
 		t.Fatalf("candidates = %+v", cs)
 	}
 	if !IsTimeAtMissedKey(cs[0].DedupKey) || IsTimeAtMissedKey(TimeAtKey("01HMISS", due.UnixMilli())) {
@@ -360,7 +360,7 @@ func TestTimeAt_ThaiAndParams(t *testing.T) {
 	te.lang = "th"
 	due := time.Date(2026, 10, 16, 2, 0, 0, 0, time.UTC)
 	te.addTimeAt("01HTH", IntentOrigin("01HTH"), TimeAtParams{AtMS: due.UnixMilli(), Zone: "Asia/Bangkok", Budget: 1})
-	if cs := te.fire(perception.TimerDue{ID: "01HTH", Due: due}); len(cs) != 1 || cs[0].Title != "เตือนความจำ" {
+	if cs := te.fire(perception.TimerDue{ID: "01HTH", Due: due}); len(cs) != 1 || cs[0].Title != "ถึงเวลาเตือนความจำของคุณแล้วครับ (ตั้งไว้ 16 ต.ค. 09:00 น. +07)" {
 		t.Fatalf("candidates = %+v", cs)
 	}
 	for name, p := range map[string]TimeAtParams{

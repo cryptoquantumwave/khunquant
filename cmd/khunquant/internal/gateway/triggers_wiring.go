@@ -21,9 +21,10 @@ import (
 // kind: kept, listed and skipped. Production never reassigns it.
 var triggerFactories = func(d assemblyDeps) map[string]triggers.Factory {
 	f := alertTriggerFactories(d)
-	f[triggers.KindExternal] = triggers.ExternalFactory
-	f[triggers.KindNewsRelevant] = triggers.NewsRelevantFactory
-	f[triggers.KindTimeAt] = triggers.TimeAtFactory(triggers.CrossConfig{Language: ownerLanguage(d)})
+	words := triggers.CrossConfig{Language: ownerLanguage(d)}
+	f[triggers.KindExternal] = triggers.ExternalFactoryFor(words)
+	f[triggers.KindNewsRelevant] = triggers.NewsRelevantFactoryFor(words)
+	f[triggers.KindTimeAt] = triggers.TimeAtFactory(words)
 	f[triggers.KindDCADue] = dcaDueFactory(d)
 	f[triggers.KindDNHealth] = dnHealthFactory(d)
 	f[triggers.KindGoalDiscrepancy] = goalDiscrepancyFactory(d)
@@ -148,6 +149,8 @@ func (rt *perceptionRuntime) attachTriggers(d *assemblyDeps, opts *engine.Option
 	cfg := d.Cfg
 	ctx, cancel := context.WithTimeout(context.Background(), triggerBuildTimeout)
 	defer cancel()
+	late := &lateDemands{}
+	d.lateDemands = late
 	reg, err := triggers.NewRegistry(ctx, db,
 		// Read on every evaluation and every poll of the demands.
 		func() string { return cfg.Proactive.Effective().TriggersMode },
@@ -158,6 +161,7 @@ func (rt *perceptionRuntime) attachTriggers(d *assemblyDeps, opts *engine.Option
 		return
 	}
 	rt.triggers = reg
+	late.set(reg)
 	rt.portfolioStats = d.Shared.portfolioShared()
 	have := triggerFactories(*d)
 	if have[triggers.KindExternal] != nil {

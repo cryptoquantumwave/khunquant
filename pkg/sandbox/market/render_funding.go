@@ -104,6 +104,12 @@ func (b *Book) okxFundingRate(q url.Values) (int, []byte, bool) {
 		})
 	}
 	if len(rows) == 0 {
+		// A request for every swap while the book models none (or all are delisted) is answered
+		// here, not declined: the shipped batch fixture (the developer sandbox's delta-neutral
+		// scan reads it) holds recorded BTC/ETH rows that the lab must never present as its own.
+		if q.Get("instId") == "ANY" {
+			return reply(404, map[string]string{"error": "sandbox: no fixture configured for GET /api/v5/public/funding-rate (venue=okx): the market book models no swap"})
+		}
 		return 0, nil, false
 	}
 	return okxReply(rows)

@@ -2,6 +2,9 @@ name: PR
 
 on:
   pull_request: { }
+  # The merge queue tests each queued PR on a temporary gh-readonly-queue/main/* branch
+  # and waits for the required checks there; without this trigger they never report.
+  merge_group: { }
   # Also on every push to main: a PR can be merged before its checks finish (#180 and #182
   # were), so main itself is tested after each merge.
   push:

@@ -29,6 +29,12 @@ type FixtureEntry struct {
 	// in the request with exact matching values. Unlisted query parameters are ignored.
 	Query map[string]string `json:"query,omitempty"`
 
+	// QueryAbsent lists query keys that must NOT be present in the request. It lets a
+	// batch route ("every symbol") be a fixture without also answering a per-symbol request
+	// for a symbol that has no fixture of its own: the matcher otherwise lets a fixture
+	// ignore any key it does not name. Each entry counts as one constraint for specificity.
+	QueryAbsent []string `json:"query_absent,omitempty"`
+
 	// Response is the mocked HTTP response.
 	Response Response `json:"response"`
 }

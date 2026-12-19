@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
@@ -45,7 +46,27 @@ const (
 
 type moveState struct {
 	A map[string]moveAsset   `json:"a,omitempty"`
+	// L is the escalate-only ledger, one entry per asset and direction ("u:BTC",
+	// "d:BTC"). A rise and a fall are different events: a tier-4 rise must not hide a
+	// tier-4 crash. An entry written before directions existed has the bare asset as its
+	// key; it is dropped on load (see Evaluate).
 	L map[string]ledgerEntry `json:"l,omitempty"`
+}
+
+// moveDirection is "up" or "down", the direction of a return.
+func moveDirection(ret float64) string {
+	if ret < 0 {
+		return "down"
+	}
+	return "up"
+}
+
+// ledgerKey is the ledger key of an asset's moves in a direction.
+func ledgerKey(asset, dir string) string {
+	if dir == "down" {
+		return "d:" + asset
+	}
+	return "u:" + asset
 }
 
 // moveAsset is one tracked holding: its class and its price samples, [unix minutes,
@@ -268,7 +289,9 @@ func (t *moveVsVol) oneHourTol() time.Duration {
 // Per asset the larger of the 1-hour and 24-hour tiers is judged, escalate-only inside
 // 24 hours. A protective Critical is a template message, for a move of
 // protective_move_pct or more in a holding of protective_weight_pct or more of the
-// portfolio.
+// portfolio. The holding's weight is the larger of its weight now and its weight before
+// the move (see weightBeforeMove): a crash shrinks the holding, so judging it on its
+// post-move size would make the biggest crashes the least protective.
 func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Diff, st *State) ([]proactive.Candidate, error) {
 	pf, ok := t.cfg.snapshotOf(v, d)
 	if !ok {
@@ -284,6 +307,15 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 	}
 	if s.L == nil {
 		s.L = map[string]ledgerEntry{}
+	}
+	// A ledger entry of the old shape (no direction) says a tier was said, not which way
+	// the price went, so it cannot tell whether a new move repeats it. It is forgotten:
+	// the worst case is one message that was already said, said once more after an
+	// upgrade, whereas keeping it could silence a crash for a day.
+	for k := range s.L {
+		if !strings.HasPrefix(k, "u:") && !strings.HasPrefix(k, "d:") {
+			delete(s.L, k)
+		}
 	}
 	prevRaw := string(st.Raw)
 	at := pf.At
@@ -311,16 +343,21 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 			continue
 		}
 		weight := h.value / pf.TotalUSD
-		protective := hit.tier >= 3 && math.Abs(hit.ret)*100 >= t.p.ProtectiveMovePct && weight*100 >= t.p.ProtectiveWeightPct
+		before := weightBeforeMove(h.value, hit.ret, pf.TotalUSD)
+		// A holding is judged on the larger of its size before the move and now: a crash
+		// shrinks the holding, so its weight after the move understates what was at stake.
+		judged := math.Max(weight, before)
+		protective := hit.tier >= 3 && math.Abs(hit.ret)*100 >= t.p.ProtectiveMovePct && judged*100 >= t.p.ProtectiveWeightPct
 		rank := hit.tier
 		if protective {
 			rank = moveProtectiveRank
 		}
-		if hit.tier == 0 || !s.L[h.name].escalates(rank, at, moveWindow) {
+		lk := ledgerKey(h.name, moveDirection(hit.ret))
+		if hit.tier == 0 || !s.L[lk].escalates(rank, at, moveWindow) {
 			continue
 		}
-		s.L[h.name] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
-		out = append(out, t.candidate(h, hit, price, weight, protective, MinInputTrust(d, pf.Trust), v.Now()))
+		s.L[lk] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
+		out = append(out, t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now()))
 		stats.MoveFired.Add(1)
 	}
 	for k := range s.A {
@@ -377,36 +414,85 @@ func (t *moveVsVol) best(a *moveAsset, at time.Time, price float64, class string
 	return best, found
 }
 
-func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, protective bool, trust proactive.Trust, at time.Time) proactive.Candidate {
-	thai := t.cfg.isThai()
-	sign := "+"
-	if hit.ret < 0 {
-		sign = "-"
+// weightBeforeMove is the holding's share of the portfolio at the reference price of the
+// hit, the rest of the portfolio being as it is now: its value then is value/(1+ret) and
+// the total then is total - value + that. It returns 0 when the return makes no sense
+// (1+ret <= 0, not finite) or the totals do not, so the caller falls back to the current
+// weight.
+func weightBeforeMove(value, ret, total float64) float64 {
+	r := 1 + ret
+	if !finite(ret) || !finite(value) || !finite(total) || r <= 0 {
+		return 0
 	}
-	mv := sign + pct1(math.Abs(hit.ret)*100)
+	pre := value / r
+	tot := total - value + pre
+	if !finite(pre) || !finite(tot) || tot <= 0 {
+		return 0
+	}
+	return pre / tot
+}
+
+func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before float64, protective bool, trust proactive.Trust, at time.Time) proactive.Candidate {
+	thai := t.cfg.isThai()
+	fell := hit.ret < 0
+	judged := math.Max(weight, before)
+	// The title shows the weight now; when the holding was larger before the move (a fall)
+	// it shows that too, so a crash in a 19% holding does not read as a 9.5% one.
+	showBefore := before*100 >= weight*100+0.05
 	asset := cleanKeyToken(h.name)
+	// The tier chooses a word, never a number.
+	sharp := hit.tier >= 2
+	mag := pctText(math.Abs(hit.ret) * 100)
+	over := windowText(thai, hit.window)
+	span := say(thai, "from "+fmtMoney(hit.refP)+" to "+moneyUSD(price)+".", "จาก "+fmtMoney(hit.refP)+" เป็น "+moneyUSD(price))
+	if thai && fell {
+		span = "จาก " + fmtMoney(hit.refP) + " เหลือ " + moneyUSD(price)
+	}
 	var title string
-	if thai {
-		title = asset + " เคลื่อนไหว " + mv + " ใน " + hit.window + " (น้ำหนักในพอร์ต " + pct1(weight*100) + ")"
-	} else {
-		title = asset + " moved " + mv + " in " + hit.window + " (" + pct1(weight*100) + " of the portfolio)"
+	switch {
+	case thai && fell && sharp:
+		title = asset + " ร่วงแรง " + mag + " " + over + "ครับ " + span
+	case thai && fell:
+		title = asset + " ลดลง " + mag + " " + over + "ครับ " + span
+	case thai && sharp:
+		title = asset + " พุ่งขึ้นแรง " + mag + " " + over + "ครับ " + span
+	case thai:
+		title = asset + " เพิ่มขึ้น " + mag + " " + over + "ครับ " + span
+	case fell && sharp:
+		title = asset + " fell sharply, down " + mag + " " + over + ", " + span
+	case fell:
+		title = asset + " fell " + mag + " " + over + ", " + span
+	case sharp:
+		title = asset + " rose sharply, up " + mag + " " + over + ", " + span
+	default:
+		title = asset + " rose " + mag + " " + over + ", " + span
+	}
+	var lines []string
+	switch {
+	case thai && showBefore:
+		lines = append(lines, "ก่อนเคลื่อนไหวคิดเป็น "+pctText(before*100)+" ของพอร์ต ตอนนี้ "+pctText(weight*100)+" (มูลค่า "+moneyUSD(h.value)+") ครับ")
+	case thai:
+		lines = append(lines, "คิดเป็น "+pctText(weight*100)+" ของพอร์ต (มูลค่า "+moneyUSD(h.value)+") ครับ")
+	case showBefore:
+		lines = append(lines, "It was "+pctText(before*100)+" of your portfolio before the move and is "+pctText(weight*100)+" now ("+moneyUSD(h.value)+").")
+	default:
+		lines = append(lines, "It's "+pctText(weight*100)+" of your portfolio ("+moneyUSD(h.value)+").")
 	}
 	if hit.sigmaW > 0 {
-		mult := math.Abs(hit.ret) / hit.sigmaW
-		if finite(mult) {
-			title += " · " + fmtNumber(math.Round(mult*10)/10) + "σ"
+		if mult := math.Abs(hit.ret) / hit.sigmaW; finite(mult) {
+			lines = append(lines, say(thai,
+				"That's about "+fmtFixed(math.Round(mult*10)/10, 1)+" times its usual swing over that time.",
+				"ประมาณ "+fmtFixed(math.Round(mult*10)/10, 1)+" เท่าของการแกว่งตัวปกติในช่วงเวลานั้นครับ"))
 		}
 	}
-	detail := "Was " + fmtNumber(hit.refP) + " → now " + fmtNumber(price) + " USD over " + hit.window +
-		" · value " + usd(h.value) + " · tier " + strconv.Itoa(hit.tier)
-	if thai {
-		detail = "จาก " + fmtNumber(hit.refP) + " → ตอนนี้ " + fmtNumber(price) + " USD ใน " + hit.window +
-			" · มูลค่า " + usd(h.value) + " · ระดับ " + strconv.Itoa(hit.tier)
-	}
+	detail := strings.Join(lines, "\n")
 	ev := map[string]any{
-		"asset": asset, "class": h.class, "window": hit.window, "return_pct": hit.ret * 100, "tier": hit.tier,
+		"asset": asset, "class": h.class, "window": hit.window, "direction": moveDirection(hit.ret), "return_pct": hit.ret * 100, "tier": hit.tier,
 		"weight_pct": weight * 100, "value_usd": h.value, "price_usd": price, "reference_usd": hit.refP,
 		"reference_age_minutes": int(at.Sub(hit.refTime) / time.Minute), "floor_pct": t.floorPct(h.class), "k": t.p.K,
+	}
+	if before > 0 {
+		ev["weight_before_pct"] = before * 100
 	}
 	if b := baseAssetOf(h.name); b != "" {
 		ev["base_asset"] = b
@@ -423,7 +509,7 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, p
 		keyTier = moveProtectiveRank
 	}
 	c := proactive.Candidate{
-		DedupKey: MoveKey(asset, hit.window, keyTier),
+		DedupKey: MoveKey(asset, hit.window, moveDirection(hit.ret), keyTier),
 		Subject:  asset, Title: title, Detail: detail, Evidence: ev, Trust: trust,
 		Salience: clamp01(weight * float64(hit.tier) / 3), DedupWindow: moveWindow, At: at,
 	}
@@ -432,7 +518,7 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight float64, p
 		c.Severity, c.Protective, c.Compose, c.Salience = proactive.SeverityCritical, true, proactive.ComposeTemplate, math.Max(c.Salience, 0.9)
 	case hit.tier >= 2:
 		c.Severity = proactive.SeverityWarning
-		if weight*100 >= t.p.ProtectiveWeightPct {
+		if judged*100 >= t.p.ProtectiveWeightPct {
 			c.Compose = proactive.ComposeLLM
 		}
 	default:

@@ -576,6 +576,9 @@ func (e *dnExchange) Fetch(ctx context.Context, p *deltaneutral.Plan, leg deltan
 		}
 		o, err = fp.FetchFuturesOrder(ctx, id, p.FuturesSymbol)
 	} else {
+		if gerr := broker.RefusePaperIDWhileLive(e.cfg, id); gerr != nil {
+			return deltaneutral.Order{}, gerr
+		}
 		tp, _, terr := e.spot(p)
 		if terr != nil {
 			return deltaneutral.Order{}, terr
@@ -596,6 +599,9 @@ func (e *dnExchange) Cancel(ctx context.Context, p *deltaneutral.Plan, leg delta
 			return err
 		}
 		_, err = fp.CancelFuturesOrder(ctx, id, p.FuturesSymbol)
+		return err
+	}
+	if err := broker.RefusePaperIDWhileLive(e.cfg, id); err != nil {
 		return err
 	}
 	tp, _, err := e.spot(p)
@@ -629,6 +635,9 @@ func (a *ApprovalCloser) ProposeClose(ctx context.Context, r deltaneutral.CloseR
 		},
 		Rationale: r.Rationale, Origin: approval.OriginProactive, Trust: proactive.TrustSystem,
 		DeliverNow: r.Candidate.DeliverNow, CandidateID: r.Candidate.CandidateID,
+		// The recover close is counted apart from every other exit: a model turn's
+		// proactive proposals are exits too and must not keep it out. Only code sets this.
+		ProtectiveKey: fmt.Sprintf("protect:dn_recover:%d", r.PlanID),
 	}
 	if r.Market == approval.MarketFutures {
 		req.Order.Contracts = r.Amount
@@ -637,9 +646,31 @@ func (a *ApprovalCloser) ProposeClose(ctx context.Context, r deltaneutral.CloseR
 	}
 	p, err := a.svc.Propose(ctx, req)
 	if err != nil {
-		return deltaneutral.Proposed{}, err
+		return deltaneutral.Proposed{}, &deltaneutral.CloseRefusal{
+			Reason: closeRefusalReason(err), Err: err,
+			// Only an undelivered card may pass by itself (the chat channel comes back); a bound,
+			// a gate or a missing owner will not.
+			Transient: errors.Is(err, approval.ErrCardNotDelivered),
+		}
 	}
 	return deltaneutral.Proposed{ID: p.ID, Code: p.Code, ExpiresAt: p.ExpiresAt}, nil
+}
+
+// closeRefusalReason says, in a sentence for the owner and without internals, why the
+// approval service created no close proposal.
+func closeRefusalReason(err error) string {
+	var pe *approval.PendingError
+	switch {
+	case errors.As(err, &pe):
+		return "too many exit proposals are already waiting for a decision"
+	case errors.Is(err, approval.ErrHourlyLimit):
+		return "too many exit proposals were created in the last hour"
+	case errors.Is(err, approval.ErrCardNotDelivered):
+		return "the approval card could not be delivered to you, so the chat channel may be down"
+	case errors.Is(err, approval.ErrUnavailable):
+		return "approvals are not available"
+	}
+	return "it was refused by a safety check"
 }
 
 // Status is the proposal's status as the approval service names it.

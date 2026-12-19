@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -414,54 +415,134 @@ func (a *BinanceBrokerAdapter) FetchFuturesFundingHistory(_ context.Context, sym
 	return
 }
 
-// FetchPublicFundingRateHistory returns funding-rate history, paging backward when
-// limit>1000 (Binance serves max 1000/request). ccxt's built-in `paginate` is not
-// wired for this method in ccxt-go (panics "method not found"), so we page manually
-// via the unified `until` param (endTime), which Binance honours.
+// FetchPublicFundingRateHistory returns up to limit funding-rate rows of symbol, oldest
+// first, or every row there is when the history is shorter. ccxt's built-in `paginate` is
+// not wired for this method in ccxt-go (panics "method not found"), so the pages are walked
+// by pageFundingRateHistory.
+//
+// With since nil the rows are the latest limit (the rows a trailing window is averaged
+// over); with since set they are the first limit from it.
 func (a *BinanceBrokerAdapter) FetchPublicFundingRateHistory(_ context.Context, symbol string, since *int64, limit int) (history []ccxt.FundingRateHistory, err error) {
+	fetch := func(since *int64, until int64, limit int) ([]ccxt.FundingRateHistory, error) {
+		opts := []ccxt.FetchFundingRateHistoryOptions{ccxt.WithFetchFundingRateHistoryLimit(int64(limit))}
+		if symbol != "" {
+			opts = append(opts, ccxt.WithFetchFundingRateHistorySymbol(symbol))
+		}
+		if since != nil {
+			opts = append(opts, ccxt.WithFetchFundingRateHistorySince(*since))
+		}
+		if until > 0 {
+			// ccxt maps the unified `until` to Binance's endTime (inclusive).
+			opts = append(opts, ccxt.WithFetchFundingRateHistoryParams(map[string]any{"until": until}))
+		}
+		return a.usdm.FetchFundingRateHistory(opts...)
+	}
+	err = catchPanic(func() error {
+		var e error
+		history, e = pageFundingRateHistory(fetch, since, limit)
+		return e
+	})
+	return
+}
+
+const (
+	// binanceFundingPageMax is the most rows /fapi/v1/fundingRate returns in one page.
+	binanceFundingPageMax = 1000
+	// binanceFundingMinPage is the smallest page the request budget assumes. Binance cuts a
+	// page at 500 rows when the request has no startTime, whatever limit says (measured
+	// against the public endpoint: limit=1000 and no startTime answers 500 rows, with a
+	// startTime up to 1000); the walk never relies on that figure, only its budget does.
+	binanceFundingMinPage = 100
+)
+
+// fundingPageFetcher is one /fapi/v1/fundingRate request: the rows from since (startTime, nil
+// when absent) up to until (endTime, inclusive, 0 when absent), at most limit of them, oldest
+// first. With no startTime the exchange answers the latest rows before endTime; with one it
+// answers the first rows from it.
+type fundingPageFetcher func(since *int64, until int64, limit int) ([]ccxt.FundingRateHistory, error)
+
+// pageFundingRateHistory walks the pages and returns up to limit rows, oldest first, with no
+// timestamp twice. A page that comes back short is NOT the end of the history (Binance cuts a
+// page at 500 rows when there is no startTime, however many were asked for): the walk ends
+// on an empty page, on a page with nothing beyond the rows already held, or when limit rows
+// are in. It never sends more than ceil(limit/100)+2 requests.
+//
+// since nil: backward from the newest row, each page ending (endTime) just before the oldest
+// row held, so the result is the latest limit rows. 549 rows of an 8h symbol take 2 requests
+// (500, then the 49 older), 1100 take 3 (500, 500, 100), a 300-row listing 2 (300, then an
+// empty page). The count follows the rows, not the interval: a 1h symbol's 8,832 rows take 18.
+// since set: forward from it, each page starting just after the newest row held.
+func pageFundingRateHistory(fetch fundingPageFetcher, since *int64, limit int) ([]ccxt.FundingRateHistory, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	const perCall = 1000
-	err = catchPanic(func() error {
-		var until int64 // Binance `until` (ms, exclusive endTime); 0 => latest page
-		for len(history) < limit {
-			opts := []ccxt.FetchFundingRateHistoryOptions{}
-			if symbol != "" {
-				opts = append(opts, ccxt.WithFetchFundingRateHistorySymbol(symbol))
-			}
-			opts = append(opts, ccxt.WithFetchFundingRateHistoryLimit(perCall))
-			switch {
-			case until > 0:
-				opts = append(opts, ccxt.WithFetchFundingRateHistoryParams(map[string]any{"until": until}))
-			case since != nil:
-				opts = append(opts, ccxt.WithFetchFundingRateHistorySince(*since))
-			}
-			page, e := a.usdm.FetchFundingRateHistory(opts...)
-			if e != nil {
-				return e
-			}
-			if len(page) == 0 {
-				break
-			}
-			history = append(history, page...)
-			if len(page) < perCall {
-				break // reached the end of available history
-			}
-			oldest := int64(1) << 62
-			for _, r := range page {
-				if r.Timestamp != nil && *r.Timestamp < oldest {
-					oldest = *r.Timestamp
-				}
-			}
-			if oldest == int64(1)<<62 || oldest-1 == until {
-				break
-			}
-			until = oldest - 1
+	var (
+		rows  []ccxt.FundingRateHistory
+		seen  = map[int64]bool{}
+		until int64   // backward: endTime of the next page, 0 = none yet
+		from  = since // forward: startTime of the next page
+		edge  int64   // backward: oldest timestamp held; forward: newest
+	)
+	budget := (limit+binanceFundingMinPage-1)/binanceFundingMinPage + 2
+	for req := 0; req < budget && len(rows) < limit; req++ {
+		page, err := fetch(from, until, min(limit-len(rows), binanceFundingPageMax))
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	return
+		moved := false
+		for _, r := range page {
+			if r.Timestamp == nil || seen[*r.Timestamp] {
+				continue
+			}
+			// A row on the wrong side of the edge is one this walk has already passed.
+			if edge != 0 && ((since == nil && *r.Timestamp >= edge) || (since != nil && *r.Timestamp <= edge)) {
+				continue
+			}
+			seen[*r.Timestamp] = true
+			rows = append(rows, r)
+			moved = true
+		}
+		if !moved {
+			break // an empty page, or one with nothing new: the end of the history
+		}
+		if since == nil {
+			edge = oldestTimestamp(rows)
+			until = edge - 1
+		} else {
+			edge = newestTimestamp(rows)
+			next := edge + 1
+			from = &next
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return *rows[i].Timestamp < *rows[j].Timestamp })
+	if len(rows) > limit {
+		if since == nil {
+			rows = rows[len(rows)-limit:]
+		} else {
+			rows = rows[:limit]
+		}
+	}
+	return rows, nil
+}
+
+func oldestTimestamp(rows []ccxt.FundingRateHistory) int64 {
+	var m int64
+	for _, r := range rows {
+		if r.Timestamp != nil && (m == 0 || *r.Timestamp < m) {
+			m = *r.Timestamp
+		}
+	}
+	return m
+}
+
+func newestTimestamp(rows []ccxt.FundingRateHistory) int64 {
+	var m int64
+	for _, r := range rows {
+		if r.Timestamp != nil && *r.Timestamp > m {
+			m = *r.Timestamp
+		}
+	}
+	return m
 }
 
 func (a *BinanceBrokerAdapter) LoadFuturesMarkets(_ context.Context) (markets map[string]ccxt.MarketInterface, err error) {

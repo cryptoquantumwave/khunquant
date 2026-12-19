@@ -55,6 +55,7 @@ var autonomousProtectedPaths = []struct {
 	{Path: "memory/delta_neutral", Why: "the delta-neutral plan store (plans, legs, history)"},
 	{Path: "memory/snapshots", Why: "the portfolio snapshot store"},
 	{Path: "memory/proactive", Why: "the proactive-agent store (proactive.db): attention budgets, intents, proposals and the journal that gate what the agent says and does unprompted"},
+	{Path: "memory/paper", Why: "the paper order book (paper_orders.db): the simulated orders paper mode lists, fills and cancels; a planted row would pass for a placed order"},
 	{Path: "memory", Why: "the agent's memory (MEMORY.md and notes): later turns trust it, so only the owner's confirmation may add to it"},
 	{Path: "heartbeat.md", Why: "the heartbeat's own instructions: a background turn must not rewrite them", PromptFile: true},
 	{Path: "sandbox", Why: "sandbox fixtures and the stored Webull session"},
@@ -186,10 +187,9 @@ func guardAutonomousWrite(
 		return outside()
 	}
 	rel = strings.ToLower(filepath.ToSlash(rel))
-	for _, p := range autonomousProtectedPaths {
-		if rel == p.Path || strings.HasPrefix(rel, p.Path+"/") {
-			return protected(p.Path, p.PromptFile, p.Use)
-		}
+	if i := protectedPathIndex(rel); i >= 0 {
+		p := autonomousProtectedPaths[i]
+		return protected(p.Path, p.PromptFile, p.Use)
 	}
 	if !autonomous {
 		return path, nil
@@ -206,6 +206,19 @@ func guardAutonomousWrite(
 		return outside()
 	}
 	return absTarget, nil
+}
+
+// protectedPathIndex returns the index in autonomousProtectedPaths of the first entry
+// that rel (workspace-relative, slash-separated, lower case) is or is under, or -1.
+// The write guard and the owner-only read guard (owner_reads.go) share it, so there
+// is one list and one match rule.
+func protectedPathIndex(rel string) int {
+	for i, p := range autonomousProtectedPaths {
+		if rel == p.Path || strings.HasPrefix(rel, p.Path+"/") {
+			return i
+		}
+	}
+	return -1
 }
 
 // ownerOnlyApplies reports whether the owner-only rule applies to this person's turn:

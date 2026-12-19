@@ -226,26 +226,31 @@ func (t *drawdown) candidate(ref string, tier int, dd, line float64, window time
 	if tier >= 2 {
 		compose = proactive.ComposeLLM
 	}
-	var title, from string
+	// The tier chooses a word, never a number.
+	sharp := tier >= 2
+	since := map[bool]map[string]string{
+		false: {drawRefDay: "since the start of the day", drawRefPeak: "from its 30-day high"},
+		true:  {drawRefDay: "จากต้นวัน", drawRefPeak: "จากจุดสูงสุดใน 30 วันที่ผ่านมา"},
+	}[thai][ref]
+	amounts := say(thai, "from "+fmtMoney(baseline)+" to "+moneyUSD(pf.TotalUSD), "จาก "+fmtMoney(baseline)+" เหลือ "+moneyUSD(pf.TotalUSD))
+	var title string
 	switch {
-	case ref == drawRefDay && thai:
-		title, from = "พอร์ตลดลง "+pct1(dd)+" จากต้นวัน", "ต้นวัน"
-	case ref == drawRefDay:
-		title, from = "Portfolio is down "+pct1(dd)+" from the day start", "Day start"
+	case thai && sharp:
+		title = "พอร์ตของคุณลดลงแรง " + pctText(dd) + " " + since + "ครับ " + amounts
 	case thai:
-		title, from = "พอร์ตลดลง "+pct1(dd)+" จากจุดสูงสุด 30 วัน", "จุดสูงสุด 30 วัน"
+		title = "พอร์ตของคุณลดลง " + pctText(dd) + " " + since + "ครับ " + amounts
+	case sharp:
+		title = "Your portfolio has dropped sharply: it's down " + pctText(dd) + " " + since + ", " + amounts + "."
 	default:
-		title, from = "Portfolio is down "+pct1(dd)+" from its 30-day peak", "30-day peak"
+		title = "Your portfolio is down " + pctText(dd) + " " + since + ", " + amounts + "."
 	}
-	detail := from + " " + usd(baseline) + " → now " + usd(pf.TotalUSD) + " · tier " + strconv.Itoa(tier) + " (line " + pct1(line) + ")"
-	if thai {
-		detail = from + " " + usd(baseline) + " → ตอนนี้ " + usd(pf.TotalUSD) + " · ระดับ " + strconv.Itoa(tier) + " (เส้น " + pct1(line) + ")"
-	}
+	detail := ""
 	if pf.UnpricedCount > 0 {
+		n := assetsText(thai, pf.UnpricedCount)
 		if thai {
-			detail += "\nไม่รวม " + strconv.Itoa(pf.UnpricedCount) + " สินทรัพย์ที่ตีราคาไม่ได้"
+			detail = "ตัวเลขนี้ไม่รวม " + n + "ที่ตีราคาไม่ได้ครับ"
 		} else {
-			detail += "\nExcludes " + strconv.Itoa(pf.UnpricedCount) + " assets that cannot be priced"
+			detail = "That leaves out " + n + " that can't be priced."
 		}
 	}
 	return proactive.Candidate{
@@ -269,17 +274,17 @@ func (t *drawdown) rebaseNotice(pf worldmodel.PortfolioView, n int, now time.Tim
 	var title string
 	switch {
 	case pf.UnpricedCount > 0 && thai:
-		title = "การแจ้งเตือนการเปลี่ยนแปลงของพอร์ตวันนี้ไม่น่าเชื่อถือ: " + strconv.Itoa(pf.UnpricedCount) + " สินทรัพย์ตีราคาได้ไม่สม่ำเสมอ"
+		title = "วันนี้ผมยังตัดสินการเปลี่ยนแปลงของพอร์ตได้ไม่แน่นอนครับ เพราะ " + assetsText(true, pf.UnpricedCount) + "ตีราคาได้ไม่สม่ำเสมอ"
 	case pf.UnpricedCount > 0:
-		title = "Portfolio change alerts are unreliable today: " + strconv.Itoa(pf.UnpricedCount) + " assets cannot be priced consistently"
+		title = "I can't judge portfolio changes reliably today: " + assetsText(false, pf.UnpricedCount) + " can't be priced consistently."
 	case thai:
-		title = "การแจ้งเตือนการเปลี่ยนแปลงของพอร์ตวันนี้ไม่น่าเชื่อถือ: ชุดสินทรัพย์ที่ตีราคาไม่ได้เปลี่ยนไปมา"
+		title = "วันนี้ผมยังตัดสินการเปลี่ยนแปลงของพอร์ตได้ไม่แน่นอนครับ เพราะชุดสินทรัพย์ที่ตีราคาไม่ได้เปลี่ยนไปมา"
 	default:
-		title = "Portfolio change alerts are unreliable today: the set of assets that cannot be priced keeps changing"
+		title = "I can't judge portfolio changes reliably today: the set of assets that can't be priced keeps changing."
 	}
-	detail := "The valuation baseline was re-based " + strconv.Itoa(n) + " times today; drawdown alerts need a steady baseline."
+	detail := "The valuation baseline was reset " + strconv.Itoa(n) + " times today, and drawdown alerts need a steady baseline."
 	if thai {
-		detail = "จุดเปรียบเทียบมูลค่าถูกตั้งใหม่ " + strconv.Itoa(n) + " ครั้งวันนี้ การแจ้งเตือนการลดลงของพอร์ตต้องใช้จุดเปรียบเทียบที่คงที่"
+		detail = "จุดเปรียบเทียบมูลค่าถูกตั้งใหม่ " + strconv.Itoa(n) + " ครั้งวันนี้ และการแจ้งเตือนการลดลงของพอร์ตต้องใช้จุดเปรียบเทียบที่คงที่ครับ"
 	}
 	return proactive.Candidate{
 		DedupKey: DrawdownRebaseKey(pf.DayDate),

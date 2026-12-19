@@ -56,7 +56,7 @@ func (f *charFutures) FetchPublicFundingRateHistory(_ context.Context, _ string,
 func (f *charFutures) LoadFuturesMarkets(_ context.Context) (map[string]ccxt.MarketInterface, error) {
 	cs := f.marketSize
 	swap, active := true, true
-	return map[string]ccxt.MarketInterface{"CHZ/USDT:USDT": {ContractSize: &cs, Swap: &swap, Active: &active}}, nil
+	return map[string]ccxt.MarketInterface{"CHZ/USDT:USDT": {ContractSize: &cs, Swap: swap, Active: &active}}, nil
 }
 
 func fp(v float64) *float64 { return &v }

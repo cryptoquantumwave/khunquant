@@ -72,7 +72,7 @@ func TestOrderFeed_FuturesOpenReportsTheEntryOrder(t *testing.T) {
 		markPriceFn: func(context.Context, string) (float64, error) { return 100, nil },
 		loadMarketsFn: func(context.Context) (map[string]ccxt.MarketInterface, error) {
 			swap, active := true, true
-			return map[string]ccxt.MarketInterface{"BTC/USDT:USDT": {Swap: &swap, Active: &active}}, nil
+			return map[string]ccxt.MarketInterface{"BTC/USDT:USDT": {Swap: swap, Active: &active}}, nil
 		},
 	}
 	defer injectMockFuturesProvider(mp)()

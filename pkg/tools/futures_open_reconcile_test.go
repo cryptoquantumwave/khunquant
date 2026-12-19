@@ -213,7 +213,7 @@ func newLostWorld(t *testing.T, capable bool) *lostWorld {
 		markPriceFn: func(context.Context, string) (float64, error) { return 50000, nil },
 		loadMarketsFn: func(context.Context) (map[string]ccxt.MarketInterface, error) {
 			return map[string]ccxt.MarketInterface{sym: {
-				Active: &active, Swap: &swap,
+				Active: &active, Swap: swap,
 				Limits: ccxt.Limits{Amount: ccxt.MinMax{Min: &minAmt}, Leverage: ccxt.MinMax{Max: &maxLev}},
 			}}, nil
 		},

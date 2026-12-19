@@ -144,8 +144,8 @@ Download the latest release for your platform from [GitHub Releases](https://git
 | macOS (Apple Silicon) | `khunquant-darwin-arm64.tar.gz` |
 | macOS (Intel) | `khunquant-darwin-amd64.tar.gz` |
 | Linux (amd64) | `khunquant-linux-amd64.tar.gz` |
-| Linux (arm / arm64) | `khunquant-linux-arm.tar.gz` / `khunquant-linux-arm64.tar.gz` |
-| Linux (mips / riscv64) | `khunquant-linux-mips.tar.gz` / `khunquant-linux-riscv64.tar.gz` |
+| Linux (arm64) | `khunquant-linux-arm64.tar.gz` |
+| Linux (riscv64) | `khunquant-linux-riscv64.tar.gz` |
 | Windows | `khunquant-linux-amd64.tar.gz` (WSL2) |
 
 ```bash

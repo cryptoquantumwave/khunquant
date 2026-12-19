@@ -175,7 +175,7 @@ func validateActiveSwapMarket(ctx context.Context, fp broker.FuturesProvider, sy
 	if m.Active != nil && !*m.Active {
 		return ccxt.MarketInterface{}, fmt.Errorf("symbol %q is not active", symbol)
 	}
-	if m.Swap == nil || !*m.Swap {
+	if !m.Swap {
 		t := "unknown"
 		if m.Type != nil {
 			t = *m.Type

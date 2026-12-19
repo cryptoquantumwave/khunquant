@@ -111,12 +111,8 @@ func (t *GetMarketsTool) Execute(ctx context.Context, args map[string]any) *Tool
 		base := ""
 		quote := ""
 		mtype := ""
-		if mi.BaseCurrency != nil {
-			base = strings.ToUpper(fmt.Sprintf("%v", *mi.BaseCurrency))
-		}
-		if mi.QuoteCurrency != nil {
-			quote = strings.ToUpper(fmt.Sprintf("%v", *mi.QuoteCurrency))
-		}
+		base = strings.ToUpper(fmt.Sprintf("%v", mi.BaseCurrency))
+		quote = strings.ToUpper(fmt.Sprintf("%v", mi.QuoteCurrency))
 		if mi.Type != nil {
 			mtype = strings.ToLower(fmt.Sprintf("%v", *mi.Type))
 		}

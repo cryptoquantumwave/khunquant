@@ -94,7 +94,7 @@ function ProposalCard({
 }) {
   const { t } = useTranslation()
   const m = (key: string, opts?: Record<string, unknown>) =>
-    t(`pages.agent.proactive.manage.proposals.${key}`, opts)
+    t(`pages.agent.proactive.manage.proposals.${key}`, opts ?? {})
   const now = useNow()
   // The countdown only shows the server's figure running down since it was fetched;
   // the gateway decides whether a proposal is still open.

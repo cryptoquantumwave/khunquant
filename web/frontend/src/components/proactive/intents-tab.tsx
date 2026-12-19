@@ -83,7 +83,7 @@ function IntentCard({
 }) {
   const { t } = useTranslation()
   const m = (key: string, opts?: Record<string, unknown>) =>
-    t(`pages.agent.proactive.manage.intents.${key}`, opts)
+    t(`pages.agent.proactive.manage.intents.${key}`, opts ?? {})
   const blocked = t("pages.agent.proactive.manage.web_owner_blocked", {
     reason,
   })

@@ -35,7 +35,7 @@ func newCapTestProvider(symbol string, contractSize *float64, mark float64) *ord
 			return map[string]ccxt.MarketInterface{
 				symbol: {
 					Active:       &active,
-					Swap:         &swap,
+					Swap:         swap,
 					ContractSize: contractSize,
 					Limits: ccxt.Limits{
 						Amount:   ccxt.MinMax{Min: &minAmt},

@@ -333,7 +333,7 @@ func (m *monitorFuturesProvider) LoadFuturesMarkets(_ context.Context) (map[stri
 	swap := true
 	active := true
 	return map[string]ccxt.MarketInterface{
-		"CHZ/USDT:USDT": {ContractSize: &cs, Swap: &swap, Active: &active},
+		"CHZ/USDT:USDT": {ContractSize: &cs, Swap: swap, Active: &active},
 	}, nil
 }
 

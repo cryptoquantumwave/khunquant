@@ -692,7 +692,7 @@ func spotStatusFor(spotMarkets map[string]ccxt.MarketInterface, spotSymbol strin
 	if m.Active != nil && !*m.Active {
 		return "no-spot"
 	}
-	if m.Spot != nil && !*m.Spot {
+	if !m.Spot {
 		return "no-spot"
 	}
 	return "yes"
@@ -705,7 +705,7 @@ func isActiveSwap(m ccxt.MarketInterface) bool {
 		return false
 	}
 	// Check if swap.
-	if m.Swap == nil || !*m.Swap {
+	if !m.Swap {
 		return false
 	}
 	return true

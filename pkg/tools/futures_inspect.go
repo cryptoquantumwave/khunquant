@@ -61,9 +61,7 @@ func (t *FuturesValidateMarketTool) Execute(ctx context.Context, args map[string
 	}
 	active := m.Active != nil && *m.Active
 	sb.WriteString(fmt.Sprintf("  Active:        %v\n", active))
-	if m.Swap != nil {
-		sb.WriteString(fmt.Sprintf("  Swap:          %v\n", *m.Swap))
-	}
+	sb.WriteString(fmt.Sprintf("  Swap:          %v\n", m.Swap))
 	if m.Linear != nil {
 		sb.WriteString(fmt.Sprintf("  Linear:        %v\n", *m.Linear))
 	}
@@ -116,7 +114,7 @@ func (t *FuturesValidateMarketTool) Execute(ctx context.Context, args map[string
 	if !active {
 		issues = append(issues, "market is not active")
 	}
-	if m.Swap == nil || !*m.Swap {
+	if !m.Swap {
 		issues = append(issues, "not a perpetual swap")
 	}
 	if len(issues) == 0 {

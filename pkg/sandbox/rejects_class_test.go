@@ -26,7 +26,7 @@ func usdmClass(t *testing.T, addr string, status int, body string) string {
 	var err error
 	func() {
 		defer func() { err, _ = recover().(error) }()
-		ex.HandleErrors(status, "", addr, "POST", map[string]any{}, body, ccxt.ParseJSON(body), nil, nil)
+		ex.HandleErrors(int64(status), "", addr, "POST", map[string]any{}, body, ex.ParseJson(body), nil, nil)
 	}()
 	typ, ok := broker.CCXTErrorType(err)
 	if !ok {

@@ -212,15 +212,14 @@ func (a *BitkubBrokerAdapter) LoadMarkets(ctx context.Context) (map[string]ccxt.
 		base := s.BaseAsset
 		quote := s.QuoteAsset
 		active := s.Status == "active"
-		spotTrue := true
 		out[ccxtSym] = ccxt.MarketInterface{
 			Info:          map[string]interface{}{"symbol": s.Symbol, "name": s.Name, "status": s.Status},
 			Id:            &id,
-			Symbol:        &ccxtSym,
-			BaseCurrency:  &base,
-			QuoteCurrency: &quote,
+			Symbol:        ccxtSym,
+			BaseCurrency:  base,
+			QuoteCurrency: quote,
 			Active:        &active,
-			Spot:          &spotTrue,
+			Spot:          true,
 		}
 	}
 	return out, nil

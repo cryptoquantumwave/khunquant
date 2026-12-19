@@ -33,29 +33,21 @@ builds:
       - darwin
       - freebsd
       - netbsd
+    # 64-bit only: github.com/ccxt/ccxt/go/v4 overflows `int` on 32-bit GOARCH
+    # (arm, mipsle), so those builds fail. See the note above build-linux-arm in the Makefile.
     goarch:
       - amd64
       - arm64
       - riscv64
       - loong64
-      - arm
       - s390x
-      - mipsle
-    goarm:
-      - "6"
-      - "7"
-    gomips:
-      - softfloat
     main: ./cmd/khunquant
     ignore:
-      - goos: windows
-        goarch: arm
       - goos: netbsd
         goarch: s390x
+      # modernc.org/libc (SQLite) has no netbsd/arm64 port.
       - goos: netbsd
-        goarch: mips64
-      - goos: netbsd
-        goarch: arm
+        goarch: arm64
 
   - id: khunquant-launcher
     binary: khunquant-launcher
@@ -71,29 +63,19 @@ builds:
       - darwin
       - freebsd
       - netbsd
+    # 64-bit only, as for the khunquant build above.
     goarch:
       - amd64
       - arm64
       - riscv64
       - loong64
-      - arm
       - s390x
-      - mipsle
-    goarm:
-      - "6"
-      - "7"
-    gomips:
-      - softfloat
     main: ./web/backend
     ignore:
-      - goos: windows
-        goarch: arm
       - goos: netbsd
         goarch: s390x
       - goos: netbsd
-        goarch: mips64
-      - goos: netbsd
-        goarch: arm
+        goarch: arm64
 
   - id: khunquant-launcher-tui
     binary: khunquant-launcher-tui
@@ -109,29 +91,19 @@ builds:
       - darwin
       - freebsd
       - netbsd
+    # 64-bit only, as for the khunquant build above.
     goarch:
       - amd64
       - arm64
       - riscv64
       - loong64
-      - arm
       - s390x
-      - mipsle
-    goarm:
-      - "6"
-      - "7"
-    gomips:
-      - softfloat
     main: ./cmd/khunquant-launcher-tui
     ignore:
-      - goos: windows
-        goarch: arm
       - goos: netbsd
         goarch: s390x
       - goos: netbsd
-        goarch: mips64
-      - goos: netbsd
-        goarch: arm
+        goarch: arm64
 
 dockers_v2:
   - id: khunquant

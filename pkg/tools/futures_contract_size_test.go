@@ -104,7 +104,7 @@ func (m *dnSizedFutures) LoadFuturesMarkets(context.Context) (map[string]ccxt.Ma
 		"BTC/USDT:USDT": {
 			ContractSize: m.marketSize,
 			Active:       &active,
-			Swap:         &swap,
+			Swap:         swap,
 			Limits:       ccxt.Limits{Amount: ccxt.MinMax{Min: &minAmt}},
 		},
 	}, nil

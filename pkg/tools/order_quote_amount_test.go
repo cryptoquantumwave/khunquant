@@ -51,7 +51,7 @@ func (v *qaVenue) placed() []float64 {
 
 // setMarket scripts a catalogue entry; a zero step or minimum is left unset.
 func (v *qaVenue) setMarket(symbol string, step, minAmount, minCost float64) {
-	m := ccxt.MarketInterface{Symbol: &symbol}
+	m := ccxt.MarketInterface{Symbol: symbol}
 	if step > 0 {
 		m.Precision.Amount = &step
 	}

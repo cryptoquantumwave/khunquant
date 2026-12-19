@@ -166,7 +166,7 @@ func TestScanDeltaNeutralOpportunities_SpotFlagging(t *testing.T) {
 		spotMarketsFn: func(ctx context.Context) (map[string]ccxt.MarketInterface, error) {
 			// BTC has a spot pair; PERPONLY does not.
 			return map[string]ccxt.MarketInterface{
-				"BTC/USDT": {Active: &yes, Spot: &yes},
+				"BTC/USDT": {Active: &yes, Spot: yes},
 			}, nil
 		},
 	}

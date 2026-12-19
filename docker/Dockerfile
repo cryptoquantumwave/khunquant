@@ -1,9 +1,9 @@
 # ============================================================
 # Stage 1: Build the khunquant binary
 # ============================================================
-# Go version pinned to match go.mod (1.26.11) for reproducible builds.
+# Go version pinned to match go.mod (1.26.12) for reproducible builds.
 # This ensures the builder uses exactly what CI tests.
-FROM golang:1.26.11-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 
 RUN apk add --no-cache git make
 
@@ -20,7 +20,7 @@ RUN make build
 # ============================================================
 # Stage 2: Minimal runtime image
 # ============================================================
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata curl
 

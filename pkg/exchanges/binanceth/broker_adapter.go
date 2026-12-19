@@ -163,15 +163,14 @@ func (a *BinanceTHBrokerAdapter) LoadMarkets(ctx context.Context) (map[string]cc
 		base := s.BaseAsset
 		quote := s.QuoteAsset
 		active := s.Status == "TRADING"
-		spotTrue := true
 		out[ccxtSym] = ccxt.MarketInterface{
 			Info:          map[string]interface{}{"symbol": s.Symbol, "status": s.Status},
 			Id:            &id,
-			Symbol:        &ccxtSym,
-			BaseCurrency:  &base,
-			QuoteCurrency: &quote,
+			Symbol:        ccxtSym,
+			BaseCurrency:  base,
+			QuoteCurrency: quote,
 			Active:        &active,
-			Spot:          &spotTrue,
+			Spot:          true,
 		}
 	}
 	return out, nil

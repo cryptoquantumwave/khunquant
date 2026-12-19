@@ -64,7 +64,7 @@ func TestPinnedCCXT_MapsClientOrderIDToClOrdId(t *testing.T) {
 			for k, v := range c.params {
 				params[k] = v
 			}
-			req := ex.CreateOrderRequest(c.sym, "limit", "buy", 0.01, 100.0, params)
+			req := ex.CreateOrderRequest(c.sym, "limit", "buy", ptr(0.01), 100.0, params)
 			if req["clOrdId"] != cid {
 				t.Fatalf("clOrdId = %v, want %s (request %v)", req["clOrdId"], cid, req)
 			}
@@ -74,3 +74,6 @@ func TestPinnedCCXT_MapsClientOrderIDToClOrdId(t *testing.T) {
 		})
 	}
 }
+
+// ptr returns a pointer to v; ccxt's request builders take pointer arguments.
+func ptr[T any](v T) *T { return &v }

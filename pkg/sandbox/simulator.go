@@ -229,7 +229,9 @@ func (sim *StatefulSimulator) simBinanceFetchPositions(state *VenueState, r *htt
 	}
 
 	rs := sim.risksNow("binance", state)
-	var positions []map[string]interface{}
+	// Non-nil: Binance answers [] for no positions, and a nil slice would marshal as null,
+	// which ccxt 4.5.97 reports as an empty response.
+	positions := []map[string]interface{}{}
 	for _, sym := range slices.Sorted(maps.Keys(state.Positions)) {
 		if pos := state.Positions[sym]; pos.Contracts > 0 {
 			positions = append(positions, sim.binancePositionToWireFormat(pos, rs[sym]))

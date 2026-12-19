@@ -66,6 +66,7 @@
           {
             "instType": "SWAP",
             "instId": "BTC-USDT-SWAP",
+            "uly": "BTC-USDT",
             "settleCcy": "USDT",
             "ctType": "linear",
             "ctVal": "1",
@@ -78,6 +79,7 @@
           {
             "instType": "SWAP",
             "instId": "ETH-USDT-SWAP",
+            "uly": "ETH-USDT",
             "settleCcy": "USDT",
             "ctType": "linear",
             "ctVal": "1",
@@ -90,6 +92,7 @@
           {
             "instType": "FUTURES",
             "instId": "BTC-USD-240329",
+            "uly": "BTC-USD",
             "settleCcy": "USD",
             "ctType": "inverse",
             "ctVal": "100",
@@ -102,6 +105,7 @@
           {
             "instType": "FUTURES",
             "instId": "ETH-USD-240329",
+            "uly": "ETH-USD",
             "settleCcy": "USD",
             "ctType": "inverse",
             "ctVal": "10",
@@ -114,6 +118,7 @@
           {
             "instType": "OPTION",
             "instId": "BTC-USD-240329-40000-C",
+            "uly": "BTC-USD",
             "settleCcy": "USD",
             "ctType": "option",
             "ctVal": "100",
@@ -126,6 +131,7 @@
           {
             "instType": "OPTION",
             "instId": "ETH-USD-240329-2000-P",
+            "uly": "ETH-USD",
             "settleCcy": "USD",
             "ctType": "option",
             "ctVal": "10",
@@ -187,6 +193,7 @@
           {
             "instType": "SWAP",
             "instId": "BTC-USDT-SWAP",
+            "uly": "BTC-USDT",
             "settleCcy": "USDT",
             "ctType": "linear",
             "ctVal": "1",
@@ -199,6 +206,7 @@
           {
             "instType": "SWAP",
             "instId": "ETH-USDT-SWAP",
+            "uly": "ETH-USDT",
             "settleCcy": "USDT",
             "ctType": "linear",
             "ctVal": "1",
@@ -227,6 +235,7 @@
           {
             "instType": "FUTURES",
             "instId": "BTC-USD-240329",
+            "uly": "BTC-USD",
             "settleCcy": "USD",
             "ctType": "inverse",
             "ctVal": "100",
@@ -239,6 +248,7 @@
           {
             "instType": "FUTURES",
             "instId": "ETH-USD-240329",
+            "uly": "ETH-USD",
             "settleCcy": "USD",
             "ctType": "inverse",
             "ctVal": "10",
@@ -267,6 +277,7 @@
           {
             "instType": "OPTION",
             "instId": "BTC-USD-240329-40000-C",
+            "uly": "BTC-USD",
             "settleCcy": "USD",
             "ctType": "option",
             "ctVal": "100",
@@ -279,6 +290,7 @@
           {
             "instType": "OPTION",
             "instId": "ETH-USD-240329-2000-P",
+            "uly": "ETH-USD",
             "settleCcy": "USD",
             "ctType": "option",
             "ctVal": "10",
@@ -692,6 +704,7 @@
           {
             "instType": "SWAP",
             "instId": "BTC-USDT-SWAP",
+            "uly": "BTC-USDT",
             "last": "98000.00",
             "lastSz": "0.01",
             "askPx": "98000.01",
@@ -710,6 +723,7 @@
           {
             "instType": "SWAP",
             "instId": "ETH-USDT-SWAP",
+            "uly": "ETH-USDT",
             "last": "3400.00",
             "lastSz": "0.01",
             "askPx": "3400.01",
@@ -744,6 +758,7 @@
           {
             "instType": "SWAP",
             "instId": "BTC-USDT-SWAP",
+            "uly": "BTC-USDT",
             "last": "98000.00",
             "lastSz": "0.01",
             "askPx": "98000.01",
@@ -909,6 +924,7 @@
           {
             "instType": "SWAP",
             "instId": "ETH-USDT-SWAP",
+            "uly": "ETH-USDT",
             "last": "3400.00",
             "lastSz": "0.01",
             "askPx": "3400.01",
@@ -1074,6 +1090,7 @@
           {
             "instType": "SWAP",
             "instId": "BTC-USDT-SWAP",
+            "uly": "BTC-USDT",
             "markPx": "98000.00",
             "ts": "1795003200000"
           }
@@ -1428,6 +1445,7 @@
           {
             "instType": "SWAP",
             "instId": "ETH-USDT-SWAP",
+            "uly": "ETH-USDT",
             "markPx": "3400.00",
             "ts": "1795003200000"
           }

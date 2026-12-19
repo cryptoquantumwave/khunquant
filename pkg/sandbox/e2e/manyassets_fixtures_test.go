@@ -158,8 +158,14 @@ func binanceManyAssetFixtures() []sandbox.FixtureEntry {
 
 	return []sandbox.FixtureEntry{
 		fixture("GET", "/api/v3/time", map[string]any{"serverTime": 1704067200000}),
+		// One spot symbol: ccxt refuses to set an empty market catalogue.
 		fixture("GET", "/api/v3/exchangeInfo", map[string]any{
-			"timezone": "UTC", "serverTime": 1704067200000, "symbols": []any{},
+			"timezone": "UTC", "serverTime": 1704067200000, "symbols": []any{map[string]any{
+				"symbol": "BTCUSDT", "status": "TRADING", "baseAsset": "BTC", "quoteAsset": "USDT",
+				"baseAssetPrecision": 8, "quotePrecision": 8, "quoteAssetPrecision": 8,
+				"orderTypes": []any{"LIMIT", "MARKET"}, "isSpotTradingAllowed": true,
+				"isMarginTradingAllowed": false, "filters": []any{}, "permissions": []any{"SPOT"},
+			}},
 		}),
 		fixture("GET", "/fapi/v1/exchangeInfo", map[string]any{
 			"timezone": "UTC", "serverTime": 1704067200000, "symbols": []any{},
@@ -268,8 +274,12 @@ func okxManyAssetFixtures() []sandbox.FixtureEntry {
 	}
 
 	return []sandbox.FixtureEntry{
+		// One spot instrument: ccxt refuses to set an empty market catalogue.
 		fixture("GET", "/api/v5/public/instruments", map[string]any{
-			"code": "0", "msg": "", "data": []any{},
+			"code": "0", "msg": "", "data": []any{map[string]any{
+				"instType": "SPOT", "instId": "BTC-USDT", "baseCcy": "BTC", "quoteCcy": "USDT",
+				"minSz": "0.00001", "lotSz": "0.00000001", "tickSz": "0.1", "state": "live",
+			}},
 		}),
 		fixture("GET", "/api/v5/asset/currencies", map[string]any{
 			"code": "0", "msg": "", "data": currencies,

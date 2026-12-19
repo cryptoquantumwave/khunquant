@@ -211,10 +211,10 @@ func TestLoadMarketsWithSandbox(t *testing.T) {
 
 		// Verify SWAP market exists and has contractSize
 		var swapMarket ccxt.MarketInterface
-		swapMarket, exists = markets["BTC-USDT-SWAP"]
+		swapMarket, exists = markets["BTC/USDT:USDT"] // ccxt unified symbol; the fixture carries uly
 		if !exists {
-			// Try alternative format
-			swapMarket, exists = markets["BTC-USDT-SWAP:USDT"]
+			// Older ccxt keyed a swap without uly by its instId
+			swapMarket, exists = markets["BTC-USDT-SWAP"]
 		}
 		if !exists {
 			// List available symbols

@@ -49,9 +49,9 @@ func TestScanDeltaNeutral_MarketFilterAndStability(t *testing.T) {
 		loadMarketsFn: func(ctx context.Context) (map[string]ccxt.MarketInterface, error) {
 			// BTC active swap; ETH active swap; DEAD inactive (filtered out).
 			return map[string]ccxt.MarketInterface{
-				"BTC/USDT:USDT":  {Active: &yes, Swap: &yes},
-				"ETH/USDT:USDT":  {Active: &yes, Swap: &yes},
-				"DEAD/USDT:USDT": {Active: &no, Swap: &yes},
+				"BTC/USDT:USDT":  {Active: &yes, Swap: yes},
+				"ETH/USDT:USDT":  {Active: &yes, Swap: yes},
+				"DEAD/USDT:USDT": {Active: &no, Swap: yes},
 			}, nil
 		},
 		fundingRatesFn: func(ctx context.Context, symbols []string) (map[string]ccxt.FundingRate, error) {

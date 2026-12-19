@@ -671,7 +671,7 @@ func TestValidateActiveSwapMarket_Inactive(t *testing.T) {
 	swap := true
 	fp := &mockFuturesProvider{
 		loadMarketsFn: func(_ context.Context) (map[string]ccxt.MarketInterface, error) {
-			m := ccxt.MarketInterface{Active: &inactive, Swap: &swap}
+			m := ccxt.MarketInterface{Active: &inactive, Swap: swap}
 			return map[string]ccxt.MarketInterface{"BTC/USDT:USDT": m}, nil
 		},
 	}
@@ -687,7 +687,7 @@ func TestValidateActiveSwapMarket_NotSwap(t *testing.T) {
 	typ := "spot"
 	fp := &mockFuturesProvider{
 		loadMarketsFn: func(_ context.Context) (map[string]ccxt.MarketInterface, error) {
-			m := ccxt.MarketInterface{Active: &active, Swap: &notSwap, Type: &typ}
+			m := ccxt.MarketInterface{Active: &active, Swap: notSwap, Type: &typ}
 			return map[string]ccxt.MarketInterface{"BTC/USDT": m}, nil
 		},
 	}
@@ -705,7 +705,7 @@ func TestValidateActiveSwapMarket_LeverageExceedsMax(t *testing.T) {
 		loadMarketsFn: func(_ context.Context) (map[string]ccxt.MarketInterface, error) {
 			m := ccxt.MarketInterface{
 				Active: &active,
-				Swap:   &swap,
+				Swap:   swap,
 				Limits: ccxt.Limits{
 					Leverage: ccxt.MinMax{Max: &maxLev},
 				},
@@ -727,7 +727,7 @@ func TestValidateActiveSwapMarket_ValidMarket(t *testing.T) {
 		loadMarketsFn: func(_ context.Context) (map[string]ccxt.MarketInterface, error) {
 			m := ccxt.MarketInterface{
 				Active: &active,
-				Swap:   &swap,
+				Swap:   swap,
 				Limits: ccxt.Limits{
 					Leverage: ccxt.MinMax{Max: &maxLev},
 				},
@@ -858,7 +858,7 @@ func TestFuturesValidateMarket_SuccessPath(t *testing.T) {
 			return map[string]ccxt.MarketInterface{
 				"BTC/USDT:USDT": {
 					Active:       &active,
-					Swap:         &swap,
+					Swap:         swap,
 					Linear:       &linear,
 					Settle:       &settle,
 					Type:         &typ,
@@ -1198,7 +1198,7 @@ func TestFuturesOpenPosition_DryRun_WithMock(t *testing.T) {
 			return map[string]ccxt.MarketInterface{
 				"BTC/USDT:USDT": {
 					Active: &active,
-					Swap:   &swap,
+					Swap:   swap,
 					Limits: ccxt.Limits{
 						Amount:   ccxt.MinMax{Min: &minAmt},
 						Leverage: ccxt.MinMax{Max: &maxLev},

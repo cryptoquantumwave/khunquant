@@ -176,7 +176,7 @@ func TestCompileExpr_Refuses(t *testing.T) {
 		`price("a b") > 1`:      "not a symbol",
 		`plan_health(-3) > 1`:   "plan number",
 		`plan_health("12") > 1`: "plan number",
-		`all(1..9, # > 0)`:      "not allowed",
+		`all(1..9, # > 0)`:      "unknown name all", // expr >= 1.18: a disabled builtin fails the checker before the vet visitor runs
 		`len("abc") > 1`:        "unknown",
 		`now().Hour() > 1`:      "not allowed",
 		`"abc" matches "a.*"`:   "not allowed",

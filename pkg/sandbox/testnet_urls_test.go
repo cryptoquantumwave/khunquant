@@ -13,7 +13,7 @@ import (
 // lab server too and the egress guard has nothing left to refuse.
 func TestTestnetHostsAreRewrittenToo(t *testing.T) {
 	for venue, ex := range map[string]interface {
-		SetSandboxMode(on any)
+		SetSandboxMode(on bool)
 	}{
 		"binance": ccxt.NewBinance(map[string]any{}),
 		"okx":     ccxt.NewOkx(map[string]any{}),

@@ -70,7 +70,7 @@ function MandateCard({
 }) {
   const { t } = useTranslation()
   const m = (key: string, opts?: Record<string, unknown>) =>
-    t(`pages.agent.proactive.manage.mandates.${key}`, opts)
+    t(`pages.agent.proactive.manage.mandates.${key}`, opts ?? {})
   const cap = row.max_per_period_usd
   const pct =
     row.usage_known && cap > 0

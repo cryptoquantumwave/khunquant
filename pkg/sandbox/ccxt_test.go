@@ -266,7 +266,7 @@ func TestLoadMarketsWithSandbox(t *testing.T) {
 		if !exists {
 			t.Fatalf("BTC/USDT spot market not found in %d markets", len(markets))
 		}
-		if spotMarket.Symbol == nil || *spotMarket.Symbol != "BTC/USDT" {
+		if spotMarket.Symbol != "BTC/USDT" {
 			t.Fatalf("BTC/USDT spot market symbol mismatch")
 		}
 

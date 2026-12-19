@@ -279,7 +279,7 @@ func (f *dnFut) SetFuturesLeverage(context.Context, string, int64, string, strin
 func (f *dnFut) LoadFuturesMarkets(context.Context) (map[string]ccxt.MarketInterface, error) {
 	cs, minAmt, swap, active := f.w.contractSize, 1.0, true, true
 	return map[string]ccxt.MarketInterface{"BTC/USDT:USDT": {
-		ContractSize: &cs, Active: &active, Swap: &swap, Limits: ccxt.Limits{Amount: ccxt.MinMax{Min: &minAmt}},
+		ContractSize: &cs, Active: &active, Swap: swap, Limits: ccxt.Limits{Amount: ccxt.MinMax{Min: &minAmt}},
 	}}, nil
 }
 func (f *dnFut) CreateFuturesOrder(_ context.Context, r broker.FuturesOrderRequest) (ccxt.Order, error) {

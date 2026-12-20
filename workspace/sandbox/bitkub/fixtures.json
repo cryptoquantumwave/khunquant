@@ -42,22 +42,17 @@
     }
   },
   {
-    "method": "POST",
-    "path_prefix": "/api/v3/market/balances",
+    "method": "GET",
+    "path_prefix": "/api/v4/wallet/balances",
     "response": {
       "status": 200,
       "body": {
-        "error": 0,
-        "result": {
-          "BTC": {
-            "available": 0.5,
-            "reserved": 0.1
-          },
-          "THB": {
-            "available": 100000.0,
-            "reserved": 50000.0
-          }
-        }
+        "code": "0",
+        "message": "success",
+        "data": [
+          {"currency": "BTC", "available": "0.5", "reserved": "0.1", "total": "0.6"},
+          {"currency": "THB", "available": "100000", "reserved": "50000", "total": "150000"}
+        ]
       }
     }
   },

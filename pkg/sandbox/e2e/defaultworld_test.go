@@ -103,7 +103,7 @@ func requiredEndpoints() map[string][]requiredEndpoint {
 	// bitkub
 	add("bitkub",
 		get("/api/v3/market/ticker", nil), get("/api/v3/market/symbols", nil),
-		requiredEndpoint{Method: "POST", Path: "/api/v3/market/balances"},
+		get("/api/v4/wallet/balances", nil),
 		get("/api/v3/market/my-open-orders", nil), get("/api/v3/market/my-order-history", nil))
 	for _, s := range []string{"btc_thb", "eth_thb", "usdt_thb"} {
 		add("bitkub", get("/api/v3/market/depth", q("sym", s)))

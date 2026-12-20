@@ -17,8 +17,10 @@ const (
 	// TradingView OHLCV (public)
 	endpointTVHistory = "/tradingview/history"
 
+	// Private wallet (authenticated GET). The v3 balances endpoint answers 404.
+	endpointBalances = "/api/v4/wallet/balances"
+
 	// Private trading (authenticated POST)
-	endpointBalances    = "/api/v3/market/balances"
 	endpointPlaceBid    = "/api/v3/market/place-bid"
 	endpointPlaceAsk    = "/api/v3/market/place-ask"
 	endpointCancelOrder = "/api/v3/market/cancel-order"

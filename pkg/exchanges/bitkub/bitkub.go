@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -150,14 +151,18 @@ func (b *BitkubExchange) FetchPrice(ctx context.Context, asset, quote string) (f
 
 // ---- Response types ----
 
-type balancesResponse struct {
-	Error  int                     `json:"error"`
-	Result map[string]assetBalance `json:"result"`
+// walletBalancesResponse is the v4 envelope. Code is "0" on success and a string
+// such as "A1003-MK" on failure.
+type walletBalancesResponse struct {
+	Code    numericString   `json:"code"`
+	Message string          `json:"message"`
+	Data    []walletBalance `json:"data"`
 }
 
-type assetBalance struct {
-	Available float64 `json:"available"`
-	Reserved  float64 `json:"reserved"`
+type walletBalance struct {
+	Currency  string        `json:"currency"`
+	Available numericString `json:"available"`
+	Reserved  numericString `json:"reserved"`
 }
 
 // tickerEntry holds all fields from GET /api/v3/market/ticker.
@@ -371,27 +376,51 @@ type placeOrderResponse struct {
 
 // ---- Internal fetch methods ----
 
-// getSpotBalances fetches all spot balances from POST /api/v3/market/balances.
+// getSpotBalances fetches all spot balances from GET /api/v4/wallet/balances.
+// No segment parameter: Bitkub refuses one, and the default holds THB and coins.
 func (b *BitkubExchange) getSpotBalances(ctx context.Context) ([]exchanges.WalletBalance, error) {
-	var resp balancesResponse
-	if err := b.privatePost(ctx, endpointBalances, nil, &resp); err != nil {
+	var resp walletBalancesResponse
+	if err := b.privateGet(ctx, endpointBalances, nil, &resp); err != nil {
 		return nil, fmt.Errorf("spot: %w", err)
 	}
-	if resp.Error != 0 {
-		return nil, fmt.Errorf("spot: bitkub error code %d", resp.Error)
+	if resp.Code != "0" {
+		return nil, fmt.Errorf("spot: bitkub error code %q: %s", resp.Code, resp.Message)
+	}
+
+	// An empty account still lists its assets, so no list means no answer.
+	if resp.Data == nil {
+		return nil, fmt.Errorf("spot: bitkub returned no balance list")
 	}
 
 	var out []exchanges.WalletBalance
-	for asset, bal := range resp.Result {
-		if bal.Available == 0 && bal.Reserved == 0 {
+	for _, bal := range resp.Data {
+		free, err := parseAmount(bal.Available)
+		if err != nil {
+			return nil, fmt.Errorf("spot: %s available: %w", bal.Currency, err)
+		}
+		locked, err := parseAmount(bal.Reserved)
+		if err != nil {
+			return nil, fmt.Errorf("spot: %s reserved: %w", bal.Currency, err)
+		}
+		if free == 0 && locked == 0 {
 			continue
 		}
 		out = append(out, exchanges.WalletBalance{
-			Balance:    exchanges.Balance{Asset: asset, Free: bal.Available, Locked: bal.Reserved},
+			Balance:    exchanges.Balance{Asset: bal.Currency, Free: free, Locked: locked},
 			WalletType: "spot",
 		})
 	}
 	return out, nil
+}
+
+// parseAmount reads a balance amount. An absent or non-finite value is an error,
+// not zero.
+func parseAmount(n numericString) (float64, error) {
+	v, err := strconv.ParseFloat(n.String(), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("unreadable amount %q", n)
+	}
+	return v, nil
 }
 
 // fetchRichTickers returns all tickers with full market data keyed by symbol (e.g. "BTC_THB").

@@ -15,8 +15,8 @@
 //     → http://127.0.0.1:P/__sbx__/binance/fapi.binance.com/fapi/v1/positionRisk
 //   - https://www.okx.com/api/v5/account/balance
 //     → http://127.0.0.1:P/__sbx__/okx/www.okx.com/api/v5/account/balance
-//   - https://api.bitkub.com/api/v3/market/balances
-//     → http://127.0.0.1:P/__sbx__/bitkub/api.bitkub.com/api/v3/market/balances
+//   - https://api.bitkub.com/api/v4/wallet/balances
+//     → http://127.0.0.1:P/__sbx__/bitkub/api.bitkub.com/api/v4/wallet/balances
 //
 // Query strings, methods, headers, and request bodies are preserved verbatim.
 // The sandbox does NOT carry query strings in the path segment; they are preserved

@@ -47,8 +47,8 @@ func NewOKXExchange(creds config.OKXExchangeAccount, testnet bool) (*OKXExchange
 		}
 	}
 
-	client := ccxt.NewOkx(ccxtCreds)
-	publicClient := ccxt.NewOkx(nil)
+	client := newClient(ccxtCreds)
+	publicClient := newClient(nil)
 
 	if creds.Proxy != "" {
 		isHTTPS := strings.HasPrefix(strings.ToLower(creds.Proxy), "https")

@@ -43,6 +43,7 @@ type PortfolioPositionPayload struct {
 
 // PortfolioPayload mirrors sources.PortfolioSnapshotPayload.
 type PortfolioPayload struct {
+	MissingAccounts   []string                   `json:"missing_accounts,omitempty"`
 	SnapshotID        int64                      `json:"snapshot_id,omitempty"`
 	TakenAt           time.Time                  `json:"taken_at"`
 	Quote             string                     `json:"quote"`

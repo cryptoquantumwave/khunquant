@@ -256,6 +256,8 @@ func changeItem(c Change) item {
 		return change(classPortfolio, "Portfolio class %s (USD): %s", ident(strings.TrimPrefix(c.Key, "class:"), maxIdentRunes), arrow())
 	case c.Subject == "portfolio" && c.Key == "unpriced_assets":
 		return change(classUnpriced, "Assets the portfolio could not price: %s", arrow())
+	case c.Subject == "portfolio" && c.Key == "missing_accounts":
+		return change(classUnpriced, "Accounts that cannot be read and are left out of the portfolio (count): %s", arrow())
 	case strings.HasPrefix(c.Subject, "price:"):
 		prov, sym, _ := strings.Cut(strings.TrimPrefix(c.Subject, "price:"), ":")
 		which := strings.NewReplacer("close_1h", "1h close", "close_1m", "1m close").Replace(ident(c.Key, 16))

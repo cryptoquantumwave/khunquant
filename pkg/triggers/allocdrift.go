@@ -100,6 +100,12 @@ func (t *allocDrift) Evaluate(_ context.Context, v worldmodel.View, d worldmodel
 	if !ok {
 		return nil, nil
 	}
+	if len(pf.Missing) > 0 {
+		// Weights against the owner's targets have no baseline to re-base: without
+		// some accounts they are simply other weights. Nothing is judged or forgotten.
+		stats.DriftPartial.Add(1)
+		return nil, nil
+	}
 	if pf.TotalUSD < t.p.MinTotalUSD {
 		return nil, nil
 	}

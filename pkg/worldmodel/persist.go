@@ -337,7 +337,7 @@ func (s *Store) restoreFact(f storedFact) {
 
 func validPortfolio(p *portfolioState) bool {
 	if !nonNegative(p.TotalUSD) || !nonNegative(p.DayStartUSD) || len(p.ByClass) > MaxClasses ||
-		len(p.Positions) > MaxPortfolioPositions || len(p.Peaks) > 31 {
+		len(p.Positions) > MaxPortfolioPositions || len(p.Peaks) > 31 || len(p.Missing) > MaxFailedNames {
 		return false
 	}
 	for _, v := range p.ByClass {

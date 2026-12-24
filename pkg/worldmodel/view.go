@@ -1,6 +1,7 @@
 package worldmodel
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ func (v view) Portfolio() (PortfolioView, bool) {
 		Positions:          append([]PositionView(nil), p.Positions...),
 		PositionsTruncated: p.Truncated,
 		UnpricedCount:      p.UnpricedN, UnpricedTruncated: p.UnpricedTruncated,
+		Missing:     append([]string(nil), p.Missing...),
 		DayStartUSD: p.DayStartUSD, DayStartAt: p.DayStartAt, DayDate: p.DayDate, DayStartRebased: p.DayStartRebased,
 		Trust: p.Trust,
 	}
@@ -214,6 +216,9 @@ func (v view) SourceState(name string) (SourceView, bool) {
 		out.Failed = append(out.Failed, n)
 	}
 	sort.Strings(out.Failed)
+	if name == PortfolioSource && out.Degraded && !st.whole && !st.unnamed && v.s.pf != nil && len(v.s.pf.Missing) > 0 {
+		out.Partial = !slices.ContainsFunc(out.Failed, func(a string) bool { return !slices.Contains(v.s.pf.Missing, a) })
+	}
 	return out, true
 }
 

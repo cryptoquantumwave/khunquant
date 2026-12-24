@@ -243,7 +243,9 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		sv, _ := v.SourceState(src.Name)
 		// heard: since the last resume the source has said something that was not a
 		// failure. Until it has, silence measured from the resume proves nothing.
-		heard := resumeAt.IsZero() || (hok && !sv.Degraded && heardSince(h, sv, resumeAt))
+		// A partial portfolio is a source that works: only some accounts do not.
+		broken := sv.Degraded && !sv.Partial
+		heard := resumeAt.IsZero() || (hok && !broken && heardSince(h, sv, resumeAt))
 		// A demanded source reports a failure once and then backs off, so a failure
 		// reported since the resume is not held for a period that may be a whole bar.
 		failed := demanded && sv.Degraded && !sv.LastErrorAt.Before(resumeAt) &&
@@ -261,7 +263,7 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		if src.UnreadableAfter > 0 {
 			need = src.UnreadableAfter
 		}
-		if sv.Degraded && sv.ConsecutiveDegraded >= need {
+		if broken && sv.ConsecutiveDegraded >= need {
 			unreadable = true
 		}
 		bad := quiet || unreadable

@@ -101,6 +101,40 @@ func (r *CollectResult) OnlyUnpricedErrors() bool {
 	return r != nil && len(r.Errors) > 0 && len(r.Errors) == len(r.UnpricedByAccount)
 }
 
+// UnreadAccounts returns, sorted, the accounts whose valuation is incomplete for a
+// reason other than unpriced assets: a failed account, wallet or conversion.
+// attributed is false when an entry of Errors cannot be tied to an account, and
+// then the collection cannot be split into good and bad accounts.
+func (r *CollectResult) UnreadAccounts() (accounts []string, attributed bool) {
+	if r == nil {
+		return nil, true
+	}
+	labels := map[string]bool{}
+	for label := range r.ErrorsByAccount {
+		labels[label] = true
+	}
+	for label := range r.WalletErrorsByAccount {
+		labels[label] = true
+	}
+	total := 0
+	for label := range labels {
+		n := 0
+		for _, e := range r.Errors {
+			if strings.HasPrefix(e, label+": ") {
+				n++
+			}
+		}
+		total += n
+		_, wallet := r.WalletErrorsByAccount[label]
+		_, unpriced := r.UnpricedByAccount[label]
+		if wallet || !unpriced || n > 1 {
+			accounts = append(accounts, label)
+		}
+	}
+	sort.Strings(accounts)
+	return accounts, total == len(r.Errors)
+}
+
 // Unpriced returns the unpriced assets as sorted "exchange/account:ASSET" entries.
 func (r *CollectResult) Unpriced() []string {
 	if r == nil {

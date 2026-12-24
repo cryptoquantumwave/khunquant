@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -352,7 +353,7 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedInvalid.Add(1) // the total would not be dollars
 		return nil
 	}
-	if !nonNegative(p.TotalValueUSD) || len(p.ByClass) > MaxClasses {
+	if !nonNegative(p.TotalValueUSD) || len(p.ByClass) > MaxClasses || len(p.MissingAccounts) > MaxFailedNames {
 		s.c.droppedInvalid.Add(1)
 		return nil
 	}
@@ -395,7 +396,9 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		}
 		return a.Asset < b.Asset
 	})
-	key := unpricedKey(p.Unpriced, p.UnpricedTruncated, at)
+	missing := append([]string(nil), p.MissingAccounts...)
+	sort.Strings(missing)
+	key := coverageKey(unpricedKey(p.Unpriced, p.UnpricedTruncated, at), missing)
 
 	loc, fromFunc := s.resolveZone()
 	date := at.In(loc).Format(dateLayout)
@@ -414,13 +417,17 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedOutOfOrder.Add(1)
 		return nil
 	}
-	// A complete snapshot proves every account could be read.
-	s.recoverSource(d, at, PortfolioSource, nil, trust)
+	// A snapshot proves every account it does not name as missing could be read.
+	if len(missing) == 0 {
+		s.recoverSource(d, at, PortfolioSource, nil, trust)
+	} else {
+		s.coverSource(d, at, PortfolioSource, missing, trust)
+	}
 	cur := &portfolioState{
 		At: at, SnapshotID: p.SnapshotID, TotalUSD: p.TotalValueUSD, ByClass: byClass,
 		Positions: positions, Truncated: truncated,
 		Key: key, UnpricedN: len(p.Unpriced), UnpricedTruncated: p.UnpricedTruncated,
-		Trust: trust, Src: sourceTag(ev.Source.Name),
+		Trust: trust, Src: sourceTag(ev.Source.Name), Missing: missing,
 	}
 
 	comparable := prev != nil && prev.Key == key
@@ -435,6 +442,11 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 			s.c.snapshotsRebased.Add(1)
 			if prev.UnpricedN != cur.UnpricedN {
 				s.record(d, at, Change{Subject: "portfolio", Key: "unpriced_assets", Old: prev.UnpricedN, New: cur.UnpricedN, Trust: ct})
+			}
+			if !slices.Equal(prev.Missing, cur.Missing) {
+				// Recorded even when the count is the same (another account is missing), so
+				// this Diff says it; SinceMark drops it then, as it ends where it started.
+				s.record(d, at, Change{Subject: "portfolio", Key: "missing_accounts", Old: len(prev.Missing), New: len(cur.Missing), Trust: ct})
 			}
 		}
 	}
@@ -515,6 +527,21 @@ func unpricedKey(list []string, truncated bool, at time.Time) string {
 		_, _ = h.Write([]byte{'\n'})
 	}
 	return strconv.FormatUint(h.Sum64(), 16)
+}
+
+// coverageKey adds the missing accounts to the key of a snapshot, so that an
+// account leaving or returning re-bases every baseline. With none missing the key
+// is the unpriced one unchanged.
+func coverageKey(unpriced string, missing []string) string {
+	if len(missing) == 0 {
+		return unpriced
+	}
+	h := fnv.New64a()
+	for _, e := range missing {
+		_, _ = h.Write([]byte(e))
+		_, _ = h.Write([]byte{0})
+	}
+	return unpriced + "|missing:" + strconv.FormatUint(h.Sum64(), 16)
 }
 
 func (s *Store) portfolioChanges(d *Diff, at time.Time, prev, cur *portfolioState, trust proactive.Trust) {
@@ -922,6 +949,7 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	covered := !healthy && h.Healthy == nil && s.coveredLocked(h.Source, h.FailedAccounts)
 	s.noteSourceAs(ev.Source.Name, at, healthy)
 	st := s.noteSourceAs(h.Source, at, healthy)
 	if st == nil {
@@ -936,18 +964,22 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 		st.whole, st.unnamed, st.failed = false, false, nil
 	case h.Healthy != nil:
 		st.addFailed(h.Provider)
-	case len(failed) == 0 && len(h.FailedAccounts) > 0:
+	case len(failed) == 0 && len(h.FailedAccounts) > 0 && !covered:
 		st.unnamed = true
 	case len(failed) > 0:
 		for _, n := range failed {
 			st.addFailed(n)
 		}
-	default:
+	case len(h.FailedAccounts) == 0:
 		st.whole = true
 	}
 	if !healthy {
 		st.reason, st.lastErr = reason, at
-		st.consecutive++
+		// A report about accounts the snapshot already leaves out is not a step
+		// towards "unreadable": the source is being read.
+		if !covered {
+			st.consecutive++
+		}
 	} else if !st.degraded() {
 		st.consecutive = 0
 	}
@@ -955,6 +987,33 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 		s.record(d, at, stateChange(h.Source, was, now, trust))
 	}
 	return nil
+}
+
+// coveredLocked reports whether every account a failure report names is one the
+// current portfolio snapshot already leaves out. The caller holds the lock.
+func (s *Store) coveredLocked(source string, failed []string) bool {
+	return source == PortfolioSource && s.pf != nil && len(failed) > 0 &&
+		!slices.ContainsFunc(failed, func(a string) bool { return !slices.Contains(s.pf.Missing, a) })
+}
+
+// coverSource applies a partial snapshot to the source's health: the accounts it
+// names stay unreadable, everything else is readable. The caller holds the write
+// lock.
+func (s *Store) coverSource(d *Diff, at time.Time, source string, missing []string, trust proactive.Trust) {
+	st := s.sources[source]
+	if st == nil {
+		return
+	}
+	was := st.degraded()
+	st.whole, st.unnamed, st.failed, st.consecutive = false, false, nil, 0
+	for _, a := range missing {
+		if validAccountRef(a, MaxSymbolLen) {
+			st.addFailed(a)
+		}
+	}
+	if now := st.degraded(); now != was {
+		s.record(d, at, stateChange(source, was, now, trust))
+	}
 }
 
 func (st *sourceState) addFailed(name string) {

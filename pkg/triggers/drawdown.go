@@ -89,11 +89,11 @@ func tierOf(dd float64, tiers []float64) int {
 //
 // It refuses, and counts, a snapshot that is stale, restored, from a source below the
 // exchange's trust, whose class values do not add up to its total, or while the
-// portfolio source reports it cannot read an account (a half-loaded portfolio must
-// never look like a drawdown; the source emits only complete snapshots, and this
-// asserts it again). Tiers escalate only: inside the 24-hour window a tier is said
-// only if it is higher than the last one said for that reference, and the ledger is
-// forgotten after the window.
+// portfolio source reports it cannot read an account that the snapshot does not
+// name as left out (a half-loaded portfolio must never look like a drawdown).
+// Tiers escalate only: inside the 24-hour window a tier is said only if it is higher
+// than the last one said for that reference, and the ledger is forgotten after the
+// window.
 //
 // A drawdown is at most a Warning. Nothing here is protective and nothing acts.
 func (t *drawdown) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.Diff, st *State) ([]proactive.Candidate, error) {
@@ -130,7 +130,7 @@ func (t *drawdown) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.D
 		}
 	}
 
-	if ss, ok := v.SourceState(worldmodel.PortfolioSource); ok && ss.Degraded {
+	if ss, ok := v.SourceState(worldmodel.PortfolioSource); ok && ss.Degraded && !ss.Partial {
 		stats.DrawdownSourceDegraded.Add(1)
 		t.save(st, s, prevRaw)
 		return out, nil

@@ -298,6 +298,8 @@ type portfolioState struct {
 	Key               string
 	UnpricedN         int
 	UnpricedTruncated bool
+	// Missing are the accounts the values leave out; they are part of Key.
+	Missing []string `json:",omitempty"`
 
 	DayDate         string
 	DayStartUSD     float64
@@ -345,12 +347,12 @@ type fillState struct {
 }
 
 type sourceState struct {
-	lastEvent   time.Time
-	lastOK      time.Time // the last event that was not a failure report
-	lastErr     time.Time
-	reason      string
-	whole       bool                // degraded as a whole, not by account
-	failed      map[string]struct{} // accounts or providers that cannot be read
+	lastEvent time.Time
+	lastOK    time.Time // the last event that was not a failure report
+	lastErr   time.Time
+	reason    string
+	whole     bool                // degraded as a whole, not by account
+	failed    map[string]struct{} // accounts or providers that cannot be read
 	// unnamed: a failure was reported only under refused names. It marks the source
 	// and no account.
 	unnamed     bool

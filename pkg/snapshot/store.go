@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -343,6 +344,12 @@ func (s *Store) SnapshotSummary(ctx context.Context, f SummaryFilter) (*Summary,
 		summary.PrevChangePct = (summary.PrevChange / prevValue) * 100
 	}
 
+	if f.Label == LabelAuto {
+		if err := s.coverage(ctx, summary, fromClause, whereClause, args); err != nil {
+			return nil, err
+		}
+	}
+
 	// Group-by queries.
 	if f.GroupBy != "" {
 		groups, err := s.computeGroups(ctx, f, fromClause, whereClause, args)
@@ -353,6 +360,50 @@ func (s *Store) SnapshotSummary(ctx context.Context, f SummaryFilter) (*Summary,
 	}
 
 	return summary, nil
+}
+
+// coverage fills the summary's account-coverage fields from the notes of the
+// snapshots it counted.
+func (s *Store) coverage(ctx context.Context, summary *Summary, fromClause, whereClause string, args []any) error {
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(
+		`SELECT DISTINCT s.id, s.taken_at, s.note FROM %s%s ORDER BY s.taken_at ASC, s.id ASC`,
+		fromClause, whereClause), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var covers []string // the accounts left out, per snapshot, oldest first
+	missing := map[string]bool{}
+	for rows.Next() {
+		var id int64
+		var takenAt, note string
+		if err := rows.Scan(&id, &takenAt, &note); err != nil {
+			return err
+		}
+		m := MissingFromNote(note)
+		if len(m) > 0 {
+			summary.Partial++
+		}
+		for _, a := range m {
+			missing[a] = true
+		}
+		covers = append(covers, strings.Join(m, ","))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for a := range missing {
+		summary.Missing = append(summary.Missing, a)
+	}
+	sort.Strings(summary.Missing)
+	for _, c := range covers {
+		summary.MixedCoverage = summary.MixedCoverage || c != covers[0]
+	}
+	if n := len(covers); n > 1 {
+		summary.ChangeMixed = covers[n-1] != covers[0]
+		summary.PrevMixed = covers[n-1] != covers[n-2]
+	}
+	return nil
 }
 
 func (s *Store) computeGroups(ctx context.Context, f SummaryFilter, fromClause, whereClause string, args []any) ([]GroupSummary, error) {

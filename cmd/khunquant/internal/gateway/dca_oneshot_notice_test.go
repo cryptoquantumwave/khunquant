@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,10 +77,9 @@ type receiptRig struct {
 
 func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
 	t.Helper()
+	ownOrderLimiter(t)
 	ctx := context.Background()
 	ws := t.TempDir()
-	// A name of its own for every run: the order rate limiter counts by provider.
-	provider = fmt.Sprintf("%s-%d", provider, time.Now().UnixNano())
 	r := &receiptRig{cfg: config.DefaultConfig(), sink: &noticeSink{}, venue: &receiptVenue{}}
 	r.venue.tickerPrice = 24
 	broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) { return r.venue, nil })

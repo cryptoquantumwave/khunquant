@@ -31,6 +31,7 @@ func TestDCAOneShot_Bitkub(t *testing.T) {
 		{19, 1, ""},
 	} {
 		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
+			ownOrderLimiter(t)
 			now := time.Date(2026, 3, 11, 12, 1, 0, 0, time.UTC)
 			tools.SetClock(func() time.Time { return now })
 			t.Cleanup(func() { tools.SetClock(nil) })
@@ -65,9 +66,7 @@ func TestDCAOneShot_Bitkub(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A name of its own for every run: the order rate limiter is process-wide
-			// and counts by provider.
-			provider := fmt.Sprintf("bitkub-fake-%d-%d", tc.code, time.Now().UnixNano())
+			const provider = "bitkub-fake"
 			broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) {
 				return &bitkub.BitkubBrokerAdapter{BitkubExchange: ex}, nil
 			})

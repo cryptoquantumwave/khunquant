@@ -36,6 +36,7 @@ func TestDCAOneShot_BitkubFilled(t *testing.T) {
 		{"unfilled, then filled", []string{unfilled, filled}, false, "DCA plan 1: sold 12.5 SUI (SUI/THB) at 23.9, order 555. Execution 1 of 1. The plan is finished and has turned itself off."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ownOrderLimiter(t)
 			now := time.Date(2026, 3, 11, 12, 1, 0, 0, time.UTC)
 			tools.SetClock(func() time.Time { return now })
 			t.Cleanup(func() { tools.SetClock(nil) })
@@ -76,7 +77,7 @@ func TestDCAOneShot_BitkubFilled(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			provider := fmt.Sprintf("bitkub-filled-%d", time.Now().UnixNano())
+			const provider = "bitkub-filled"
 			broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) {
 				return &bitkub.BitkubBrokerAdapter{BitkubExchange: ex}, nil
 			})

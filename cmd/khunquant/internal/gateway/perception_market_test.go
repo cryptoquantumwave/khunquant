@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -163,7 +162,7 @@ func TestBrokerMarketReaders_RateLimitIsTaggedForTheSource(t *testing.T) {
 
 func TestPerception_MarketSourceIdleWithoutDemandAndPollsWhenDemanded(t *testing.T) {
 	st := registerStub(t, "stubmkt3")
-	limiterBefore := broker.DefaultLimiter.Status()
+	ownOrderLimiter(t)
 
 	// no demand: the source runs (it is in the stats) and makes no read.
 	f := newAssemblyFixture(t, liveWithPerception())
@@ -216,7 +215,7 @@ func TestPerception_MarketSourceIdleWithoutDemandAndPollsWhenDemanded(t *testing
 		t.Fatalf("market stats = %+v", ms)
 	}
 
-	if after := broker.DefaultLimiter.Status(); !reflect.DeepEqual(limiterBefore, after) {
-		t.Fatalf("the trading limiter changed: %v -> %v", limiterBefore, after)
+	if spent := broker.DefaultLimiter.Status(); len(spent) != 0 {
+		t.Fatalf("perception spent order tokens: %v", spent)
 	}
 }

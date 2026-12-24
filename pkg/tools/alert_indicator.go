@@ -33,7 +33,7 @@ func (t *SetIndicatorAlertTool) WithTriggers(f AlertTriggersFunc) *SetIndicatorA
 func (t *SetIndicatorAlertTool) Name() string { return NameSetIndicatorAlert }
 
 func (t *SetIndicatorAlertTool) Description() string {
-	return "Create, list, or cancel indicator-based alerts. An alert fires when a computed indicator value (RSI, MACD, SMA, EMA) crosses a threshold. SMA and EMA support any period (e.g. SMA50, EMA200, EMA350). Use action='create', 'list', or 'cancel'."
+	return "Create, list, or cancel indicator-based alerts. An alert fires when a computed indicator value (RSI, MACD, SMA, EMA) crosses a threshold. SMA and EMA support any period (e.g. SMA50, EMA200, EMA350). Use action='create', 'list', or 'cancel'. An alert only notifies and places no order: for 'when X, sell/buy', use create_dca_plan with a trigger and guardrails.max_total_executions."
 }
 
 func (t *SetIndicatorAlertTool) Parameters() map[string]any {

@@ -1,0 +1,58 @@
+# A 15m RSI alert with market_poll_seconds 7200: RSI goes over 70 at one bar close and is
+# back under it at the next. Both happen between two polls, so an alert whose candles are
+# read at the poll's pace never sees it; read when the bar closes, the owner is told just
+# after that close.
+#
+# The price falls gently first, so RSI starts far under the line. The bar 12:30-12:45
+# closes at 106 (RSI about 77) and the bar 12:45-13:00 at 98 (about 46). The first read
+# that has a baseline is before 12:30 on either schedule.
+version: 1
+scenario: indicator-alert-long-poll
+covers: [ALERT-CADENCE]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-11-16T10:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, market_poll_seconds: 7200 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100 }
+account:
+  binance: { balances: { USDT: 10000 } }
+setup:
+  - call_tool:
+      as: owner
+      name: set_indicator_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, timeframe: 15m, indicator: RSI, period: 14, condition: above, threshold: 70 }
+timeline:
+  - at: "+0m"
+    market.path: { symbol: BTC/USDT, to: 96, over: 2h, shape: linear }
+  - run_until: "+2h35m"
+  - market.set: { symbol: BTC/USDT, price: 106 }
+  - run_until: "+2h47m"
+  - market.set: { symbol: BTC/USDT, price: 98 }
+  - run_until: "+4h30m"
+expect:
+  - id: alert-was-set
+    event: { kind: tool.call, fields: { name: set_indicator_alert, is_error: false } }
+    count: ">= 1"
+  # the alert's candles were read at all, so a silence is not a dead alert.
+  - id: candles-were-judged
+    event: { kind: perception.market.candle_closed }
+    count: ">= 1"
+  - id: told-just-after-the-close
+    message: { to: owner, contains: ["RSI(14) 15m of BTC/USDT just crossed above"], count: 1 }
+    within: { from: "+2h45m", to: "+2h47m" }
+  - id: told-once
+    message: { to: owner, contains: ["RSI(14) 15m of BTC/USDT"], count: 1 }
+    within: { from: "+0m", to: "+4h30m" }

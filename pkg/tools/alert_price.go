@@ -192,7 +192,7 @@ func (t *SetPriceAlertTool) createTriggerAlert(ctx context.Context, at AlertTrig
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
 	}
-	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s%s",
-		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote,
+	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s%s%s",
+		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote, pricePollNote(t.cfg),
 		notWatchedNote(marketWatchProblem(t.cfg, providerID, account))))
 }

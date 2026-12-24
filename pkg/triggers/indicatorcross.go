@@ -240,7 +240,7 @@ func (t *indicatorCross) Demands() []perception.Demand {
 	}}
 }
 
-// Evaluate judges the alert on a bar that has just closed, from the closes the
+// Evaluate judges the alert on the bars that have just closed, from the closes the
 // event carried: the world model does not track candles, so the Diff of the event is
 // empty and holds the event's payload (worldmodel.Diff.Payload). The forming bar never reaches it: the market source emits closed
 // bars only, and a wick inside an open bar changes nothing here.
@@ -271,29 +271,50 @@ func (t *indicatorCross) Evaluate(_ context.Context, v worldmodel.View, d worldm
 		t.cfg.Stats.BarsTooFew.Add(1)
 		return nil, nil
 	}
-	value, ok := t.p.IndicatorValue(c.Closes)
+	latest, ok := t.valueAt(c, len(c.Closes))
 	if !ok {
 		t.cfg.Stats.IndicatorInvalid.Add(1)
 		return nil, nil
 	}
 
 	cs := loadCross(st)
-	fired := t.line.step(&cs, value, v.Now())
-	saveCross(st, cs, fired, t.p.Recurring)
-	if !fired {
+	hit := t.judge(&cs, c, latest, v.Now())
+	saveCross(st, cs, hit != nil, t.p.Recurring)
+	switch {
+	case hit == nil:
 		return nil, nil
+	case hit.late:
+		t.cfg.Stats.Fired.Add(1)
+		return []proactive.Candidate{t.lateCandidate(hit, latest, trust, v)}, nil
 	}
 	t.cfg.Stats.Fired.Add(1)
-	return []proactive.Candidate{t.candidate(value, trust, v)}, nil
+	return []proactive.Candidate{t.candidate(latest, trust, v)}, nil
 }
 
+// shown is the threshold and a value of the indicator as a message writes them: every
+// indicator but the RSI is in the pair's quote currency.
+func (t *indicatorCross) shown(value float64) (threshold, now string) {
+	threshold, now = fmtExact(t.p.Threshold), fmtPrice(value)
+	if t.p.Indicator != IndRSI {
+		threshold, now = withBaht(t.p.Symbol, threshold), withBaht(t.p.Symbol, now)
+	}
+	return threshold, now
+}
+
+// candidate is what the alert says when it fires on the newest bar. value is the
+// indicator there.
 func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
+	return t.candidateSince(value, "", trust, v)
+}
+
+// candidateSince is candidate for a crossing that may be older: value is the indicator
+// now, and when, if set, says when it crossed.
+func (t *indicatorCross) candidateSince(value float64, when string, trust proactive.Trust,
+	v worldmodel.View,
+) proactive.Candidate {
 	thai := t.cfg.isThai()
 	thr := fmtThreshold(t.p.Threshold) // the key's form: no separators
-	shownThr, now := fmtExact(t.p.Threshold), fmtPrice(value)
-	if t.p.Indicator != IndRSI { // every other indicator is in the pair's quote currency
-		shownThr, now = withBaht(t.p.Symbol, shownThr), withBaht(t.p.Symbol, now)
-	}
+	shownThr, now := t.shown(value)
 	msg := CleanAlertMessage(t.p.Message)
 	ev := map[string]any{
 		"value": value, "threshold": t.p.Threshold, "direction": t.p.Direction,
@@ -304,9 +325,11 @@ func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v world
 		ev["period"] = t.p.Period
 	}
 	key := IndicatorCrossKey(t.p.Provider, t.p.Symbol, t.p.Timeframe, t.p.Indicator, t.p.Period, t.p.Direction, thr)
-	c := crossCandidate(key, t.p.Symbol,
-		crossTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now),
-		"", msg, thai,
+	title := crossTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now)
+	if when != "" {
+		title = crossLateTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now, when)
+	}
+	c := crossCandidate(key, t.p.Symbol, title, "", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindIndicatorCross, t.p.Symbol, thai, c)

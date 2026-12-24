@@ -54,7 +54,8 @@ type Demand struct {
 	// Timeframe is the candle size ("1m", "1h", "1d"); OHLCV only.
 	Timeframe string
 	// MinInterval is how fresh the demander needs the data. Zero means "as often
-	// as the source polls"; a source never polls faster than its own cadence.
+	// as the source polls"; a source never polls faster than its own cadence. It does
+	// not apply to OHLCV: a candle series is read when its bar closes.
 	MinInterval time.Duration
 	// Lookback is how many closed candles the demander wants to see in each
 	// candle_closed event (OHLCV only). Zero is one; a source caps it.

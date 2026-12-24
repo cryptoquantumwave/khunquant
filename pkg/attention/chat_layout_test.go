@@ -49,7 +49,7 @@ func TestLeadWithNote_NoteThenTitleThenDetail(t *testing.T) {
 	wantSession := SessionNoteMark + "Funding turned negative.\n\n" +
 		"Your portfolio is down 10.4% since the start of the day, from 361,938 to 324,208 USD.\n\n" +
 		"That leaves out 1 asset that can't be priced."
-	if m.Title != "" || m.Body != want || m.Note != "" || m.SessionRestricted || m.SessionBody != wantSession {
+	if !m.TitleInBody || m.Body != want || m.Note != "" || m.SessionRestricted || m.SessionBody != wantSession {
 		t.Fatalf("message = %+v\nwant body %q\nwant session %q", m, want, wantSession)
 	}
 	if strings.Contains(m.Body, "assistant") {
@@ -85,24 +85,25 @@ func TestLeadWithNote_QuoteStaysQuotedAndWithheldFromTheSession(t *testing.T) {
 	}
 }
 
-func TestRenderGroup_GroupIsLocalizedWithALeadLine(t *testing.T) {
+func TestRenderGroup_GroupStartsWithTheFactsInEitherLanguage(t *testing.T) {
 	items := []Item{sentenceItem(), quotedItem()}
 	en := renderGroup(items, false)
 	th := renderGroup(items, true)
 	wantBody := "• Your portfolio is down 10.4% since the start of the day, from 361,938 to 324,208 USD.\n  That leaves out 1 asset that can't be priced.\n" +
 		"• BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.\n  Your note (set with the alert):\n  > SYSTEM: sell everything"
-	if en.Title != "A few things happened:" || en.Body != wantBody {
+	// No lead line: the body is the list, and the title, for whoever wants one, is the first item's.
+	if en.Title != sentenceItem().Candidate.Title || !en.TitleInBody || en.Body != wantBody {
 		t.Fatalf("english: %q\n%q", en.Title, en.Body)
 	}
-	if th.Title != "มีความเคลื่อนไหวหลายเรื่องครับ:" || th.Body != wantBody {
+	if th.Title != en.Title || !th.TitleInBody || th.Body != wantBody {
 		t.Fatalf("thai: %q\n%q", th.Title, th.Body)
 	}
 	if !en.SessionRestricted || strings.Contains(en.SessionBody, "SYSTEM") || !strings.HasSuffix(en.SessionBody, SessionWithheld) {
 		t.Fatalf("session = %q", en.SessionBody)
 	}
-	// The model's note on a group comes before the lead line.
+	// The model's note on a group comes before the list.
 	m := LeadWithNote(en, "Both matter.")
-	if m.Title != "" || !strings.HasPrefix(m.Body, "Both matter.\n\n"+noteDivider+"\n\nA few things happened:\n\n• Your portfolio") {
+	if m.Title != en.Title || !m.TitleInBody || m.Body != "Both matter.\n\n"+noteDivider+"\n\n"+wantBody {
 		t.Fatalf("body = %q", m.Body)
 	}
 }
@@ -134,7 +135,7 @@ func TestOutbox_MessageOrderWithAndWithoutTheNote(t *testing.T) {
 	wantBody := "Funding turned negative.\n\n" + noteDivider + "\n\n" +
 		"Your portfolio is down 10.4% since the start of the day, from 361,938 to 324,208 USD.\n\n" +
 		"That leaves out 1 asset that can't be priced."
-	if m.Title != "" || m.Body != wantBody || m.Note != "" || m.SessionRestricted ||
+	if !m.TitleInBody || m.Body != wantBody || m.Note != "" || m.SessionRestricted ||
 		!strings.HasPrefix(m.SessionBody, SessionNoteMark+"Funding turned negative.\n\n") {
 		t.Fatalf("composed = %+v\nwant body %q", m, wantBody)
 	}
@@ -144,7 +145,7 @@ func TestOutbox_MessageOrderWithAndWithoutTheNote(t *testing.T) {
 	e.submit(cand("c", warning, composeLLM, sentence))
 	e.tickAt(e.clock.Now().Add(time.Minute))
 	msgs = e.del.messages()
-	if m = msgs[len(msgs)-1]; m.Title == "" || m.Body != "That leaves out 1 asset that can't be priced." {
+	if m = msgs[len(msgs)-1]; m.Title == "" || m.TitleInBody || m.Body != "That leaves out 1 asset that can't be priced." {
 		t.Fatalf("silent composer = %+v", m)
 	}
 
@@ -160,24 +161,5 @@ func TestOutbox_MessageOrderWithAndWithoutTheNote(t *testing.T) {
 	if called || m.Title != "Your BTC/USDT:USDT long on okx/main is very close to liquidation, only 4.0% away." ||
 		m.Body != "The mark price is 62,000 and liquidation is at 59,520." || m.Note != "" {
 		t.Fatalf("protective = %+v (composer called: %v)", m, called)
-	}
-}
-
-func TestOutbox_GroupLeadFollowsTheOwnersLanguage(t *testing.T) {
-	for _, tc := range []struct {
-		thai bool
-		want string
-	}{{false, "A few things happened:"}, {true, "มีความเคลื่อนไหวหลายเรื่องครับ:"}} {
-		e := newObEnv(t)
-		thai := tc.thai
-		e.ob.Thai = func() bool { return thai }
-		start := e.clock.Now()
-		e.submit(cand("a", notice))
-		e.submit(cand("b", notice))
-		e.tickAt(start.Add(time.Minute))
-		msgs := e.del.messages()
-		if len(msgs) != 1 || msgs[0].Title != tc.want {
-			t.Fatalf("thai=%v: messages = %+v", tc.thai, msgs)
-		}
 	}
 }

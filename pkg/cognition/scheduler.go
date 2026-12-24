@@ -136,6 +136,10 @@ type Job struct {
 	Deadline time.Duration
 	// Budgeted jobs count against WakesPerHour and TokensPerDay.
 	Budgeted bool
+	// Optional marks a Budgeted job that must not cost the others anything they need: it
+	// runs only while less than half of each budget is spent, by every kind together, and
+	// no job yields to it (YieldTo).
+	Optional bool
 	// Run does the work and reports what it spent. Its ctx carries the values
 	// of the Submit ctx and is cancelled by the deadline, by CancelAll, by the
 	// scheduler stopping and by the Submit ctx.
@@ -467,7 +471,7 @@ func (s *Scheduler) runItem(it *item) Result {
 	var day string
 	if j.Budgeted {
 		var reason string
-		day, reason = s.budget.check(it.base, j.Kind)
+		day, reason = s.budget.check(it.base, j.Kind, j.Optional)
 		if reason != "" {
 			return s.fallback(it, reason, ErrBudgetExhausted)
 		}
@@ -585,14 +589,14 @@ func (s *Scheduler) expire(it *item) {
 	it.finish(Result{Err: fmt.Errorf("%w (%s)", ErrQueueWait, it.job.MaxQueueWait)})
 }
 
-// waitingKind reports whether a job other than self, of one of kinds, is queued
-// and its submitter still waits for it.
+// waitingKind reports whether a job other than self, of one of kinds and not Optional, is
+// queued and its submitter still waits for it.
 func (s *Scheduler) waitingKind(self *item, kinds []proactive.TurnKind) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for p := range s.queues {
 		for _, c := range s.queues[p] {
-			if c != self && slices.Contains(kinds, c.job.Kind) && c.submit.Err() == nil {
+			if c != self && !c.job.Optional && slices.Contains(kinds, c.job.Kind) && c.submit.Err() == nil {
 				return true
 			}
 		}

@@ -36,7 +36,7 @@ func TestGroup_ThreeInWindow_OneMessage(t *testing.T) {
 		t.Fatalf("%d messages after the window, want 1", len(msgs))
 	}
 	m := msgs[0]
-	if m.Title != "A few things happened:" || m.Digest || m.Silent || m.Severity != notice || len(m.Decisions) != 3 {
+	if m.Title != "title a" || !m.TitleInBody || m.Digest || m.Silent || m.Severity != notice || len(m.Decisions) != 3 {
 		t.Fatalf("message = %+v", m)
 	}
 	for _, k := range []string{"title a", "title b", "title c"} {
@@ -81,7 +81,7 @@ func TestGroup_ProtectiveFlushesImmediately(t *testing.T) {
 		t.Fatalf("%d messages after a protective Critical, want 1", len(msgs))
 	}
 	m := msgs[0]
-	if m.Severity != critical || len(m.Decisions) != 3 || m.Title != "A few things happened:" {
+	if m.Severity != critical || len(m.Decisions) != 3 || m.Title != "title liquidation:btc" || !m.TitleInBody {
 		t.Fatalf("message = %+v", m)
 	}
 	// ranked: critical first, then warning, then notice.

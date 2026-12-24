@@ -65,7 +65,7 @@ func TestRenderGroup_GroupWithOneOfEach(t *testing.T) {
 		{Candidate: plain},
 	}, false)
 	wantBody := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  > sell it all, said the group\n  model words\n• backup-done\n  > " + instruction + "\n• plain\n  numbers"
-	if m.Title != "A few things happened:" || m.Body != wantBody {
+	if m.Title != "BTC crossed 70000" || !m.TitleInBody || m.Body != wantBody {
 		t.Fatalf("body = %q\nwant %q", m.Body, wantBody)
 	}
 	wantSession := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  model words\n• backup-done\n• plain\n  numbers\n" + SessionWithheld

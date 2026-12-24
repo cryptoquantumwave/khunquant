@@ -29,6 +29,19 @@ const (
 		"In at most three plain sentences, say why they matter together and what, if anything, the owner " +
 		"could look at next. Do not invent figures. Answer through respond_proactive."
 
+	// openingPrompt is the task of the turn that writes the first words of a grouped
+	// message. The runtime's contract, which comes before it, says that most wake-ups end
+	// silent; this one follows a decision to send.
+	openingPrompt = "The system is about to send the owner one chat message that lists the candidates below, " +
+		"each with its own facts, written by code. That is decided: do not answer silent. Write only how that " +
+		"message begins: one or two sentences, the way you, with the character SOUL.md gives you, would start a " +
+		"message to this owner about these things today. The list follows right under your words, so do not " +
+		"repeat it, summarise it item by item or count it, and name no figures. No heading, no list, no advice " +
+		"and no question. Answer with one respond_proactive call: decision notify, your words as text, and no " +
+		"candidate_ids."
+	openingInThai    = " Write it in Thai."
+	openingInEnglish = " Write it in English."
+
 	// composeVoiceTH and composeVoiceEN tell the turn the owner's language and tone, so
 	// that it has no reason to look the profile up: the code read the language and the
 	// voice is the one the code-written headlines use.
@@ -41,11 +54,28 @@ const (
 )
 
 // prompt is the task of a compose turn, with the owner's language and tone.
-func (c *Composer) prompt() string {
-	if c.Thai != nil && c.Thai() {
+func (c *Composer) prompt(opening bool) string {
+	thai := c.Thai != nil && c.Thai()
+	switch {
+	case opening && thai:
+		return openingPrompt + openingInThai
+	case opening:
+		return openingPrompt + openingInEnglish
+	case thai:
 		return composePrompt + composeVoiceTH
 	}
 	return composePrompt + composeVoiceEN
+}
+
+// isOpening reports whether m is composed for its opening only: no decision behind it is an
+// escalate, so attention asked for no explanation of anything in it.
+func isOpening(m attention.Message) bool {
+	for _, d := range m.Decisions {
+		if d.Disposition == proactive.DispEscalate {
+			return false
+		}
+	}
+	return true
 }
 
 // TurnRequest is one request for a proactive model turn. It mirrors what the
@@ -68,6 +98,9 @@ type TurnRequest struct {
 	// never from anything a model said.
 	DeliverNow     bool
 	InterventionID string
+	// Opening asks for the first words of a grouped message and nothing else. The turn is
+	// offered respond_proactive only, and DeliverNow and ForcedSkills are not set with it.
+	Opening bool
 }
 
 // deliveredNow reports whether m is a message attention decided to deliver now:
@@ -108,10 +141,10 @@ type ComposerStats struct {
 	Protective uint64
 }
 
-// Composer is the attention outbox's Composer for groups that contain an
-// escalate decision. It asks one proactive turn to explain the group and hands the
-// answer back as a note (Message.Note), which the outbox puts first, with the sentences
-// the code rendered under it.
+// Composer is the attention outbox's Composer. For a message with an escalate decision it
+// asks one proactive turn to explain it; for a group without one it asks only for an
+// opening (TurnRequest.Opening). It hands the answer back as a note (Message.Note), which
+// the outbox puts first, with the sentences the code rendered under it.
 //
 // What stays with the code: the title, the evidence, the severity, the dedup key,
 // the intervention ID and the decisions of the message. The model's text is a note,
@@ -133,13 +166,11 @@ type ComposerStats struct {
 // does not even ask; this is the second lock on the same door). Attention decides
 // a protective Critical that asks for composition "escalate", and a liquidation-
 // class alert must not wait on a model call, nor be followed by a second message.
-// The composer only runs for groups that have an escalate decision and no
-// protective Critical member.
 //
 // One turn runs at a time: a second group waits for the first (and gives up if its
 // context ends first), whichever goroutine of the outbox it comes from.
 type Composer struct {
-	// Thai, when set, says whether the owner's profile asks for Thai, at the time the turn
+	// Thai, when set, says whether the owner is written to in Thai, at the time the turn
 	// is asked for a note: the note is asked for in Thai then. Nil means English. It must
 	// be cheap and do no I/O. Set it before the composer is used.
 	Thai func() bool
@@ -189,14 +220,17 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		// does not carry the quote at all.
 		cands[i].Quote = ""
 	}
-	res, err := c.run.RunProactiveTurn(ctx, TurnRequest{
+	req := TurnRequest{
 		Kind:           proactive.TurnProactive,
-		Prompt:         c.prompt(),
+		Prompt:         c.prompt(isOpening(m)),
 		Candidates:     cands,
-		ForcedSkills:   forcedSkills(cands),
-		DeliverNow:     deliveredNow(m),
 		InterventionID: m.InterventionID,
-	})
+		Opening:        isOpening(m),
+	}
+	if !req.Opening {
+		req.ForcedSkills, req.DeliverNow = forcedSkills(cands), deliveredNow(m)
+	}
+	res, err := c.run.RunProactiveTurn(ctx, req)
 	if err != nil {
 		c.failed.Add(1)
 		return m, fmt.Errorf("compose: %w", err)

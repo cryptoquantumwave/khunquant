@@ -125,6 +125,23 @@ type ProactiveTurnRequest struct {
 	// InterventionID is the ID of the message the turn composes for; a proposal the
 	// turn creates carries it.
 	InterventionID string
+	// Opening marks the turn that writes the first words of a grouped message no decision
+	// of which asked for a model (TurnProactive only). It may do less than any other turn,
+	// whatever the rest of the request says: see openingRequest. It is one model call, and
+	// with the scheduler an optional job (cognition.Job.Optional).
+	Opening bool
+}
+
+// openingRequest is req held to what an opening may do: it is offered respond_proactive
+// and nothing else, it is never "delivered now", so propose_order stays closed
+// (tools.ProposalScope), and it carries no skill and no background changes, whose window
+// it would otherwise move past the next turn that needs them.
+func openingRequest(req ProactiveTurnRequest) ProactiveTurnRequest {
+	req.Tools = []string{tools.NameRespondProactive}
+	req.DeliverNow = false
+	req.ForcedSkills = nil
+	req.CallerSuppliesChanges = true
+	return req
 }
 
 // ProactiveTurnResult is what a proactive turn decided. Nothing in it has been
@@ -201,6 +218,12 @@ func (al *AgentLoop) RunProactiveTurn(
 	ctx context.Context,
 	req ProactiveTurnRequest,
 ) (ProactiveTurnResult, error) {
+	if req.Opening {
+		if req.Kind != proactive.TurnProactive {
+			return ProactiveTurnResult{}, fmt.Errorf("proactive turn: an opening cannot be of kind %q", req.Kind)
+		}
+		req = openingRequest(req)
+	}
 	if al.scheduler() == nil || inScheduledJob(ctx) ||
 		(req.Kind != proactive.TurnProactive && req.Kind != proactive.TurnHeartbeatLegacy) {
 		return al.runProactiveTurn(ctx, req)
@@ -228,6 +251,9 @@ func (al *AgentLoop) RunProactiveTurn(
 		// what keeps the delivery inside the decision's lease. A turn that waits
 		// out its bound is dropped unrun and its caller sends the template.
 		spec.MaxQueueWait = proactiveQueueWait
+		if req.Opening {
+			spec.Optional, spec.MaxQueueWait = true, min(proactiveQueueWait, proactive.OpeningQueueWait)
+		}
 	} else {
 		// The sweep's deadline bounds the whole turn, as it always did, so it starts
 		// here and covers the wait in the queue. It gives way to a compose turn at
@@ -376,6 +402,10 @@ func (al *AgentLoop) runProactiveTurn(
 	compose := req.Kind == proactive.TurnProactive && !composeTurnLegacy
 	if compose && len(req.Candidates) > 0 {
 		endTurnWhen = func() bool { return composeDecided(collector.Decisions(), req.Candidates) }
+	}
+	if req.Opening {
+		maxIterations = 1
+		endTurnWhen = func() bool { return len(collector.Decisions()) > 0 }
 	}
 	if sweep {
 		maxIterations = sweepMaxIterations

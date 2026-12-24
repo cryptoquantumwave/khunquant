@@ -80,21 +80,27 @@ func (b *budgetStore) dayKey(t time.Time) string {
 // check decides whether a Budgeted job of kind may run now. On success it
 // records the wake and returns the day to charge the job to; otherwise it
 // returns the Fallback reason. It fails closed: a budget that cannot be read is
-// treated as spent.
-func (b *budgetStore) check(ctx context.Context, kind proactive.TurnKind) (day, reason string) {
+// treated as spent. An optional job is held to half of each limit, so that the other
+// half is there for the rest whatever the optional ones do.
+func (b *budgetStore) check(ctx context.Context, kind proactive.TurnKind, optional bool) (day, reason string) {
 	now := b.clock.Now()
 	day = b.dayKey(now)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.pruneLocked(now)
-	if len(b.wakes) >= max(b.cfg.WakesPerHour, 0) {
-		b.logExhaustedLocked(kind, day, "wakes_per_hour")
+	wakes, limit := max(b.cfg.WakesPerHour, 0), max(b.cfg.TokensPerDay, 0)
+	logExhausted := b.logExhaustedLocked
+	if optional {
+		wakes, limit = wakes/2, limit/2
+		logExhausted = func(proactive.TurnKind, string, string) {} // the budget is not exhausted
+	}
+	if len(b.wakes) >= wakes {
+		logExhausted(kind, day, "wakes_per_hour")
 		return day, ReasonBudgetExhausted
 	}
-	limit := max(b.cfg.TokensPerDay, 0)
 	if limit == 0 {
-		b.logExhaustedLocked(kind, day, "tokens_per_day")
+		logExhausted(kind, day, "tokens_per_day")
 		return day, ReasonBudgetExhausted
 	}
 	used, err := b.dayTokens(ctx, day)
@@ -106,7 +112,7 @@ func (b *budgetStore) check(ctx context.Context, kind proactive.TurnKind) (day, 
 		return day, ReasonBudgetExhausted
 	}
 	if used >= limit {
-		b.logExhaustedLocked(kind, day, "tokens_per_day")
+		logExhausted(kind, day, "tokens_per_day")
 		return day, ReasonBudgetExhausted
 	}
 	b.wakes = append(b.wakes, now)

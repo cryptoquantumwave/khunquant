@@ -117,6 +117,9 @@ func TestAttention_LiveRunsAndReloadDoesNotLeak(t *testing.T) {
 	if first == nil || run1 == nil {
 		t.Fatalf("live attention not running: outbox %v runner %v", first, run1)
 	}
+	if first.Composer == nil {
+		t.Error("no composer without the perception pipeline: a heartbeat's group gets no opening")
+	}
 	if isClosed(run1.done) {
 		t.Fatal("the Run loop is not running")
 	}

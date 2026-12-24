@@ -67,6 +67,7 @@ func (a agentTurnRunner) RunProactiveTurn(ctx context.Context, req engine.TurnRe
 		Model:          req.Model,
 		DeliverNow:     req.DeliverNow,
 		InterventionID: req.InterventionID,
+		Opening:        req.Opening,
 	})
 	return engine.TurnResult{
 		Decisions: res.Decisions, FinalText: res.FinalText, ContractViolated: res.ContractViolated,

@@ -46,7 +46,7 @@ func TestRenderGroup_GroupedListsTitleDetailAndProse(t *testing.T) {
 		detailItem("second", "", ""),
 		detailItem("third", "third detail", ""),
 	}, false)
-	if m.Title != "A few things happened:" {
+	if m.Title != "first" || !m.TitleInBody {
 		t.Fatalf("title = %q", m.Title)
 	}
 	want := "• first\n  first detail\n  second detail line\n  prose a\n• second\n• third\n  third detail"

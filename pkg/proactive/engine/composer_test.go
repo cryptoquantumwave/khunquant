@@ -62,6 +62,7 @@ func template() attention.Message {
 	return attention.Message{
 		InterventionID: "IV", Severity: proactive.SeverityWarning,
 		Title: "BTC fell 6%", Body: "", DedupKey: "k",
+		Decisions: []attention.Decision{{Disposition: proactive.DispEscalate}},
 	}
 }
 

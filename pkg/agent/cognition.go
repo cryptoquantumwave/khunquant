@@ -71,6 +71,7 @@ type turnSpec struct {
 	Priority cognition.Priority
 	Session  string
 	Budgeted bool
+	Optional bool // see cognition.Job
 	Deadline time.Duration
 	// MaxQueueWait and YieldTo are the job's (see cognition.Job).
 	MaxQueueWait time.Duration
@@ -103,7 +104,7 @@ func (al *AgentLoop) submit(
 	}
 	ch, err := s.Submit(ctx, cognition.Job{
 		Kind: spec.Kind, Priority: spec.Priority, SessionKey: spec.Session,
-		Deadline: spec.Deadline, Budgeted: spec.Budgeted,
+		Deadline: spec.Deadline, Budgeted: spec.Budgeted, Optional: spec.Optional,
 		MaxQueueWait: spec.MaxQueueWait, YieldTo: spec.YieldTo,
 		Run: func(jctx context.Context) (cognition.Usage, error) {
 			st.started.Store(true)

@@ -230,6 +230,9 @@ const (
 	// turn's own deadline starts when it gets the slot, so a wait does not eat it
 	// (only ComposeTotal does).
 	ComposeQueueWait = 45 * time.Second
+	// OpeningQueueWait is the same wait for the turn that writes the opening of a grouped
+	// message. It is short: the message is complete without one.
+	OpeningQueueWait = 15 * time.Second
 	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
 	// is what the outbox allows one composition (composeTimeout), so a note that
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait

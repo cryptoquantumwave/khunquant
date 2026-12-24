@@ -500,3 +500,34 @@ func TestNewHeartbeatService_BelowMin_Clamps(t *testing.T) {
 		t.Error("expected enabled=false")
 	}
 }
+
+// A governed heartbeat's silent summary is written to the log, on one line; what a
+// legacy handler returns silently is the model's answer and is not.
+func TestExecuteHeartbeat_SilentSummaryIsLogged(t *testing.T) {
+	for _, tc := range []struct {
+		contract Contract
+		want     string
+	}{
+		{ContractGoverned, "Heartbeat OK - silent: sweep: no changes; sources failed: portfolio\n"},
+		{ContractLegacy, "Heartbeat OK - silent\n"},
+	} {
+		tmpDir := t.TempDir()
+		hs := NewHeartbeatService(tmpDir, 30, true, state.NewManager(tmpDir))
+		hs.stopChan = make(chan struct{})
+		hs.SetContract(tc.contract)
+		hs.SetHandler(func(string, string, string) *tools.ToolResult {
+			return tools.SilentResult("sweep: no changes;\nsources failed: portfolio")
+		})
+		if err := os.WriteFile(filepath.Join(tmpDir, "HEARTBEAT.md"), []byte("Test task"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hs.executeHeartbeat()
+		data, err := os.ReadFile(filepath.Join(tmpDir, "heartbeat.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), tc.want) {
+			t.Errorf("contract %v: log lacks %q:\n%s", tc.contract, tc.want, data)
+		}
+	}
+}

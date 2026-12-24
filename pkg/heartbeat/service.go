@@ -562,7 +562,13 @@ func (hs *HeartbeatService) executeHeartbeat() {
 
 	// Check if silent
 	if result.Silent {
-		hs.logInfof("Heartbeat OK - silent")
+		// A governed handler's silent result is a summary made by code (names and
+		// counts). A legacy one is the model's answer, which is not logged.
+		if summary := oneLineSummary(result.ForLLM); contract == ContractGoverned && summary != "" {
+			hs.logInfof("Heartbeat OK - silent: %s", summary)
+		} else {
+			hs.logInfof("Heartbeat OK - silent")
+		}
 		return
 	}
 
@@ -581,6 +587,18 @@ func (hs *HeartbeatService) executeHeartbeat() {
 	}
 
 	hs.logInfof("Heartbeat completed: %s", result.ForLLM)
+}
+
+// maxSummaryRunes bounds a silent result's summary in the log.
+const maxSummaryRunes = 600
+
+// oneLineSummary is s on one line of at most maxSummaryRunes characters.
+func oneLineSummary(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxSummaryRunes {
+		return string(r[:maxSummaryRunes]) + "…"
+	}
+	return s
 }
 
 // GovernedPrompt is the prompt a governed heartbeat gives its proactive turn:

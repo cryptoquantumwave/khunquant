@@ -141,6 +141,8 @@ func proposeMandateFor(ctx context.Context, cfg *config.Config, store *dca.Store
 		return "\nNo mandate was proposed: mandates cover buys only. The plan keeps running on its scheduled job."
 	case plan.Trigger != nil:
 		return "\nNo mandate was proposed: a plan with an indicator trigger is not covered by mandates in this change. The plan keeps running on its scheduled job."
+	case plan.MaxTotalExec > 0:
+		return "\nNo mandate was proposed: a plan with a total cap is not covered by mandates. The plan keeps running on its scheduled job."
 	case strings.Contains(plan.Symbol, ":"):
 		return "\nNo mandate was proposed: mandates cover spot symbols only. The plan keeps running on its scheduled job."
 	}

@@ -3,6 +3,7 @@ package dca
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -141,4 +142,133 @@ func DialSkipNotice(thai bool, planID int64, symbol, reason, day string) Notice 
 		Title: fmt.Sprintf("DCA plan %d: buy skipped by your autonomy setting", planID),
 		Body: fmt.Sprintf("The buy of DCA plan %d (%s) was skipped and nothing was bought: %s. "+
 			"You set mandated buys not to run on their own. This notice is sent once a day per plan.", planID, symbol, reason)}
+}
+
+// RefusalText words why an order of a capped plan was refused. code is the
+// exchange's error class, "reauth", "nothing_filled" or "not_sent"; none of the
+// exchange's own text is carried.
+func RefusalText(code string, th bool) string {
+	pick := func(en, thai string) string {
+		if th {
+			return thai
+		}
+		return en
+	}
+	switch code {
+	case "reauth":
+		return pick("the account needs signing in again", "ต้องเข้าสู่ระบบบัญชีใหม่")
+	case "nothing_filled":
+		return pick("the order ended with nothing filled", "คำสั่งจบโดยไม่มีการจับคู่เลย")
+	case "not_sent":
+		return pick("the order was refused before it reached the exchange", "คำสั่งถูกปฏิเสธก่อนส่งถึง exchange")
+	case "InsufficientFunds":
+		return pick("not enough balance", "ยอดคงเหลือไม่พอ") + " (" + code + ")"
+	case "InvalidOrder":
+		return pick("the exchange did not accept the order, often because it is below the minimum size",
+			"exchange ไม่รับคำสั่ง มักเป็นเพราะต่ำกว่าขนาดขั้นต่ำ") + " (" + code + ")"
+	}
+	return pick("the exchange refused the order", "exchange ปฏิเสธคำสั่ง") + " (" + code + ")"
+}
+
+func sideThai(side string) string {
+	if side == "sell" {
+		return "ขาย"
+	}
+	return "ซื้อ"
+}
+
+func paperTag(paper bool) string {
+	if paper {
+		return "[paper] "
+	}
+	return ""
+}
+
+// OffAfterFailuresText tells the owner that refused orders turned a plan off.
+func OffAfterFailuresText(th, paper bool, p *Plan) string {
+	if th {
+		return fmt.Sprintf("%sแผน DCA %d (%s %s) ปิดตัวเองแล้ว หลังส่งคำสั่งไม่สำเร็จติดกัน %d ครั้ง สาเหตุล่าสุด: %s จะไม่มีการส่งคำสั่งอีก กรุณาตรวจบัญชี แล้วบอกฉันให้เปิดแผนอีกครั้ง",
+			paperTag(paper), p.ID, sideThai(p.Side), p.Symbol, FailedAttemptsLimit, RefusalText(p.OffNotice, true))
+	}
+	return fmt.Sprintf("%sDCA plan %d (%s %s) turned itself off after %d failed attempts in a row. Last reason: %s. Nothing more will be placed. Check the account, then ask me to turn the plan on again.",
+		paperTag(paper), p.ID, p.Side, p.Symbol, FailedAttemptsLimit, RefusalText(p.OffNotice, false))
+}
+
+// RunNotFinishedText tells the owner that a run took an execution and never
+// recorded what happened.
+func RunNotFinishedText(th, paper bool, p *Plan) string {
+	var out string
+	if th {
+		out = fmt.Sprintf("%sรอบหนึ่งของแผน DCA %d (%s %s) ทำงานไม่จบ จึงไม่รู้ว่าคำสั่งถูกส่งไปแล้วหรือไม่ กรุณาตรวจคำสั่งและยอดคงเหลือที่ exchange ระบบนับรอบนี้ว่าใช้ไปแล้ว (%d จาก %d) และจะไม่ลองส่งซ้ำ",
+			paperTag(paper), p.ID, sideThai(p.Side), p.Symbol, p.Done, p.MaxTotalExec)
+		if p.Finished() {
+			out += " แผนนี้ปิดแล้ว"
+		}
+		return out
+	}
+	out = fmt.Sprintf("%sA run of DCA plan %d (%s %s) did not finish, so I do not know whether its order was sent. Check the exchange's orders and balances. It counts as used (%d of %d) and will not be retried.",
+		paperTag(paper), p.ID, p.Side, p.Symbol, p.Done, p.MaxTotalExec)
+	if p.Finished() {
+		out += " The plan is off."
+	}
+	return out
+}
+
+// ReceiptText tells the owner what a scheduled run of a capped plan did.
+func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
+	base, _, _ := strings.Cut(r.Symbol, "/")
+	order := func(en, thai string) string {
+		if r.OrderID == "" {
+			return map[bool]string{false: en, true: thai}[th]
+		}
+		return map[bool]string{false: "order ", true: "หมายเลขคำสั่ง "}[th] + r.OrderID
+	}
+	id := order("no order id", "ไม่มีหมายเลขคำสั่ง")
+	left := max(p.MaxTotalExec-r.Execution, 0)
+	var what, progress string
+	if th {
+		side := sideThai(r.Side)
+		switch {
+		case r.Paper:
+			what = fmt.Sprintf("แผน DCA %d: จำลองการ%s %s %s (%s) ที่ราคา %s (ไม่มีคำสั่งถูกส่งจริง)", p.ID, side, fg(r.Qty), base, r.Symbol, fg(r.Price))
+		case r.Kind == "filled":
+			what = fmt.Sprintf("แผน DCA %d: %sแล้ว %s %s (%s) ที่ราคา %s %s", p.ID, side, fg(r.Qty), base, r.Symbol, fg(r.Price), id)
+		case r.Kind == "pending":
+			what = fmt.Sprintf("แผน DCA %d (%s %s): ส่งคำสั่งแล้วแต่ยังไม่เสร็จ จับคู่แล้ว %s %s (%s) ระบบจะไม่ยกเลิกคำสั่งเอง กรุณาตรวจที่ exchange",
+				p.ID, side, r.Symbol, fg(r.Qty), base, id)
+		default:
+			what = fmt.Sprintf("แผน DCA %d (%s %s): ยืนยันผลของคำสั่งไม่ได้ อาจจับคู่ไปแล้วก็ได้ กรุณาตรวจคำสั่งและยอดคงเหลือที่ exchange (%s) ระบบจะไม่ส่งซ้ำสำหรับครั้งนี้",
+				p.ID, side, r.Symbol, id)
+		}
+		progress = fmt.Sprintf("ครั้งที่ %d จาก %d", r.Execution, p.MaxTotalExec)
+		if left == 0 {
+			progress += " แผนนี้ครบแล้วและปิดตัวเองแล้ว"
+		} else {
+			progress += fmt.Sprintf(" เหลืออีก %d ครั้ง", left)
+		}
+		return paperTag(r.Paper) + what + " " + progress
+	}
+	switch {
+	case r.Paper:
+		what = fmt.Sprintf("DCA plan %d: simulated a %s of %s %s (%s) at %s; no order was sent.", p.ID, r.Side, fg(r.Qty), base, r.Symbol, fg(r.Price))
+	case r.Kind == "filled":
+		done := "bought"
+		if r.Side == "sell" {
+			done = "sold"
+		}
+		what = fmt.Sprintf("DCA plan %d: %s %s %s (%s) at %s, %s.", p.ID, done, fg(r.Qty), base, r.Symbol, fg(r.Price), id)
+	case r.Kind == "pending":
+		what = fmt.Sprintf("DCA plan %d (%s %s): the order is placed but not finished, %s %s filled so far (%s). It is not cancelled automatically; check it on the exchange.",
+			p.ID, r.Side, r.Symbol, fg(r.Qty), base, id)
+	default:
+		what = fmt.Sprintf("DCA plan %d (%s %s): the outcome of the order is unknown and it may have filled. Check the exchange's orders and balances (%s). It will not be sent again for this execution.",
+			p.ID, r.Side, r.Symbol, id)
+	}
+	progress = fmt.Sprintf("Execution %d of %d.", r.Execution, p.MaxTotalExec)
+	if left == 0 {
+		progress += " The plan is finished and has turned itself off."
+	} else {
+		progress += fmt.Sprintf(" %d left.", left)
+	}
+	return paperTag(r.Paper) + what + " " + progress
 }

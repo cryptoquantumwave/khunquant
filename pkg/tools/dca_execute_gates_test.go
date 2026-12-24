@@ -38,6 +38,7 @@ type dcaGateMock struct {
 	orderAmount float64
 	orderResp   *ccxt.Order
 	orderErr    error
+	fetchResp   ccxt.Order // what FetchOrder answers
 }
 
 func (m *dcaGateMock) ID() string                     { return m.id }
@@ -103,7 +104,7 @@ func (m *dcaGateMock) CancelOrder(context.Context, string, string) (ccxt.Order, 
 }
 
 func (m *dcaGateMock) FetchOrder(context.Context, string, string) (ccxt.Order, error) {
-	return ccxt.Order{}, nil
+	return m.fetchResp, nil
 }
 
 func (m *dcaGateMock) FetchOpenOrders(context.Context, string) ([]ccxt.Order, error) {

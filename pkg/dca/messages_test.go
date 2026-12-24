@@ -48,3 +48,18 @@ func TestMandateExpired(t *testing.T) {
 		}
 	}
 }
+
+func TestReceiptText_Pending(t *testing.T) {
+	p := &Plan{ID: 3, MaxTotalExec: 2}
+	r := PendingReceipt{Execution: 1, Receipt: Receipt{Kind: "pending", Side: "sell", Symbol: "SUI/THB", Qty: 5, Price: 24, OrderID: "o1"}}
+	for th, want := range map[bool]string{
+		false: "DCA plan 3 (sell SUI/THB): the order is placed but not finished, 5 SUI filled so far (order o1). " +
+			"It is not cancelled automatically; check it on the exchange. Execution 1 of 2. 1 left.",
+		true: "แผน DCA 3 (ขาย SUI/THB): ส่งคำสั่งแล้วแต่ยังไม่เสร็จ จับคู่แล้ว 5 SUI (หมายเลขคำสั่ง o1) " +
+			"ระบบจะไม่ยกเลิกคำสั่งเอง กรุณาตรวจที่ exchange ครั้งที่ 1 จาก 2 เหลืออีก 1 ครั้ง",
+	} {
+		if got := ReceiptText(th, p, r); got != want {
+			t.Errorf("th=%v: %q", th, got)
+		}
+	}
+}

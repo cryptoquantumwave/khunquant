@@ -40,6 +40,40 @@ When you receive a message starting with `[DCA-AUTO]`, this is a cron-triggered 
 
 If the trigger condition is false, the tool returns a silent skip with a diagnostic snapshot — do NOT retry in the same tick.
 
+## "When X happens, sell (or buy) once"
+
+An alert only notifies. To trade when a condition is met, without asking again at that time, create a plan with a `trigger` and a total cap.
+
+1. Ask for whatever is missing: amount, symbol, exchange and account, and how many times. Do not guess them.
+2. Call `create_dca_plan` **without** `confirm`. It creates nothing and returns a preview.
+3. In a chat the system sends the owner the preview itself: do not repeat it, only ask whether they agree. At the console, show it, including any warning.
+4. Only after the owner says yes, call it again with the same arguments and `confirm: true`.
+
+```json
+{
+  "plan_name": "SUI take profit",
+  "provider": "bitkub",
+  "symbol": "SUI/THB",
+  "side": "sell",
+  "amount_per_order": 300,
+  "trigger": {
+    "timeframe": "15m",
+    "indicators": [{ "alias": "rsi14", "kind": "rsi", "params": { "period": 14 } }],
+    "expression": "rsi14 >= 70"
+  },
+  "guardrails": { "max_total_executions": 1 }
+}
+```
+
+- The condition is judged on closed candles only, about a minute after each close. A move inside an open candle does not count. Omit `schedule` unless the owner asks for one.
+- `confirm: true` works only after a preview of the same order, in a later message from the same person. A change with `update_dca_plan` that lets such a plan trade in a new or larger way shows a preview first too.
+- A completely flat price reads as RSI 100.
+- A scheduled run's result reaches the owner from the system; do not repeat it.
+- The plan lasts 30 days unless `end_date` is given, and turns itself off after its last execution. A run whose outcome is unknown counts.
+- Three refused orders in a row also turn it off.
+- A plan can express only its indicators and bar values on one timeframe. Say plainly what it cannot: a condition over two timeframes or two symbols, one on your average cost or balance, news, a resting limit or stop order, or selling "all" of a holding.
+- To run a finished plan again, `update_dca_plan` needs a higher `max_total_executions` and `enabled: true`. The total counts past executions.
+
 ## Setting Up a Plan
 
 Always show the plan summary and ask "Ready to activate?" before calling `create_dca_plan`.
@@ -143,7 +177,7 @@ All indicators are declared as named instances. The `alias` becomes a variable i
 
 **Built-in bar variables** (always available, no declaration needed):
 
-`close`, `open`, `high`, `low`, `volume` — latest closed bar
+`close`, `open`, `high`, `low`, `volume` — latest bar, which may still be open; on a plan with a total cap, the latest closed bar
 `close_prev`, `open_prev`, `high_prev`, `low_prev`, `volume_prev` — prior bar
 
 ## Expression Syntax
@@ -431,7 +465,7 @@ All times are in `schedule.timezone` (default: UTC).
 1. **Confirm before creating** — Always show the plan details (asset, amount, schedule, trigger) and ask the user to confirm before calling `create_dca_plan`.
 2. **No double-confirmation for cron** — `[DCA-AUTO]` messages are pre-authorized; call `execute_dca_order` directly.
 3. **Market orders only** — All DCA executions are market orders (immediate fill at best available price).
-4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. Notify the user if this happens.
+4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. Notify the user if this happens. A plan with a total cap turns itself off after three refused orders in a row.
 5. **Rate limits** — Each execution places one market order. If running multiple plans simultaneously, check `get_order_rate_status` first.
 6. **Minimum order** — Ensure `amount_per_order` is at or above the exchange minimum (typically ~$10 USDT or equivalent).
 7. **Irreversible trades** — DCA orders are live market orders. `delete_dca_plan` only removes future executions; past trades cannot be undone.

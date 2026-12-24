@@ -7,6 +7,8 @@ description: Create, list, and cancel price and indicator alerts. Alerts fire wh
 
 Set up automated price and indicator alerts so the agent notifies you when market conditions are met.
 
+**An alert only notifies; it never places an order.** For "when X happens, sell (or buy)", use a DCA plan with a total cap (`dca` skill, `create_dca_plan` with `trigger` and `guardrails.max_total_executions`): ask for what is missing, show its preview, and create it after the owner says yes.
+
 ## Alert Management Workflow
 
 ```

@@ -133,13 +133,14 @@ type Mandate struct {
 }
 
 // Matches reports whether the plan is still what the mandate was approved for: a
-// plan edited after the approval (symbol, side, provider, account) is not covered.
+// plan edited after the approval (symbol, side, provider, account) is not covered,
+// and no plan with a total cap is.
 func (m Mandate) Matches(p *Plan) bool {
 	side := p.Side
 	if side == "" {
 		side = "buy"
 	}
-	return m.PlanID == p.ID && m.Provider == p.Provider && m.Account == p.Account &&
+	return p.MaxTotalExec == 0 && m.PlanID == p.ID && m.Provider == p.Provider && m.Account == p.Account &&
 		m.Symbol == p.Symbol && m.Side == side
 }
 

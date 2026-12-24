@@ -67,13 +67,18 @@ func (t *GetDCAHistoryTool) Execute(ctx context.Context, args map[string]any) *T
 
 	count, _ := t.store.CountExecutions(ctx, planID)
 
+	total := dcaTotalText(ctx, t.store, plan)
+	if total != "" {
+		total = "Total cap: " + total + "\n"
+	}
 	if len(execs) == 0 {
-		return UserResult(fmt.Sprintf("No executions found for DCA plan %d (%s). Total: 0.", planID, plan.Name))
+		return UserResult(fmt.Sprintf("No executions found for DCA plan %d (%s). Total: 0.\n%s", planID, plan.Name, total))
 	}
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Execution history for plan %d (%s) — %d total, showing %d:\n\n",
 		planID, plan.Name, count, len(execs)))
+	sb.WriteString(total)
 	sb.WriteString(fmt.Sprintf("%-22s %-12s %-14s %-12s %s\n", "Date", "Price", "Qty", "Spent", "Status"))
 	sb.WriteString(strings.Repeat("-", 75) + "\n")
 	for _, e := range execs {

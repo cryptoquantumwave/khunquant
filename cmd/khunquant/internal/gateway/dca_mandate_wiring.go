@@ -444,7 +444,8 @@ func (y *dcaMandateSync) tick(ctx context.Context) {
 		}
 		// A plan with an indicator trigger or a contract symbol is not covered by mandates
 		// in this change: it keeps its scheduled job.
-		want := live && ok && m.Matches(p) && p.Enabled && p.CronJobID != "" && p.Trigger == nil && !strings.Contains(p.Symbol, ":")
+		want := live && ok && m.Matches(p) && p.Enabled && p.CronJobID != "" && p.Trigger == nil && p.MaxTotalExec == 0 &&
+			!strings.Contains(p.Symbol, ":")
 		promoted, was, _ := y.store.PromotedMandate(ctx, p.ID)
 		switch {
 		case want:

@@ -62,6 +62,9 @@ func (t *ListDCAPlansTool) Execute(ctx context.Context, args map[string]any) *To
 		sb.WriteString(fmt.Sprintf("      Amount/order:  %.4g %s\n", p.AmountPerOrder, amountUnitLabel(p.AmountUnit, p.Symbol)))
 		sb.WriteString(fmt.Sprintf("      Side:          %s\n", p.Side))
 		sb.WriteString(fmt.Sprintf("      Schedule:      %s (%s)\n", p.FrequencyExpr, p.Timezone))
+		if line := dcaTotalText(ctx, t.store, &p); line != "" {
+			sb.WriteString(fmt.Sprintf("      Total cap:     %s\n", line))
+		}
 		if p.Trigger != nil {
 			sb.WriteString(fmt.Sprintf("      Trigger:       %s @ %s\n", p.Trigger.Expression, p.Trigger.Timeframe))
 		}

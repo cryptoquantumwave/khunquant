@@ -374,6 +374,33 @@ type placeOrderResponse struct {
 	Result bitkubOrder `json:"result"`
 }
 
+// placeRefusals are the error codes of a place order that Bitkub's official API
+// documentation (rest-v3.md, "Error Codes") gives for a request it did not accept,
+// as ccxt's error classes. A code that is not here leaves the outcome unknown: 9,
+// 10, 16, 19, 20, 23, 24 and 90 report a failure that does not say the order was
+// not made.
+var placeRefusals = map[int]ccxt.ErrorType{
+	1: "BadRequest",
+	2: "AuthenticationError", 3: "AuthenticationError", 4: "AuthenticationError", 5: "AuthenticationError",
+	6: "AuthenticationError", 7: "AuthenticationError", 8: "AuthenticationError",
+	11: "BadSymbol",
+	12: "InvalidOrder", 13: "InvalidOrder", 14: "InvalidOrder", 15: "InvalidOrder", 22: "InvalidOrder",
+	17: "InsufficientFunds", 18: "InsufficientFunds",
+	25: "OperationRejected", 30: "OperationRejected", 55: "OperationRejected", 61: "OperationRejected",
+	52: "PermissionDenied",
+	56: "AccountSuspended", 57: "AccountSuspended",
+}
+
+// placeError is the failure of a place order that Bitkub answered with a non-zero
+// error code. A refusal carries a ccxt error, which is what the order placer reads.
+func placeError(side string, code int) error {
+	err := fmt.Errorf("bitkub: place %s error code %d", side, code)
+	if typ, ok := placeRefusals[code]; ok {
+		return fmt.Errorf("%w: %w", err, &ccxt.Error{Type: typ, Message: fmt.Sprintf("bitkub error code %d", code)})
+	}
+	return err
+}
+
 // ---- Internal fetch methods ----
 
 // getSpotBalances fetches all spot balances from GET /api/v4/wallet/balances.
@@ -631,7 +658,7 @@ func (b *BitkubExchange) placeBid(ctx context.Context, sym string, amt, rat floa
 		return bitkubOrder{}, fmt.Errorf("bitkub: place bid: %w", err)
 	}
 	if resp.Error != 0 {
-		return bitkubOrder{}, fmt.Errorf("bitkub: place bid error code %d", resp.Error)
+		return bitkubOrder{}, placeError("bid", resp.Error)
 	}
 	resp.Result.Sd = "buy"
 	resp.Result.Sym = sym
@@ -656,7 +683,7 @@ func (b *BitkubExchange) placeAsk(ctx context.Context, sym string, amt, rat floa
 		return bitkubOrder{}, fmt.Errorf("bitkub: place ask: %w", err)
 	}
 	if resp.Error != 0 {
-		return bitkubOrder{}, fmt.Errorf("bitkub: place ask error code %d", resp.Error)
+		return bitkubOrder{}, placeError("ask", resp.Error)
 	}
 	resp.Result.Sd = "sell"
 	resp.Result.Sym = sym

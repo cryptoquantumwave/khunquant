@@ -33,7 +33,7 @@ func (t *SetPriceAlertTool) WithTriggers(f AlertTriggersFunc) *SetPriceAlertTool
 func (t *SetPriceAlertTool) Name() string { return NameSetPriceAlert }
 
 func (t *SetPriceAlertTool) Description() string {
-	return "Create, list, or cancel price alerts. An alert fires when the live price of a symbol crosses a threshold. Use action='create' to set an alert, 'list' to view active alerts, or 'cancel' with an ID to remove one."
+	return "Create, list, or cancel price alerts. An alert fires when the live price of a symbol crosses a threshold. Use action='create' to set an alert, 'list' to view active alerts, or 'cancel' with an ID to remove one. An alert only notifies and places no order: for 'when X, sell/buy', use create_dca_plan with a trigger and guardrails.max_total_executions."
 }
 
 func (t *SetPriceAlertTool) Parameters() map[string]any {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,7 +85,8 @@ func TestNewStore_OpensDatabaseCreatedByOldOpener(t *testing.T) {
 			t.Fatalf("legacy %q: %v", q, err)
 		}
 	}
-	for _, m := range migrations {
+	// SavePlan below writes today's columns, so the legacy file gets them too.
+	for _, m := range slices.Concat(migrations, claimMigrations) {
 		if _, err := legacy.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			t.Fatalf("legacy migration: %v", err)
 		}
@@ -140,4 +142,4 @@ func TestNewStore_OpensDatabaseCreatedByOldOpener(t *testing.T) {
 // (and the workflow-id column index) are added by the open on purpose, so they are
 // left out of the "the open changed nothing else" count.
 const legacyObjects = `name NOT LIKE '%mandate%' AND name NOT LIKE '%unproven%' AND name NOT LIKE '%slot_asks%'
-	AND name NOT LIKE '%notice_days%' AND name NOT LIKE '%workflow%' AND name NOT LIKE '%muted_skips%' AND name NOT LIKE '%mute_notice%'`
+	AND name NOT LIKE '%notice_days%' AND name NOT LIKE '%workflow%' AND name NOT LIKE '%muted_skips%' AND name NOT LIKE '%mute_notice%' AND name NOT LIKE '%claim%'`

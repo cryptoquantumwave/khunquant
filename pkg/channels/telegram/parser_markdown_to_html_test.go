@@ -79,3 +79,16 @@ func Test_markdownToTelegramHTML(t *testing.T) {
 		})
 	}
 }
+
+// The preview of a plan that trades by itself is sent as a code block so that the
+// owner reads exactly what was written: outside one, "_" and "**" are markup.
+func TestMarkdownToTelegramHTML_CodeBlockKeepsEveryCharacter(t *testing.T) {
+	body := "  Condition:  volume > volume_prev * 1.5 and close ** 2 >= sma_20 on 15m candles\n" +
+		"  Judged:     at the times of your schedule '*/15 * * * *' (UTC)\n" +
+		"> a ~~b~~ [c](d) https://e.example/f_g max_order_value_usd <h> & __i__"
+	got := markdownToTelegramHTML("```\n" + body + "\n```\nReply yes to create it.")
+	want := "<pre><code>" + escapeHTML(body+"\n") + "</code></pre>\nReply yes to create it."
+	if got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+}

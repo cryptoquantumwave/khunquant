@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,12 +112,12 @@ func NewStore(workspacePath string) (*Store, error) {
 		return nil, fmt.Errorf("dca: open db: %w", err)
 	}
 
-	if _, err := db.Exec(schema + mandateSchema); err != nil {
+	if _, err := db.Exec(schema + mandateSchema + claimSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("dca: create schema: %w", err)
 	}
 
-	for _, m := range append(append([]string(nil), migrations...), mandateMigrations...) {
+	for _, m := range slices.Concat(migrations, mandateMigrations, claimMigrations) {
 		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
 			return nil, fmt.Errorf("dca: migration %q: %w", m, err)
@@ -155,15 +156,15 @@ func (s *Store) SavePlan(ctx context.Context, plan *Plan) (int64, error) {
 		 (name, provider, account, symbol, amount_per_order, amount_unit, frequency_expr, timezone,
 		  cron_job_id, start_date, end_date, enabled, total_invested, total_quantity,
 		  avg_cost, side, trigger, max_exec_per_period, exec_period,
-		  notify_channel, notify_chat_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  notify_channel, notify_chat_id, created_at, updated_at, max_total_exec)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		plan.Name, plan.Provider, plan.Account, plan.Symbol,
 		plan.AmountPerOrder, unit, plan.FrequencyExpr, plan.Timezone,
 		plan.CronJobID, plan.StartDate.Format(time.RFC3339), endDate,
 		boolToInt(plan.Enabled), plan.TotalInvested, plan.TotalQuantity,
 		plan.AvgCost, side, trigJSON, plan.MaxExecPerPeriod, plan.ExecPeriod,
 		plan.NotifyChannel, plan.NotifyChatID,
-		plan.CreatedAt.Format(time.RFC3339), plan.UpdatedAt.Format(time.RFC3339),
+		plan.CreatedAt.Format(time.RFC3339), plan.UpdatedAt.Format(time.RFC3339), plan.MaxTotalExec,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("dca: insert plan: %w", err)
@@ -196,24 +197,45 @@ func (s *Store) UpdatePlan(ctx context.Context, plan *Plan) error {
 		unit = "quote"
 	}
 	plan.UpdatedAt = s.clock()
-	_, err = s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("dca: update plan %d: %w", plan.ID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if plan.MaxTotalExec > 0 {
+		var had int
+		if err := tx.QueryRowContext(ctx, `SELECT max_total_exec FROM dca_plans WHERE id = ?`, plan.ID).Scan(&had); err != nil {
+			return fmt.Errorf("dca: update plan %d: %w", plan.ID, err)
+		}
+		if had == 0 {
+			if err := seedClaims(ctx, tx, plan.ID, plan.UpdatedAt.UnixMilli()); err != nil {
+				return err
+			}
+		}
+	}
+	// A plan with no execution left stays off, whatever the caller read earlier.
+	_, err = tx.ExecContext(ctx,
 		`UPDATE dca_plans
 		 SET name=?, provider=?, account=?, symbol=?, amount_per_order=?, amount_unit=?,
 		     frequency_expr=?, timezone=?, cron_job_id=?, start_date=?, end_date=?,
-		     enabled=?, total_invested=?, total_quantity=?, avg_cost=?, updated_at=?,
+		     enabled = CASE WHEN ? > 0 AND `+usedSQL+` >= ? THEN 0 ELSE ? END,
+		     total_invested=?, total_quantity=?, avg_cost=?, updated_at=?,
 		     side=?, trigger=?, max_exec_per_period=?, exec_period=?,
-		     notify_channel=?, notify_chat_id=?
+		     notify_channel=?, notify_chat_id=?, max_total_exec=?
 		 WHERE id=?`,
 		plan.Name, plan.Provider, plan.Account, plan.Symbol,
 		plan.AmountPerOrder, unit, plan.FrequencyExpr, plan.Timezone,
 		plan.CronJobID, plan.StartDate.Format(time.RFC3339), endDate,
-		boolToInt(plan.Enabled), plan.TotalInvested, plan.TotalQuantity,
+		plan.MaxTotalExec, plan.MaxTotalExec, boolToInt(plan.Enabled), plan.TotalInvested, plan.TotalQuantity,
 		plan.AvgCost, plan.UpdatedAt.Format(time.RFC3339),
 		side, trigJSON, plan.MaxExecPerPeriod, plan.ExecPeriod,
-		plan.NotifyChannel, plan.NotifyChatID,
+		plan.NotifyChannel, plan.NotifyChatID, plan.MaxTotalExec,
 		plan.ID,
 	)
 	if err != nil {
+		return fmt.Errorf("dca: update plan %d: %w", plan.ID, err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("dca: update plan %d: %w", plan.ID, err)
 	}
 	return nil
@@ -225,7 +247,8 @@ func (s *Store) GetPlan(ctx context.Context, id int64) (*Plan, error) {
 		`SELECT id, name, provider, account, symbol, amount_per_order, amount_unit,
 		        frequency_expr, timezone, cron_job_id, start_date, end_date, enabled,
 		        total_invested, total_quantity, avg_cost, created_at, updated_at,
-		        side, trigger, max_exec_per_period, exec_period, notify_channel, notify_chat_id
+		        side, trigger, max_exec_per_period, exec_period, notify_channel, notify_chat_id,
+		        max_total_exec, `+usedSQL+`, fail_streak, off_notice
 		 FROM dca_plans WHERE id = ?`, id)
 	p, err := scanPlan(row.Scan)
 	if err == sql.ErrNoRows {
@@ -244,7 +267,8 @@ func (s *Store) ListPlans(ctx context.Context, f QueryFilter) ([]Plan, error) {
 	query := `SELECT id, name, provider, account, symbol, amount_per_order, amount_unit,
 	                  frequency_expr, timezone, cron_job_id, start_date, end_date, enabled,
 	                  total_invested, total_quantity, avg_cost, created_at, updated_at,
-	                  side, trigger, max_exec_per_period, exec_period, notify_channel, notify_chat_id
+	                  side, trigger, max_exec_per_period, exec_period, notify_channel, notify_chat_id,
+	                  max_total_exec, ` + usedSQL + `, fail_streak, off_notice
 	          FROM dca_plans`
 	var args []any
 	if f.Enabled != nil {
@@ -395,6 +419,17 @@ func (s *Store) SaveExecutionTx(ctx context.Context, exec *Execution, delta *Sta
 	if err != nil {
 		return 0, err
 	}
+	var turnedOff bool
+	if exec.ClaimID != 0 {
+		if exec.ReleaseClaim {
+			turnedOff, err = releaseClaim(ctx, tx, exec.PlanID, exec.ClaimID, exec.ClaimFailure)
+		} else {
+			err = keepClaim(ctx, tx, exec.PlanID, exec.ClaimID, exec.Receipt)
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 	if delta != nil {
 		d := *delta
 		if d.Side == "" {
@@ -407,7 +442,7 @@ func (s *Store) SaveExecutionTx(ctx context.Context, exec *Execution, delta *Sta
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("dca: commit execution tx: %w", err)
 	}
-	exec.ID = id
+	exec.ID, exec.TurnedOff = id, turnedOff
 	return id, nil
 }
 
@@ -665,6 +700,7 @@ func scanPlan(scan func(dest ...any) error) (*Plan, error) {
 		&createdAt, &updatedAt,
 		&p.Side, &trigJSON, &p.MaxExecPerPeriod, &p.ExecPeriod,
 		&p.NotifyChannel, &p.NotifyChatID,
+		&p.MaxTotalExec, &p.Done, &p.FailStreak, &p.OffNotice,
 	)
 	if err != nil {
 		return nil, err

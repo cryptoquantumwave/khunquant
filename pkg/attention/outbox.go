@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -62,16 +63,18 @@ const (
 	// exceed it flushes the buffered group first.
 	maxBuffered = 64
 
-	maxLineRunes  = 200
-	maxProseRunes = 300
-	// maxDetailLineRunes is longer than a title line: a detail line may quote an
-	// alert's own message, which a trigger caps at 300 characters.
-	maxDetailLineRunes = 320
+	maxLineRunes = 200
+	// maxDetailLineRunes is what a trigger may put in a whole Detail or Quote, so that no
+	// line of one is cut here.
+	maxDetailLineRunes = max(proactive.MaxDetailRunes, proactive.MaxQuoteRunes)
 )
 
 // Item is a candidate to put in front of the owner, with optional model text.
 type Item struct {
 	Candidate proactive.Candidate
+	// TitleRest is what follows Candidate.Title on its line, leading space included, when
+	// the line was too long to be a title (see SplitTitle). It is not trusted either.
+	TitleRest string
 	// Prose is optional model text shown under the title. It is not trusted:
 	// the deliverer cleans it.
 	Prose string
@@ -264,7 +267,9 @@ func (o *Outbox) Submit(ctx context.Context, it Item) (Decision, error) {
 	}
 	o.mu.Unlock()
 
-	for _, group := range [][]buffered{expired, out} {
+	// out first: it holds the protective Critical, which must not wait on the other
+	// group's delivery or model call.
+	for _, group := range [][]buffered{out, expired} {
 		if group == nil {
 			continue
 		}
@@ -584,11 +589,9 @@ func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
 
 // renderGroup renders ranked items as one message. One item keeps its own
 // title, Detail, Quote (as "> " lines) and prose; several get a lead line
-// ("A few things happened:", in the owner's language) and one line per item (its first
-// Detail line, or when it has none the first line of its Quote, and a prose, when
-// present, follow its line, indented). Severity is the highest in the group. Every title
-// is reduced to a single clean line here, so a newline in one cannot pass for another
-// item.
+// ("A few things happened:", in the owner's language) and are listed by groupBody.
+// Severity is the highest in the group. Every title is reduced to a single clean line
+// here, so a newline in one cannot pass for another item.
 //
 // An item's own Prose is text that continues its title (the heartbeat's model message is
 // its first line as the title and the rest as the prose), so it stays after them. The
@@ -612,38 +615,19 @@ func renderGroup(items []Item, thai bool) Message {
 
 	if len(items) == 1 {
 		c := items[0].Candidate
-		prose := strings.TrimSpace(items[0].Prose)
+		rest, prose := strings.TrimSpace(titleRest(items[0])), strings.TrimSpace(items[0].Prose)
 		m.Title = itemTitle(c)
-		m.Body = joinBlocks(detailBlock(c), quoteBlock(c), prose)
+		m.Body = joinBlocks(rest, detailBlock(c), quoteBlock(c), prose)
 		if m.SessionRestricted {
-			m.SessionBody = joinBlocks(detailBlock(c), SessionWithheld, prose)
+			m.SessionBody = joinBlocks(rest, detailBlock(c), SessionWithheld, prose)
 		}
 		return m
 	}
 	m.Title = groupLead(thai)
-	var b, sb strings.Builder
-	for i, it := range items {
-		if i > 0 {
-			b.WriteString("\n")
-			sb.WriteString("\n")
-		}
-		head := "• " + itemTitle(it.Candidate)
-		b.WriteString(head)
-		sb.WriteString(head)
-		if l := detailLines(it.Candidate.Detail, 1); len(l) > 0 {
-			b.WriteString("\n  " + l[0])
-			sb.WriteString("\n  " + l[0])
-		} else if l := quoteLines(it.Candidate, 1); len(l) > 0 {
-			b.WriteString("\n  " + l[0])
-		}
-		if p := oneLine(it.Prose, maxProseRunes); p != "" {
-			b.WriteString("\n  " + p)
-			sb.WriteString("\n  " + p)
-		}
-	}
-	m.Body = b.String()
+	var session string
+	m.Body, session = groupBody(items, thai)
 	if m.SessionRestricted {
-		m.SessionBody = sb.String() + "\n" + SessionWithheld
+		m.SessionBody = session + "\n" + SessionWithheld
 	}
 	return m
 }
@@ -743,12 +727,24 @@ func joinBlocks(blocks ...string) string {
 	return strings.Join(out, "\n\n")
 }
 
+// itemTitle is the headline of an item: at most maxLineRunes characters of its title, the
+// remainder of which titleRest gives.
 func itemTitle(c proactive.Candidate) string {
-	if t := oneLine(c.Title, maxLineRunes); t != "" {
+	if t, _ := SplitTitle(oneLine(c.Title, math.MaxInt)); t != "" {
 		return t
 	}
 	if t := oneLine(c.DedupKey, maxLineRunes); t != "" {
 		return t
 	}
 	return "(no title)"
+}
+
+// titleRest is what of an item's title line itemTitle does not show, leading space included.
+func titleRest(it Item) string {
+	_, over := SplitTitle(oneLine(it.Candidate.Title, math.MaxInt))
+	rest := oneLine(it.TitleRest, math.MaxInt)
+	if rest != "" && strings.HasPrefix(it.TitleRest, " ") {
+		rest = " " + rest
+	}
+	return over + rest
 }

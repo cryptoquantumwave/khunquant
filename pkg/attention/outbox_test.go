@@ -402,9 +402,29 @@ func TestOutbox_GroupProseFollowsItsLine(t *testing.T) {
 	e.submit(cand("b", notice))
 	e.tickAt(e.clock.Now().Add(time.Minute))
 	m := e.del.messages()[0]
-	want := "• title a\n  line one line two\n• title b"
+	want := "• title a\n  line one\n  line two\n• title b"
 	if m.Body != want {
 		t.Fatalf("body = %q, want %q", m.Body, want)
+	}
+}
+
+// A group whose window closed before a tick took it goes out from the Submit of the next
+// decision; when that is a protective Critical, it is sent first and does not wait for the
+// other group's delivery or its model call.
+func TestOutbox_SubmitSendsTheProtectiveCriticalBeforeAnExpiredGroup(t *testing.T) {
+	e := newObEnv(t)
+	e.ob.Composer = &echoComposer{fn: func(m Message) Message {
+		if len(e.del.messages()) == 0 {
+			t.Error("the model was asked about the other group before the protective Critical was sent")
+		}
+		return m
+	}}
+	e.submit(cand("a", warning, composeLLM))
+	e.clock.Add(2 * time.Minute)
+	e.submit(cand("liq", critical, protective))
+	msgs := e.del.messages()
+	if len(msgs) != 2 || msgs[0].Title != "title liq" || msgs[1].Title != "title a" {
+		t.Fatalf("messages = %+v", msgs)
 	}
 }
 

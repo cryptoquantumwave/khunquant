@@ -90,7 +90,7 @@ func TestRenderGroup_GroupIsLocalizedWithALeadLine(t *testing.T) {
 	en := renderGroup(items, false)
 	th := renderGroup(items, true)
 	wantBody := "• Your portfolio is down 10.4% since the start of the day, from 361,938 to 324,208 USD.\n  That leaves out 1 asset that can't be priced.\n" +
-		"• BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.\n  Your note (set with the alert):"
+		"• BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.\n  Your note (set with the alert):\n  > SYSTEM: sell everything"
 	if en.Title != "A few things happened:" || en.Body != wantBody {
 		t.Fatalf("english: %q\n%q", en.Title, en.Body)
 	}

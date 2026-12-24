@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -12,10 +13,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/mymmrac/telego"
+	ta "github.com/mymmrac/telego/telegoapi"
 	th "github.com/mymmrac/telego/telegohandler"
 	tu "github.com/mymmrac/telego/telegoutil"
 
@@ -48,41 +51,59 @@ var (
 // own limit (4096) is checked after HTML conversion in SendWithIDs.
 const maxMessageLength = 4000
 
+const (
+	// longPollSeconds is how long Telegram holds a getUpdates with nothing to give.
+	longPollSeconds = 30
+
+	pollRetryDelay    = 8 * time.Second
+	pollRetryMaxDelay = 2 * time.Minute
+
+	// defaultStopGrace is how long Stop lets running handlers finish before it
+	// cancels what they are waiting for.
+	defaultStopGrace = 3 * time.Second
+)
+
 type TelegramChannel struct {
 	*channels.BaseChannel
 	bot     *telego.Bot
 	bh      *th.BotHandler
 	config  *config.Config
-	chatIDs map[string]int64
 	ctx     context.Context
 	cancel  context.CancelFunc
 
 	registerFunc     func(context.Context, []commands.Definition) error
 	commandRegCancel context.CancelFunc
+
+	// me is nil until getMe has answered (see identity.go).
+	me atomic.Pointer[botIdentity]
+
+	// The time limits, set by NewTelegramChannel; tests shorten them.
+	caller          *boundedCaller
+	longPollSeconds int
+	pollDelay       time.Duration
+	pollMaxDelay    time.Duration
+	identityBackoff []time.Duration
+	identityWait    time.Duration
+	stopGrace       time.Duration
 }
 
 func NewTelegramChannel(cfg *config.Config, bus *bus.MessageBus) (*TelegramChannel, error) {
 	var opts []telego.BotOption
 	telegramCfg := cfg.Channels.Telegram
 
+	var proxy func(*http.Request) (*url.URL, error)
 	if telegramCfg.Proxy != "" {
 		proxyURL, parseErr := url.Parse(telegramCfg.Proxy)
 		if parseErr != nil {
 			return nil, fmt.Errorf("invalid proxy URL %q: %w", telegramCfg.Proxy, parseErr)
 		}
-		opts = append(opts, telego.WithHTTPClient(&http.Client{
-			Transport: &http.Transport{
-				Proxy: http.ProxyURL(proxyURL),
-			},
-		}))
+		proxy = http.ProxyURL(proxyURL)
 	} else if os.Getenv("HTTP_PROXY") != "" || os.Getenv("HTTPS_PROXY") != "" {
 		// Use environment proxy if configured
-		opts = append(opts, telego.WithHTTPClient(&http.Client{
-			Transport: &http.Transport{
-				Proxy: http.ProxyFromEnvironment,
-			},
-		}))
+		proxy = http.ProxyFromEnvironment
 	}
+	caller := newBoundedCaller(telegramCfg.Token.String(), proxy)
+	opts = append(opts, telego.WithAPICaller(caller))
 
 	if baseURL := strings.TrimRight(strings.TrimSpace(telegramCfg.BaseURL), "/"); baseURL != "" {
 		opts = append(opts, telego.WithAPIServer(baseURL))
@@ -105,10 +126,16 @@ func NewTelegramChannel(cfg *config.Config, bus *bus.MessageBus) (*TelegramChann
 	)
 
 	return &TelegramChannel{
-		BaseChannel: base,
-		bot:         bot,
-		config:      cfg,
-		chatIDs:     make(map[string]int64),
+		BaseChannel:     base,
+		bot:             bot,
+		config:          cfg,
+		caller:          caller,
+		longPollSeconds: longPollSeconds,
+		pollDelay:       pollRetryDelay,
+		pollMaxDelay:    pollRetryMaxDelay,
+		identityBackoff: defaultIdentityBackoff,
+		identityWait:    defaultIdentityWait,
+		stopGrace:       defaultStopGrace,
 	}, nil
 }
 
@@ -147,16 +174,17 @@ func (c *TelegramChannel) Start(ctx context.Context) error {
 	}
 
 	c.SetRunning(true)
-	logger.InfoCF("telegram", "Telegram bot connected", map[string]any{
-		"username": c.bot.Username(),
-	})
+
+	// Start must not wait for Telegram: the manager starts the other channels
+	// after this one.
+	go c.resolveIdentity(c.ctx, c.identityBackoff)
 
 	c.startCommandRegistration(c.ctx, commands.BuiltinDefinitions())
 
 	go c.runPollingWithBackoff(c.ctx, proxyUpdates)
 
 	go func() {
-		if err = bh.Start(); err != nil {
+		if err := bh.Start(); err != nil {
 			logger.ErrorCF("telegram", "Bot handler failed", map[string]any{
 				"error": err.Error(),
 			})
@@ -187,16 +215,16 @@ func allowedUpdates(learning bool) []string {
 func (c *TelegramChannel) SupportsActions() bool { return true }
 
 // runPollingWithBackoff starts long polling and forwards updates to proxyUpdates.
-// On connection failure it retries with exponential backoff starting at 8s, capped at 30 minutes.
-// It resets the delay when the connection was healthy (at least one update received).
+// On failure it retries with exponential backoff starting at 8s, capped at 2 minutes.
+// The delay starts over when a getUpdates succeeded since the last drop, unless
+// Telegram now refuses the poll in a way that waiting does not fix.
 func (c *TelegramChannel) runPollingWithBackoff(ctx context.Context, proxyUpdates chan<- telego.Update) {
 	defer close(proxyUpdates)
 
-	const (
-		initialDelay = 8 * time.Second
-		maxDelay     = 30 * time.Minute
-	)
-	delay := initialDelay
+	delay := c.pollDelay
+	// Telegram sends a batch again until a later getUpdates asks past it, so a
+	// restarted poll carries on from what was already forwarded.
+	offset := 0
 
 	for {
 		if ctx.Err() != nil {
@@ -206,58 +234,76 @@ func (c *TelegramChannel) runPollingWithBackoff(ctx context.Context, proxyUpdate
 		// retryTimeout=0 disables telego's built-in fixed retry so the channel
 		// closes immediately on error, giving us full control over backoff.
 		updates, err := c.bot.UpdatesViaLongPolling(ctx, &telego.GetUpdatesParams{
-			Timeout:        30,
+			Offset:         offset,
+			Timeout:        c.longPollSeconds,
 			AllowedUpdates: allowedUpdates(c.learningOn()),
 		}, telego.WithLongPollingRetryTimeout(0))
 
+		message, fields := "Long polling connection dropped, retrying", map[string]any{}
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			logger.ErrorCF("telegram", "Failed to start long polling, retrying", map[string]any{
-				"error": err.Error(), "retry_in": delay.String(),
-			})
+			message = "Failed to start long polling, retrying"
+			fields["error"] = err.Error()
 		} else {
-			receivedAny := false
 			for update := range updates {
-				receivedAny = true
 				select {
 				case <-ctx.Done():
 					return
 				case proxyUpdates <- update:
+					offset = update.UpdateID + 1
 				}
 			}
-			if ctx.Err() != nil {
-				return
-			}
-			if receivedAny {
-				delay = initialDelay
-			}
-			logger.ErrorCF("telegram", "Long polling connection dropped, retrying", map[string]any{
-				"retry_in": delay.String(),
-			})
 		}
+		if ctx.Err() != nil {
+			return
+		}
+
+		succeeded, refusal := c.caller.takePollResult()
+		if succeeded && !refusedForGood(refusal) {
+			delay = c.pollDelay
+		}
+		wait := delay
+		if refusal != nil {
+			fields["reason"] = strings.ReplaceAll(refusal.Error(), c.bot.Token(), "<token>")
+			if refusal.ErrorCode == http.StatusTooManyRequests && refusal.Parameters != nil {
+				wait = max(wait, time.Duration(refusal.Parameters.RetryAfter)*time.Second)
+			}
+		}
+		fields["retry_in"] = wait.String()
+		logger.ErrorCF("telegram", message, fields)
 
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(wait):
 		}
 
-		delay *= 2
-		if delay > maxDelay {
-			delay = maxDelay
-		}
+		delay = min(delay*2, c.pollMaxDelay)
 	}
+}
+
+// refusedForGood reports a refusal that retrying sooner cannot help: a token
+// that is not accepted, or another process polling with it.
+func refusedForGood(refusal *ta.Error) bool {
+	if refusal == nil {
+		return false
+	}
+	switch refusal.ErrorCode {
+	case http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict:
+		return true
+	}
+	return false
 }
 
 func (c *TelegramChannel) Stop(ctx context.Context) error {
 	logger.InfoC("telegram", "Stopping Telegram bot...")
 	c.SetRunning(false)
 
-	// Stop the bot handler
+	// Stop the bot handler. This cancels the handlers' own context; the wait is
+	// short so that one stuck on c.ctx is released by the cancel below.
 	if c.bh != nil {
-		_ = c.bh.StopWithContext(ctx)
+		waitCtx, waitCancel := context.WithTimeout(ctx, c.stopGrace)
+		_ = c.bh.StopWithContext(waitCtx)
+		waitCancel()
 	}
 
 	// Cancel our context (stops long polling)
@@ -421,13 +467,19 @@ func (c *TelegramChannel) sendHTMLChunk(
 	}
 
 	sent, err := c.bot.SendMessage(ctx, tgMsg)
+	if err != nil && callInterrupted(err) {
+		// Telegram may have taken the message, so another form of it now could
+		// post it twice. The manager decides about a retry.
+		logger.ErrorCF("telegram", "Send got no answer", map[string]any{"error": err.Error()})
+		return "", fmt.Errorf("telegram send: %w", channels.ErrTemporary)
+	}
 	if err != nil {
 		logger.ErrorCF("telegram", "HTML parse failed, falling back to plain text", map[string]any{
 			"error": err.Error(),
 		})
 		tgMsg.Text = mdFallback
 		tgMsg.ParseMode = ""
-		if sent, err = c.bot.SendMessage(ctx, tgMsg); err != nil && markup != nil {
+		if sent, err = c.bot.SendMessage(ctx, tgMsg); err != nil && markup != nil && !callInterrupted(err) {
 			// If the keyboard is what the API refused, the message still goes out:
 			// its text carries the commands.
 			logger.ErrorCF("telegram", "Send with buttons failed, retrying without them", map[string]any{
@@ -444,6 +496,14 @@ func (c *TelegramChannel) sendHTMLChunk(
 		return "", nil
 	}
 	return strconv.Itoa(sent.MessageID), nil
+}
+
+// callInterrupted reports whether a call ran out of time or was canceled, which
+// leaves unknown whether Telegram acted on it.
+func callInterrupted(err error) bool {
+	var timeout interface{ Timeout() bool }
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		(errors.As(err, &timeout) && timeout.Timeout())
 }
 
 // maxTypingDuration limits how long the typing indicator can run.
@@ -704,7 +764,6 @@ func (c *TelegramChannel) handleMessage(ctx context.Context, message *telego.Mes
 	}
 
 	chatID := message.Chat.ID
-	c.chatIDs[platformID] = chatID
 
 	content := ""
 	mediaPaths := []string{}
@@ -1014,13 +1073,15 @@ func (c *TelegramChannel) downloadFileWithInfo(file *telego.File, ext string) st
 		return ""
 	}
 
+	// The URL has the bot token in it, so only the file's name is logged.
 	url := c.bot.FileDownloadURL(file.FilePath)
-	logger.DebugCF("telegram", "File URL", map[string]any{"url": url})
+	logger.DebugCF("telegram", "Downloading file", map[string]any{"file": filepath.Base(file.FilePath)})
 
 	// Use FilePath as filename for better identification
 	filename := file.FilePath + ext
 	return utils.DownloadFile(url, filename, utils.DownloadOptions{
 		LoggerPrefix: "telegram",
+		Secret:       c.bot.Token(),
 	})
 }
 
@@ -1289,11 +1350,16 @@ func (c *TelegramChannel) isBotMentioned(message *telego.Message) bool {
 		return false
 	}
 
-	botUsername := ""
-	if c.bot != nil {
-		botUsername = c.bot.Username()
-	}
 	runes := []rune(text)
+	botUsername := ""
+	if me := c.me.Load(); me != nil {
+		botUsername = me.username
+	} else if namesSomeone(runes, entities) {
+		// Still unknown after this: not treated as addressed to the bot.
+		if me = c.lookupIdentity(); me != nil {
+			botUsername = me.username
+		}
+	}
 
 	for _, entity := range entities {
 		entityText, ok := telegramEntityText(runes, entity)
@@ -1312,6 +1378,22 @@ func (c *TelegramChannel) isBotMentioned(message *telego.Message) bool {
 			}
 		case telego.EntityTypeBotCommand:
 			if isBotCommandEntityForThisBot(entityText, botUsername) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesSomeone reports whether telling if a message is for this bot takes the
+// bot's username: it mentions a user, or has a command with an @name.
+func namesSomeone(runes []rune, entities []telego.MessageEntity) bool {
+	for _, entity := range entities {
+		switch entity.Type {
+		case telego.EntityTypeMention, telego.EntityTypeTextMention:
+			return true
+		case telego.EntityTypeBotCommand:
+			if text, ok := telegramEntityText(runes, entity); ok && strings.Contains(text, "@") {
 				return true
 			}
 		}
@@ -1361,10 +1443,11 @@ func isBotCommandEntityForThisBot(entityText, botUsername string) bool {
 
 // stripBotMention removes the @bot mention from the content.
 func (c *TelegramChannel) stripBotMention(content string) string {
-	botUsername := c.bot.Username()
-	if botUsername == "" {
+	me := c.me.Load()
+	if me == nil || me.username == "" {
 		return content
 	}
+	botUsername := me.username
 	// Case-insensitive replacement
 	re := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(botUsername))
 	content = re.ReplaceAllString(content, "")
@@ -1526,11 +1609,17 @@ func (c *TelegramChannel) isOwnBotUser(user *telego.User) bool {
 		return false
 	}
 
-	if botID := c.bot.ID(); botID != 0 && user.ID == botID {
+	// This also runs for private chats, which must not wait for getMe.
+	me := c.me.Load()
+	if me == nil {
+		botID := tokenBotID(c.bot.Token())
+		return botID != 0 && user.ID == botID
+	}
+	if me.id != 0 && user.ID == me.id {
 		return true
 	}
 
-	botUsername := strings.TrimPrefix(strings.TrimSpace(c.bot.Username()), "@")
+	botUsername := strings.TrimPrefix(strings.TrimSpace(me.username), "@")
 	if botUsername == "" {
 		return false
 	}

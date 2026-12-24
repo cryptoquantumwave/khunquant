@@ -591,6 +591,17 @@ func startAndRegisterSandbox(mux handleMux, cfg *config.Config, services *gatewa
 // setupConfigWatcherPolling sets up a simple polling-based config file watcher
 // Returns a channel for config updates and a stop function
 func setupConfigWatcherPolling(configPath string, debug bool) (chan *config.Config, func()) {
+	return watchConfigFile(configPath, debug, 2*time.Second, 500*time.Millisecond, config.LoadConfig)
+}
+
+// watchConfigFile polls configPath every poll. The channel holds one config at most,
+// and always the newest valid one that was seen.
+func watchConfigFile(
+	configPath string,
+	debug bool,
+	poll, debounce time.Duration,
+	load func(string) (*config.Config, error),
+) (chan *config.Config, func()) {
 	configChan := make(chan *config.Config, 1)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -605,54 +616,68 @@ func setupConfigWatcherPolling(configPath string, debug bool) (chan *config.Conf
 		defer wg.Done()
 
 		//simclock:wall the config file watcher polls in wall time
-		ticker := time.NewTicker(2 * time.Second) // Check every 2 seconds
+		ticker := time.NewTicker(poll)
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-ticker.C:
-				currentModTime := getFileModTime(configPath)
-				currentSize := getFileSize(configPath)
-
 				// Check if file changed (modification time or size changed)
-				if currentModTime.After(lastModTime) || currentSize != lastSize {
-					if debug {
-						logger.Debugf("🔍 Config file change detected")
-					}
-
-					// Debounce - wait a bit to ensure file write is complete
-					//simclock:wall the config file watcher debounces in wall time
-					time.Sleep(500 * time.Millisecond)
-
-					// Validate and load new config
-					newCfg, err := config.LoadConfig(configPath)
-					if err != nil {
-						logger.Errorf("⚠ Error loading new config: %v", err)
-						logger.Warn("  Using previous valid config")
-						continue
-					}
-
-					// Validate the new config
-					if err := newCfg.ValidateModelList(); err != nil {
-						logger.Errorf("  ⚠ New config validation failed: %v", err)
-						logger.Warn("  Using previous valid config")
-						continue
-					}
-
-					logger.Info("✓ Config file validated and loaded")
-
-					// Update last known state
-					lastModTime = currentModTime
-					lastSize = currentSize
-
-					// Send new config to main loop (non-blocking)
-					select {
-					case configChan <- newCfg:
-					default:
-						// Channel full, skip this update
-						logger.Warn("⚠ Previous config reload still in progress, skipping")
-					}
+				if getFileModTime(configPath).Equal(lastModTime) && getFileSize(configPath) == lastSize {
+					continue
 				}
+				if debug {
+					logger.Debugf("🔍 Config file change detected")
+				}
+
+				// Debounce - wait a bit to ensure file write is complete
+				select {
+				//simclock:wall the config file watcher debounces in wall time
+				case <-time.After(debounce):
+				case <-stop:
+					return
+				}
+
+				// The state is read after the debounce, so that a write made during it
+				// is part of this load and is not loaded a second time.
+				modTime := getFileModTime(configPath)
+				size := getFileSize(configPath)
+
+				// Validate and load new config
+				newCfg, err := load(configPath)
+				if err != nil {
+					logger.Errorf("⚠ Error loading new config: %v", err)
+					logger.Warn("  Using previous valid config")
+					continue
+				}
+
+				// Validate the new config
+				if err := newCfg.ValidateModelList(); err != nil {
+					logger.Errorf("  ⚠ New config validation failed: %v", err)
+					logger.Warn("  Using previous valid config")
+					continue
+				}
+
+				// Written again while being loaded: what was read may be old or
+				// partial, and the next tick loads the newer file.
+				if !getFileModTime(configPath).Equal(modTime) || getFileSize(configPath) != size {
+					continue
+				}
+
+				logger.Info("✓ Config file validated and loaded")
+
+				// Update last known state
+				lastModTime = modTime
+				lastSize = size
+
+				// Replace a config that the main loop has not taken yet. This
+				// goroutine is the only sender, so the send cannot block.
+				select {
+				case <-configChan:
+					logger.Info("  A newer config replaces the one waiting to be applied")
+				default:
+				}
+				configChan <- newCfg
 
 			case <-stop:
 				return

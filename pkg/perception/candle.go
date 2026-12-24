@@ -13,6 +13,12 @@ type CandleClose struct {
 	Closes []float64
 	// At is when the bars were fetched.
 	At time.Time
+	// ClosedAt is when each bar that is new in this event closed, oldest first: the
+	// last len(ClosedAt) of Closes. Empty when the event does not say, and then only the
+	// last is new.
+	ClosedAt []time.Time
+	// BarLength is how long one bar lasts; zero when ClosedAt is empty.
+	BarLength time.Duration
 }
 
 // CandlePayload is implemented by the payload of a perception.market.candle_closed

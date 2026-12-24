@@ -19,11 +19,11 @@ var (
 // ReadBars reads the newest limit bars of one series once, for a caller that is not a
 // trigger (the hindsight job in pkg/feedback). It goes through exactly what the poll
 // goes through: the reader the gateway resolves for (provider, account), which is the
-// read-only, cached view with the account's market_data permission checked; the
+// read-only view with the account's market_data permission checked; the
 // provider's read budget (one token a read, never the trading limiter, and never the
 // half the poll needs for the prices triggers watch); and the provider's backoff, which
 // it respects but never starts.
-// since is not passed, so the broker cache can answer. The bars are cleaned like the
+// since is not passed. The bars are cleaned like the
 // poll's (a bad number or time drops the bar), oldest first, the newest possibly still
 // forming. It sets up no series and emits no event.
 func (s *MarketSource) ReadBars(ctx context.Context, provider, account, symbol, timeframe string, limit int) ([]MarketBar, error) {

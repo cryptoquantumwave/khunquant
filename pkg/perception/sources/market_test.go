@@ -516,6 +516,7 @@ func TestMarketSource_CandleClosedOnlyOnAdvance(t *testing.T) {
 	// the minute turns: bar 0 is now closed.
 	r.reader.setBars(key, bar(m(-1), 99), bar(m(0), 101), bar(m(1), 102))
 	r.step(poll)
+	r.step(30 * time.Second) // a minute bar gets one read, half a minute after it ends
 	cs := r.out.of(events.KindPerceptionMarketCandleClosed)
 	if len(cs) != 1 {
 		t.Fatalf("%d candles after the bar closed, want 1", len(cs))
@@ -551,7 +552,8 @@ func TestMarketSource_CandleClosedOnlyOnAdvance(t *testing.T) {
 		t.Fatalf("%d candles after a gap, want 2", len(cs))
 	}
 	p = cs[1].ev.Payload.(sources.MarketCandleClosed)
-	if p.Bar.Close != 106 || !reflect.DeepEqual(p.Closes, []float64{104, 105, 106}) {
+	// the lookback of 3 behind the first of the four new bars.
+	if p.Bar.Close != 106 || !reflect.DeepEqual(p.Closes, []float64{99, 101, 103, 104, 105, 106}) {
 		t.Fatalf("gap payload = %+v", p)
 	}
 	// and it asked for enough bars to cover the gap.
@@ -563,7 +565,7 @@ func TestMarketSource_CandleClosedOnlyOnAdvance(t *testing.T) {
 func TestMarketSource_CandleReadWaitsForTheBarToClose(t *testing.T) {
 	r := newRig(t, sources.MarketOptions{PollInterval: time.Minute}, ohlcvDemand("BTC/USDT", "1h", 2))
 	t0 := r.clock.Now() // 12:00:00; the forming 1h bar opened at 12:00
-	r.reader.setBars("BTC/USDT|1h", bar(t0.Add(-2*time.Hour), 1), bar(t0.Add(-time.Hour), 2), bar(t0, 3))
+	r.reader.setBars("BTC/USDT|1h", bar(t0.Add(-2*time.Hour), 10), bar(t0.Add(-time.Hour), 20), bar(t0, 30))
 	r.start()
 	for i := 0; i < 59; i++ {
 		r.step(poll)
@@ -571,8 +573,9 @@ func TestMarketSource_CandleReadWaitsForTheBarToClose(t *testing.T) {
 	if n := len(r.reader.ohlcvs); n != 1 {
 		t.Fatalf("%d candle reads during the hour, want 1", n)
 	}
-	r.reader.setBars("BTC/USDT|1h", bar(t0.Add(-time.Hour), 2), bar(t0, 3), bar(t0.Add(time.Hour), 4))
-	r.step(poll) // 13:00
+	r.reader.setBars("BTC/USDT|1h", bar(t0.Add(-time.Hour), 20), bar(t0, 30), bar(t0.Add(time.Hour), 40))
+	r.step(poll)            // 13:00
+	r.step(5 * time.Second) // a bar is read a moment after it closes
 	if n := len(r.reader.ohlcvs); n != 2 {
 		t.Fatalf("%d candle reads, want one more once the bar's time was up", n)
 	}
@@ -619,7 +622,7 @@ func TestMarketSource_CandleBufferIsBoundedAndReleased(t *testing.T) {
 }
 
 func TestMarketSource_BadBarsAreDropped(t *testing.T) {
-	r := newRig(t, sources.MarketOptions{}, ohlcvDemand("BTC/USDT", "1m", 5))
+	r := newRig(t, sources.MarketOptions{}, ohlcvDemand("BTC/USDT", "1m", 1))
 	t0 := r.clock.Now()
 	badBar := bar(t0.Add(-3*time.Minute), 1)
 	badBar.High = math.NaN()
@@ -636,12 +639,12 @@ func TestMarketSource_UsesOwnLimiter_NotTradingLimiter(t *testing.T) {
 	before := broker.DefaultLimiter.Status()
 	var ds []perception.Demand
 	for i := 0; i < 4; i++ {
-		ds = append(ds, ohlcvDemand(fmt.Sprintf("S%d/USDT", i), "1m", 2))
+		ds = append(ds, ohlcvDemand(fmt.Sprintf("S%d/USDT", i), "1m", 1))
 	}
 	r := newRig(t, sources.MarketOptions{ReadsPerMinute: 2}, ds...)
 	t0 := r.clock.Now()
 	for i := 0; i < 4; i++ {
-		r.reader.setBars(fmt.Sprintf("S%d/USDT|1m", i), bar(t0.Add(-time.Minute), 1), bar(t0, 2))
+		r.reader.setBars(fmt.Sprintf("S%d/USDT|1m", i), bar(t0.Add(-time.Minute), 10), bar(t0, 20))
 	}
 	r.start()
 

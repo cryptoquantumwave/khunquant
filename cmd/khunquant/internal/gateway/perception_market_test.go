@@ -136,6 +136,24 @@ func TestBrokerMarketReaders_WrapsOnceAndRewrapsAfterAReset(t *testing.T) {
 	}
 }
 
+// An answer cached from before a bar closed would hide that bar, so candles are
+// never served from the cache.
+func TestBrokerMarketReaders_CandlesAreNotCached(t *testing.T) {
+	st := registerStub(t, "stubmkt4")
+	r, err := newBrokerMarketReaders(&config.Config{}).Reader("stubmkt4", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := r.FetchOHLCV(context.Background(), "BTC/USDT", "15m", nil, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := st.ohlcv.Load(); got != 2 {
+		t.Fatalf("%d reads of the exchange for 2 reads of the source, want 2", got)
+	}
+}
+
 func TestBrokerMarketReaders_NoMarketDataSurface(t *testing.T) {
 	broker.RegisterFactory("stubnomd", func(*config.Config) (broker.Provider, error) { return noMarket{}, nil })
 	t.Cleanup(broker.ResetInstanceCache)

@@ -51,6 +51,21 @@ const (
 	// warnEvery is the least time between two WARN lines about the same series for the
 	// same reason (see warnSeries).
 	warnEvery = 10 * time.Minute
+
+	// maxLook is the longest the source goes without looking at what is due, however
+	// long the poll interval is.
+	maxLook = time.Minute
+
+	// barSettle is how long after a bar's time is up it is read.
+	barSettle = 5 * time.Second
+
+	// barConfirm is how long after a bar's time is up it is taken as closed although
+	// no later bar has appeared: nothing may trade for a long while.
+	barConfirm = 30 * time.Second
+
+	// barQuiet is how many bars in a row may pass without a new one before the series
+	// is read once a bar, at barConfirm, instead of twice.
+	barQuiet = 3
 )
 
 // Errors a MarketReaders implementation returns to say why it has no reader. Both
@@ -84,7 +99,8 @@ type MarketReaders interface {
 
 // MarketOptions configure a MarketSource. The zero value is the defaults.
 type MarketOptions struct {
-	// PollInterval is how often the source looks at the demands (60 s).
+	// PollInterval is how often the source reads prices (60 s). A candle series is
+	// read when its bar closes, whatever this is.
 	PollInterval time.Duration
 	// ReadsPerMinute is the read budget of one provider (30).
 	ReadsPerMinute int
@@ -128,6 +144,10 @@ type MarketCandleClosed struct {
 	Bar       MarketBar `json:"bar"`
 	Closes    []float64 `json:"closes"`
 	At        time.Time `json:"at"`
+	// NewBars are the open times, in Unix milliseconds, of the bars that closed since
+	// the last event, oldest first and ending with Bar's; their closes end Closes.
+	// Absent in an event recorded before the field existed: then only Bar is new.
+	NewBars []int64 `json:"new_bars,omitempty"`
 }
 
 // CandleClose implements perception.CandlePayload, so that a trigger can read the
@@ -137,10 +157,17 @@ func (c MarketCandleClosed) CandleClose() perception.CandleClose {
 	if len(closes) > MaxLookback {
 		closes = closes[len(closes)-MaxLookback:]
 	}
-	return perception.CandleClose{
+	out := perception.CandleClose{
 		Provider: c.Provider, Symbol: c.Symbol, Timeframe: c.Timeframe,
 		BarOpen: time.UnixMilli(c.Bar.OpenTime), Closes: closes, At: c.At,
 	}
+	if tf, ok := timeframeDuration(c.Timeframe); ok && len(c.NewBars) <= len(closes) {
+		out.BarLength = tf
+		for _, open := range c.NewBars {
+			out.ClosedAt = append(out.ClosedAt, time.UnixMilli(open).Add(tf))
+		}
+	}
+	return out
 }
 
 var _ perception.CandlePayload = MarketCandleClosed{}
@@ -152,7 +179,8 @@ type MarketHealth struct {
 	Healthy  bool   `json:"healthy"`
 	// Failures is the provider's current streak of failed polls.
 	Failures int `json:"failures"`
-	// Reason is "rate_limited" or "error" when unhealthy, "recovered" when not.
+	// Reason is "rate_limited" or "error" when unhealthy; when not, "recovered", or
+	// "ok" for a candle read that had nothing new to tell.
 	Reason string    `json:"reason"`
 	At     time.Time `json:"at"`
 }
@@ -202,12 +230,18 @@ type seriesKey struct {
 // seriesState is what the source remembers about one series.
 type seriesState struct {
 	fetchedAt time.Time // last successful read; zero before the first
-	nextDue   time.Time
+	triedAt   time.Time // last request, successful or not
+	// nextDue is when to read it again; zero is "at the next look".
+	nextDue time.Time
 
 	// candles only
 	baseline   bool
 	lastClosed int64     // open time of the newest closed bar seen
 	closes     []float64 // newest last, at most the lookback
+	quiet      int       // bars in a row that brought nothing new
+	quietAt    time.Time // the last of them
+	widen      bool      // the first read is to ask for all it can
+	widened    bool      // the one wider first read has been made
 	lookback   int
 	tf         time.Duration
 }
@@ -228,13 +262,33 @@ type providerState struct {
 	lastErr     string
 	lastErrAt   time.Time
 	rateLimited bool
+	countedAt   time.Time // when failures last grew
+	tickerReads int       // price requests made in the last poll
 }
+
+// pass says why the source is reading now.
+type pass struct {
+	kind passKind
+	// force reads every demanded series whether or not it is due (Reconcile).
+	force bool
+	// nextPoll is when prices are next due for everyone.
+	nextPoll time.Time
+}
+
+type passKind uint8
+
+const (
+	passPoll passKind = iota // prices and whatever else is due
+	passLook                 // between polls: candles that are due, and prices never yet read
+	passBar                  // a bar has just closed: that series only
+)
 
 // MarketSource polls the exchanges for the prices and candles that something has
 // asked for, and nothing else.
 //
 // It reads only what the DemandSource lists. With no demands it makes no request,
-// whatever else is going on. One read serves every demand that names the same
+// whatever else is going on. Prices are read every poll interval; candles when their
+// bar closes. One read serves every demand that names the same
 // (provider, symbol, kind): a batch FetchTickers per provider when the adapter has
 // one, a single FetchTicker per symbol when it has not. Reads draw on the source's
 // own budget (never the trading limiter); when the budget is spent the rest of
@@ -318,24 +372,65 @@ func (s *MarketSource) Idle() bool { return s.inflight.Idle() }
 
 // Start polls until ctx is done. It returns nil then. Failed reads are the
 // source's to back off from and report; they never make Start fail.
+//
+// Prices are read once a poll interval. In between, the source looks at least once a
+// minute for a new demand and for candles that are due, and wakes when a bar closes.
 func (s *MarketSource) Start(ctx context.Context, out perception.Emitter) error {
+	look := min(s.poll, maxLook)
+	var nextPoll, nextLook time.Time
 	for {
-		if err := s.pollOnce(ctx, out, false); err != nil && ctx.Err() == nil {
+		now := s.clock.Now()
+		p := pass{kind: passBar, nextPoll: nextPoll}
+		switch {
+		case !now.Before(nextPoll):
+			p.kind = passPoll
+		case !now.Before(nextLook):
+			p.kind = passLook
+		}
+		if err := s.pollOnce(ctx, out, p); err != nil && ctx.Err() == nil {
 			logger.WarnCF("perception", "Market poll failed", map[string]any{"error": errLabel(err)})
+		}
+		now = s.clock.Now()
+		if p.kind == passPoll {
+			nextPoll = now.Add(s.poll)
+		}
+		if p.kind != passBar {
+			nextLook = now.Add(look)
+		}
+		wake := nextLook
+		if nextPoll.Before(wake) {
+			wake = nextPoll
+		}
+		if bar := s.nextBarDue(now); !bar.IsZero() && bar.Before(wake) {
+			wake = bar
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-s.clock.After(s.poll):
+		case <-s.clock.After(wake.Sub(now)):
 		}
 	}
+}
+
+// nextBarDue is the earliest time after now at which a candle series is due, or zero.
+// A series already overdue waits for the next look.
+func (s *MarketSource) nextBarDue(now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next time.Time
+	for k, st := range s.series {
+		if k.kind == kindOHLCV && st.nextDue.After(now) && (next.IsZero() || st.nextDue.Before(next)) {
+			next = st.nextDue
+		}
+	}
+	return next
 }
 
 // Reconcile polls now, whatever the schedule says: every demanded series is read
 // again and its latest value emitted. The budget, the back-off and the permission
 // rules apply as always.
 func (s *MarketSource) Reconcile(ctx context.Context, out perception.Emitter) error {
-	return s.pollOnce(ctx, out, true)
+	return s.pollOnce(ctx, out, pass{kind: passPoll, force: true})
 }
 
 // Health reports the source's rhythm and its worst provider. It does not wait for
@@ -379,8 +474,8 @@ func (s *MarketSource) Stats() MarketStats {
 	return st
 }
 
-// pollOnce runs one poll. force reads every demanded series even if it is not due.
-func (s *MarketSource) pollOnce(ctx context.Context, out perception.Emitter, force bool) error {
+// pollOnce reads what p makes due.
+func (s *MarketSource) pollOnce(ctx context.Context, out perception.Emitter, p pass) error {
 	defer s.inflight.Enter()()
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
@@ -405,11 +500,11 @@ func (s *MarketSource) pollOnce(ctx context.Context, out perception.Emitter, for
 	}
 	sort.Strings(providers)
 
-	for _, p := range providers {
+	for _, name := range providers {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.pollProvider(ctx, out, p, byProvider[p], wants, force)
+		s.pollProvider(ctx, out, name, byProvider[name], wants, p)
 	}
 	return nil
 }
@@ -492,12 +587,30 @@ func (s *MarketSource) release(wants map[seriesKey]*want) {
 	}
 }
 
+// due reports whether this pass reads the series.
+func (p pass) due(k seriesKey, st *seriesState, now time.Time) bool {
+	switch {
+	case p.force:
+		return true
+	case now.Before(st.nextDue):
+		return false
+	case p.kind == passPoll:
+		return true
+	case k.kind == kindTicker:
+		// A price that has been asked for keeps the poll's own cadence, read or not.
+		return p.kind == passLook && st.triedAt.IsZero()
+	case p.kind == passLook:
+		return true
+	}
+	return st.nextDue.After(st.triedAt) // this bar has not been tried yet
+}
+
 // pollProvider reads what is due for one provider.
-func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter, provider string, keys []seriesKey, wants map[seriesKey]*want, force bool) {
+func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter, provider string, keys []seriesKey, wants map[seriesKey]*want, p pass) {
 	now := s.clock.Now()
 
-	// What is due, the least recently read first so that a short budget does not
-	// starve the same series every poll.
+	// What is due, the least recently tried first so that neither a short budget nor a
+	// symbol that always fails starves the others.
 	type item struct {
 		key  seriesKey
 		w    *want
@@ -513,9 +626,16 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 			st = &seriesState{}
 			s.series[k] = st
 		}
-		if force || st.nextDue.IsZero() || !now.Before(st.nextDue) {
-			due = append(due, item{key: k, w: wants[k], last: st.fetchedAt})
+		if p.due(k, st, now) {
+			due = append(due, item{key: k, w: wants[k], last: st.triedAt})
 		}
+	}
+	reserve := 0
+	if p.kind != passPoll {
+		// Candles between polls leave the next poll's prices the requests the budget
+		// will not have given back by then.
+		refill := int(max(p.nextPoll.Sub(now), 0).Minutes() * float64(s.limiter.perMin))
+		reserve = max(min(ps.tickerReads-refill, s.limiter.perMin-1), 0)
 	}
 	s.mu.Unlock()
 	if len(due) == 0 {
@@ -592,7 +712,7 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 		}
 	}
 
-	r := &providerRun{s: s, out: out, provider: provider}
+	r := &providerRun{s: s, out: out, provider: provider, pass: p, reserve: reserve}
 	if firstErr != nil {
 		r.fail(firstErr)
 	}
@@ -614,6 +734,11 @@ func (s *MarketSource) pollProvider(ctx context.Context, out perception.Emitter,
 			continue
 		}
 		r.tickers(ctx, group)
+	}
+	if p.kind == passPoll {
+		s.mu.Lock()
+		s.providerLocked(provider).tickerReads = r.priceReads
+		s.mu.Unlock()
 	}
 	for _, t := range candles {
 		if r.stopped(ctx) {
@@ -672,11 +797,16 @@ type providerRun struct {
 	out      perception.Emitter
 	provider string
 
+	pass       pass
+	reserve    int // requests candles leave in the budget
+	priceReads int // price requests made
+
 	ok       int  // reads that succeeded
 	failed   int  // reads that failed
 	limited  bool // the budget ran out
 	halted   bool // the exchange pushed back, or too many reads failed: no more this poll
 	rateHit  bool // a read was pushed back on
+	quiet    bool // a candle read succeeded and had nothing new
 	lastFail error
 }
 
@@ -720,12 +850,22 @@ func (r *providerRun) fail(err error) {
 	}
 }
 
-func (r *providerRun) request(kind seriesKind) {
+// request counts one request for the series of ts.
+func (r *providerRun) request(kind seriesKind, ts ...target) {
 	r.s.requests.Add(1)
 	if kind == kindTicker {
 		r.s.tickerReqs.Add(1)
+		r.priceReads++
 	} else {
 		r.s.ohlcvReqs.Add(1)
+	}
+	now := r.s.clock.Now()
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, t := range ts {
+		if st := r.s.series[t.key]; st != nil {
+			st.triedAt = now
+		}
 	}
 }
 
@@ -748,7 +888,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 			r.warnEach(ts, warnBudget, "the provider's read budget is spent for this poll")
 			return
 		}
-		r.request(kindTicker)
+		r.request(kindTicker, ts...)
 		cctx, cancel := context.WithTimeout(ctx, requestTimeout)
 		res, err := rd.FetchTickers(cctx, symbols)
 		cancel()
@@ -788,7 +928,7 @@ func (r *providerRun) tickers(ctx context.Context, ts []target) {
 			r.warnEach(ts[i:], warnBudget, "the provider's read budget is spent for this poll")
 			return
 		}
-		r.request(kindTicker)
+		r.request(kindTicker, t)
 		cctx, cancel := context.WithTimeout(ctx, requestTimeout)
 		tk, err := rd.FetchTicker(cctx, t.key.symbol)
 		cancel()
@@ -854,22 +994,24 @@ func (r *providerRun) tick(t target, tk ccxt.Ticker, fetched time.Time) {
 		Attrs: map[string]any{"subject": "tick:" + t.key.provider + ":" + t.key.symbol},
 		Trust: events.TrustPtr(proactive.TrustExchange),
 	}
-	s.markFetched(t.key, fetched, t.w, time.Time{})
+	s.priceFetched(t.key, fetched, t.w, r.pass)
 	s.noteEvent(fetched)
 	s.ticksOut.Add(1)
 	r.out.EmitLatest(ev)
 }
 
+// priceFetched records a successful read of a price and when it is next due. A read
+// between two polls is due again at the next poll, not a whole interval later.
+func (s *MarketSource) priceFetched(k seriesKey, at time.Time, w *want, p pass) {
+	next := at.Add(max(s.poll, w.interval))
+	if p.kind != passPoll && w.interval <= s.poll {
+		next = p.nextPoll
+	}
+	s.markFetched(k, at, next)
+}
+
 // markFetched records a successful read of a series and when it is next due.
-func (s *MarketSource) markFetched(k seriesKey, at time.Time, w *want, notBefore time.Time) {
-	interval := s.poll
-	if w != nil && w.interval > interval {
-		interval = w.interval
-	}
-	next := at.Add(interval)
-	if next.Before(notBefore) {
-		next = notBefore
-	}
+func (s *MarketSource) markFetched(k seriesKey, at, next time.Time) {
 	s.mu.Lock()
 	if st := s.series[k]; st != nil {
 		st.fetchedAt = at
@@ -892,6 +1034,9 @@ func (r *providerRun) finish() {
 
 	s.mu.Lock()
 	ps := s.providerLocked(r.provider)
+	// A series with nothing new vouches for the source only while no other series of
+	// the provider is failing.
+	vouch := r.quiet && r.failed == 0 && ps.failures == 0 && !ps.signalled
 	switch {
 	case r.ok > 0 && !r.rateHit:
 		ps.failures = 0
@@ -904,7 +1049,11 @@ func (r *providerRun) finish() {
 	case r.failed > 0:
 		// A poll in which the exchange pushed back counts as failed even if some
 		// reads before it succeeded: the back-off must start.
-		ps.failures++
+		// The streak counts failed polls: the looks between them do not add to it.
+		if r.pass.force || r.rateHit || ps.failures == 0 || now.Sub(ps.countedAt) >= s.poll {
+			ps.failures++
+			ps.countedAt = now
+		}
 		ps.lastErr, ps.lastErrAt = errLabel(r.lastFail), now
 		s.lastErr, s.lastErrAt = r.provider+": "+ps.lastErr, now
 		if r.rateHit {
@@ -925,6 +1074,11 @@ func (r *providerRun) finish() {
 		}
 	}
 	s.mu.Unlock()
+	if vouch && emit == nil {
+		// Closed bars are all the world model hears from a series of candles, and a
+		// pair that does not trade has none for a while: that is not silence.
+		emit = &MarketHealth{Source: sourceName, Provider: r.provider, Healthy: true, Reason: "ok", At: now}
+	}
 
 	if r.rateHit {
 		logger.WarnCF("perception", "Exchange pushed back on market reads; backing off", map[string]any{

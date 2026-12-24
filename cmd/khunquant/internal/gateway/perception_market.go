@@ -51,9 +51,9 @@ func marketSourcesFor(d assemblyDeps) []perception.Source {
 //     market-data code uses), or the source is told ErrNotPermitted and never
 //     reads through it;
 //   - the provider must have a market-data surface;
-//   - the provider is wrapped once in broker.NewCachedMarketDataProvider and the
-//     wrapper reused, until the registry hands out a new instance (after a config
-//     change), when it is wrapped again;
+//   - the provider is wrapped once in broker.NewCachedMarketDataProvider (for its
+//     prices) and the wrapper reused, until the registry hands out a new instance
+//     (after a config change), when it is wrapped again;
 //   - what the source receives has three methods and no more, so it cannot be
 //     turned into a trading provider by a type assertion.
 type brokerMarketReaders struct {
@@ -123,8 +123,10 @@ func (r readOnlyMarket) FetchTickers(ctx context.Context, symbols []string) (map
 	return t, tagRateLimit(err)
 }
 
+// FetchOHLCV goes past the cache: the source reads a series once a bar, just after
+// it closes, and an answer cached from before the close would hide that bar.
 func (r readOnlyMarket) FetchOHLCV(ctx context.Context, symbol, timeframe string, since *int64, limit int) ([]ccxt.OHLCV, error) {
-	o, err := r.c.FetchOHLCV(ctx, symbol, timeframe, since, limit)
+	o, err := r.c.MarketDataProvider.FetchOHLCV(ctx, symbol, timeframe, since, limit)
 	return o, tagRateLimit(err)
 }
 

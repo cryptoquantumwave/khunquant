@@ -43,6 +43,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	maunium.net/go/mautrix v0.33.0
 	modernc.org/sqlite v1.64.0
+	ta-lib.github.io/go v0.8.4
 )
 
 require (

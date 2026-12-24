@@ -67,7 +67,7 @@ An alert only notifies. To trade when a condition is met, without asking again a
 
 - The condition is judged on closed candles only, about a minute after each close. A move inside an open candle does not count. Omit `schedule` unless the owner asks for one.
 - `confirm: true` works only after a preview of the same order, in a later message from the same person. A change with `update_dca_plan` that lets such a plan trade in a new or larger way shows a preview first too.
-- A completely flat price reads as RSI 100.
+- A completely flat price reads as RSI 50 (neutral).
 - A scheduled run's result reaches the owner from the system; do not repeat it.
 - The plan lasts 30 days unless `end_date` is given, and turns itself off after its last execution. A run whose outcome is unknown counts.
 - Three refused orders in a row also turn it off.

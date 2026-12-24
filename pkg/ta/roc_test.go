@@ -91,7 +91,7 @@ func TestMACD_InvalidParams(t *testing.T) {
 }
 
 func TestRSI_FlatPrices(t *testing.T) {
-	// Constant prices → no gains or losses → RSI should be 100 (avgLoss=0 branch)
+	// Constant prices → no gains or losses → RSI is neutral
 	data := make([]float64, 20)
 	for i := range data {
 		data[i] = 50.0
@@ -100,9 +100,9 @@ func TestRSI_FlatPrices(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected non-nil RSI for flat prices")
 	}
-	// All diffs are 0 → avgLoss=0 → result=100
-	if result[0] != 100 {
-		t.Errorf("RSI flat prices: got %.2f, want 100", result[0])
+	// All diffs are 0 → neither gains nor losses dominate
+	if result[0] != 50 {
+		t.Errorf("RSI flat prices: got %.2f, want 50", result[0])
 	}
 }
 

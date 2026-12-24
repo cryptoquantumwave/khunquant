@@ -54,6 +54,8 @@ type staleState struct {
 type staleSrc struct {
 	Stale bool `json:"x,omitempty"`
 	N     int  `json:"n"`
+	// E is the expected period the outage was announced at.
+	E time.Duration `json:"e,omitempty"`
 }
 
 type dataStale struct {
@@ -148,6 +150,7 @@ func (t *dataStale) Kinds() []events.Kind {
 		events.KindPerceptionPortfolioSnapshot, events.KindPerceptionFuturesPositions,
 		events.KindPerceptionSourceHealth, events.KindPerceptionMarketTick,
 		events.KindPerceptionClockSession, events.KindPerceptionClockDayStart,
+		events.KindPerceptionMarketCandleClosed,
 	}
 }
 
@@ -204,7 +207,17 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		}
 		cur := s.S[src.Name]
 		active := src.Active == nil || src.Active(v)
-		base := notQuietBefore(floor, t.since.note(src.Name, src.SilenceFromActive && src.Active != nil, active, now))
+		demanded := src.SilenceFromActive && src.Active != nil
+		base := notQuietBefore(floor, t.since.note(src.Name, demanded, active, now))
+		shrunk := t.since.shrunk(src.Name, demanded && active, src.ExpectedEvery, now)
+		switch {
+		case !cur.Stale:
+			// A shorter demand than before has had no chance to be met yet.
+			base = notQuietBefore(base, shrunk)
+		case cur.E > 0:
+			// Dropping the short demand that made it stale is not news from the source.
+			src.ExpectedEvery = min(src.ExpectedEvery, cur.E)
+		}
 		if !active {
 			cur.Stale = false // nothing depends on it now: no outage, and nothing to announce
 			s.S[src.Name] = cur
@@ -231,7 +244,11 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		// heard: since the last resume the source has said something that was not a
 		// failure. Until it has, silence measured from the resume proves nothing.
 		heard := resumeAt.IsZero() || (hok && !sv.Degraded && heardSince(h, sv, resumeAt))
-		if !heard && now.Sub(resumeAt) < src.ExpectedEvery+staleResumeGrace {
+		// A demanded source reports a failure once and then backs off, so a failure
+		// reported since the resume is not held for a period that may be a whole bar.
+		failed := demanded && sv.Degraded && !sv.LastErrorAt.Before(resumeAt) &&
+			now.Sub(resumeAt) >= PriceCrossPollInterval+staleResumeGrace
+		if !heard && !failed && now.Sub(resumeAt) < src.ExpectedEvery+staleResumeGrace {
 			// Just resumed and the source has not spoken yet: it has had no chance. No
 			// new outage is announced, and one announced before the suspension is
 			// neither renewed nor cleared on no news.
@@ -250,7 +267,10 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		bad := quiet || unreadable
 		switch {
 		case bad && !cur.Stale:
-			cur.Stale = true
+			cur.Stale, cur.E = true, 0
+			if demanded {
+				cur.E = src.ExpectedEvery
+			}
 			if cur.N < maxOutageCounter {
 				cur.N++
 			}

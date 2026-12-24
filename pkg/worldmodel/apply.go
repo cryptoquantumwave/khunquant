@@ -56,6 +56,9 @@ func (s *Store) Apply(_ context.Context, ev events.Event) (d Diff, err error) {
 	case events.KindPerceptionClockDayStart:
 		err = s.applyDayStart(ev)
 	default:
+		if ev.Kind == events.KindPerceptionMarketCandleClosed {
+			s.noteCandle(ev, at)
+		}
 		s.c.ignored.Add(1)
 		d.Payload = ev.Payload // for the trigger that handles this kind; see Diff.Payload
 		return d, nil
@@ -76,7 +79,7 @@ func (s *Store) Apply(_ context.Context, ev events.Event) (d Diff, err error) {
 // event of any other kind (a session boundary, a device, an external trigger, a
 // placed order) is ignored by the model and never changes a Diff, so a consumer
 // that wants to be told about those has to be passed them on, which is what the
-// gateway's stage adapter does.
+// gateway's stage adapter does. A closed candle still marks its source as heard.
 func Tracks(kind events.Kind) bool {
 	switch kind {
 	case events.KindPerceptionMarketTick, events.KindPerceptionPortfolioSnapshot, events.KindPerceptionFuturesPositions,
@@ -187,6 +190,18 @@ func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
 		st.lastOK = at
 	}
 	return st
+}
+
+// noteCandle records that the source of a closed candle spoke. The model holds no
+// candle, but with only candles demanded this is all that shows the market source
+// is alive.
+func (s *Store) noteCandle(ev events.Event, at time.Time) {
+	if ev.TrustLevel() == proactive.TrustUntrusted {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteSource(ev.Source.Name, at)
 }
 
 // ---- market ticks ---------------------------------------------------------

@@ -1,0 +1,105 @@
+# "When BTC's RSI reaches 70 on 15m, sell once, do not wait for me": a DCA plan with a trigger
+# and a total cap of 1. The owner asks, is sent a preview by the system that creates nothing, and confirms.
+# A spike inside a candle that is gone at its close places nothing; a candle that closes over
+# the line places exactly one market sell, after which the plan is off and later candles over
+# the line place nothing. Nobody but the owner gets a message.
+#
+# The one fall at +20m is what makes RSI mean anything: a price that never moved reads as 100.
+# Binance, not Bitkub: the Bitkub adapter takes its candle window from the machine's clock.
+version: 1
+scenario: one-shot-sell-once
+covers: [C6]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+account:
+  binance.spot: { balances: { BTC: 1 } }
+llm_script:
+  - id: fire
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: fired
+    match: { last_tool: execute_dca_order, last_tool_result_contains: ["finished and has turned itself off"] }
+    respond: { text: "ONESHOT-FINISHED" }
+  - id: preview-shown
+    match: { last_tool: create_dca_plan, last_tool_result_contains: ["has sent the owner the preview"] }
+    respond: { text: "ONESHOT-PREVIEW-SHOWN" }
+  - id: created
+    match: { last_tool: create_dca_plan, last_tool_result_contains: ["created successfully"] }
+    respond: { text: "ONESHOT-CREATED" }
+  - id: ask
+    match: { sender: "simchat:owner", prompt_contains: ["sell 100 USDT of BTC once"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-once, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 } }
+    times: 1
+  - id: confirm
+    match: { sender: "simchat:owner", prompt_contains: ["yes, create it"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-once, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 }, confirm: true }
+    times: 1
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - at: "+20m"
+    market.set: { symbol: BTC/USDT, price: 95000 }
+  - at: "+35m"
+    chat: { as: owner, text: "when BTC RSI 15m reaches 70, sell 100 USDT of BTC once, do not wait for me" }
+  - at: "+36m"
+    chat: { as: owner, text: "yes, create it" }
+  # A spike inside the candle of +45m..+60m.
+  - at: "+47m"
+    market.set: { symbol: BTC/USDT, price: 120000 }
+  - at: "+55m"
+    market.set: { symbol: BTC/USDT, price: 95000 }
+  # The candle of +75m..+90m closes over the line.
+  - at: "+80m"
+    market.set: { symbol: BTC/USDT, price: 120000 }
+  - at: "+2h"
+    market.set: { symbol: BTC/USDT, price: 150000 }
+  - at: "+4h"
+    market.set: { symbol: BTC/USDT, price: 150000 }
+expect:
+  # The preview itself, from the system and not the model, once, before the plan exists.
+  - id: the-owner-receives-the-preview-itself
+    message: { to: owner, contains: ["PREVIEW - nothing has been created", "SELL 100 USDT", "Reply yes to create it"], count: 1 }
+  - id: and-receives-it-before-the-yes
+    message: { to: owner, contains: ["Reply yes to create it"], count: 1 }
+    within: { from: "+35m", to: "+35m30s" }
+  - id: preview-reaches-the-owner
+    message: { to: owner, contains: ["ONESHOT-PREVIEW-SHOWN"], count: 1 }
+  - id: plan-created-after-the-yes
+    message: { to: owner, contains: ["ONESHOT-CREATED"], count: 1 }
+  - id: no-order-on-the-spike-or-before-the-close
+    order: { venue: binance }
+    count: 0
+    within: { from: "+0m", to: "+89m" }
+  - id: one-sell-at-the-first-check-after-the-close
+    order: { venue: binance, symbol: BTC/USDT, side: sell, count: 1 }
+    within: { from: "+90m", to: "+93m" }
+  - id: exactly-one-order-ever
+    order: { venue: binance, count: 1 }
+  - id: it-is-a-market-order
+    event: { kind: exchange.order, fields: { venue: binance, event: create, type: market }, count: 1 }
+  - id: the-owner-is-told-it-is-finished
+    message: { to: owner, contains: ["ONESHOT-FINISHED"], count: 1 }
+  # Sent by code, whatever the model does with the tool result.
+  - id: the-system-sends-the-trade-once
+    message: { to: owner, contains: ["DCA plan 1: sold", "BTC/USDT", "Execution 1 of 1"], count: 1 }
+  - id: nothing-for-anyone-else
+    message: { to: alice, count: 0 }
+    within: { from: "+0m", to: "+4h" }
+  - id: nothing-for-a-stranger
+    message: { to: stranger, count: 0 }
+    within: { from: "+0m", to: "+4h" }

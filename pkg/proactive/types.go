@@ -371,8 +371,8 @@ type Candidate struct {
 	// OwnerRequested says the owner asked for exactly this: the candidate is the firing
 	// of an alert the owner set (a price or an indicator crossing made by the alert
 	// tools, or migrated from the owner's own alert job). Attention does not hold it
-	// for the digest in quiet hours; every other rule applies to it as to any other
-	// candidate. It is a mark set by code and never text: it is not given to a model,
+	// for the digest in quiet hours, does not inhibit it and does not hold it to the
+	// daily budget; every other rule applies to it as to any other candidate. It is a mark set by code and never text: it is not given to a model,
 	// no model decision can set it, and the trigger registry clears it from any
 	// candidate whose spec is not one of those alerts (see triggers.OwnerAlertSpec).
 	OwnerRequested bool

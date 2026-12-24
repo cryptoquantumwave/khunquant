@@ -252,7 +252,8 @@ func delayedNote(d Decision, thai bool) string {
 }
 
 // heldNote says, in words built by code, why an item the owner would have been messaged
-// about is in the digest, when learning is the reason. It is "" for every other reason.
+// about is in the digest, when learning or an alert's own limit is the reason. It is "" for
+// every other reason.
 func heldNote(reason string, thai bool) string {
 	switch reason {
 	case ReasonLowAcceptance:
@@ -260,6 +261,11 @@ func heldNote(reason string, thai bool) string {
 			return " (เก็บไว้ในสรุปประจำวัน: ช่วงหลังคุณเห็นว่ามีประโยชน์น้อย)"
 		}
 		return " (held for the digest: you found these less useful recently)"
+	case ReasonOwnerAlertLimit:
+		if thai {
+			return " (ดังต่อหลังจากส่งข้อความครบ " + strconv.Itoa(ownerAlertsPerDay) + " ครั้งในวันเดียว)"
+		}
+		return " (it kept going off after " + strconv.Itoa(ownerAlertsPerDay) + " messages in one day)"
 	case ReasonHoldout:
 		if thai {
 			return " (เก็บไว้ในสรุปประจำวัน: การตรวจสอบตามปกติว่าเรื่องใดควรส่งข้อความ)"

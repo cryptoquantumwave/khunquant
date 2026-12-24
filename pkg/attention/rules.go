@@ -32,6 +32,9 @@ const (
 	// would be held for the digest. It replaces compose_llm / template on that
 	// decision, so the owner can see why it came at night.
 	ReasonOwnerAlertQuiet = "owner_alert_quiet_hours"
+	// ReasonOwnerAlertLimit marks a firing of an alert the owner set that is held for the
+	// digest because the alert has sent its messages of the day (see owner_limit.go).
+	ReasonOwnerAlertLimit = "owner_alert_limit"
 	// ReasonDeferred marks a notify or escalate decision the outbox could not
 	// hand over in time (its lane was full, or it waited past its lease) and moved
 	// to the digest instead.
@@ -179,12 +182,16 @@ type facts struct {
 	InActiveHours bool
 	// SendsToday counts the MESSAGES made of non-critical, non-protective
 	// notify/escalate decisions that were delivered (or are in flight) today in
-	// the profile's time zone. A group of decisions delivered together is one.
+	// the profile's time zone. A group of decisions delivered together is one, and a
+	// message made only of alerts the owner set is none.
 	SendsToday int
 	Budget     int
 	// JoinsPending: the candidate would be taken into a message that is already
-	// pending and still open, so it adds no message to SendsToday.
+	// pending, still open and counted, so it adds no message to SendsToday.
 	JoinsPending bool
+	// AlertsToday is how many messages the candidate's alert has sent today. Zero for a
+	// candidate that is not OwnerRequested.
+	AlertsToday int
 
 	// The learning facts. Adapt is false unless proactive.learning.adapt is on, and
 	// while it is false rules 7b and 7c cannot match whatever the other fields hold:
@@ -222,22 +229,28 @@ type facts struct {
 //	    responses and its mean < the low-acceptance threshold  digest             low_acceptance
 //	7c  adapt, c is learnable, no budget hit, and the holdout draw < HoldoutRate
 //	                                                           digest             holdout
-//	8   Severity < Critical and sends today >= budget          digest             budget
+//	8   Severity < Critical, sends today >= budget, and not c.OwnerRequested
+//	                                                           digest             budget
 //	    (Warning: budget+1; Critical is never budgeted; a candidate that joins
 //	    a still-open pending message adds none and is not held back)
+//	8b  c.OwnerRequested, Severity < Critical, and its alert has sent ownerAlertsPerDay
+//	    messages today                                         digest             owner_alert_limit
 //	9   c.Compose == ComposeLLM                                escalate           compose_llm
 //	10  otherwise                                              notify             template
 //
 // A candidate with OwnerRequested (the firing of an alert the owner set) skips
-// rules 5 and 6: it is never inhibited (inhibition silences the system's own
-// redundant noise, and an alert the owner asked for is not that), and it is
-// delivered in quiet hours as it would be in active hours; rules 9 and 10 then
-// report owner_alert_quiet_hours instead of their own reason when it is quiet hours.
-// Rules 1 to 4, 7 and 8 apply to it unchanged, so it can still be muted (the owner's
+// rules 5, 6 and 8: it is never inhibited (inhibition silences the system's own
+// redundant noise, and an alert the owner asked for is not that), it is
+// delivered in quiet hours as it would be in active hours (rules 9 and 10 then
+// report owner_alert_quiet_hours instead of their own reason), and it neither waits
+// for the daily budget nor uses it: the budget is how much the system may say of its
+// own accord. Rule 8b alone bounds it, per alert; the last message before the limit
+// says so (lastAlertText).
+// Rules 1 to 4 and 7 apply to it unchanged, so it can still be muted (the owner's
 // own choice), dropped as a repeat (the owner was already told, or has it queued),
-// only logged in shadow, held for the digest as Info, or held for the digest over
-// the daily budget. So the only way an owner alert is dropped in live mode is that
-// the owner already has it, or asked not to hear it: TestOwnerAlert_DropsOnlyWhenOwnerHasIt.
+// only logged in shadow, or held for the digest as Info. So the only way an owner
+// alert is dropped in live mode is that the owner already has it, or asked not to
+// hear it: TestOwnerAlert_DropsOnlyWhenOwnerHasIt.
 //
 // Rules 7b and 7c are the only place learning changes a disposition, and they can
 // only move a learnable candidate (see learnable: a Notice that is neither protective
@@ -279,6 +292,9 @@ type facts struct {
 //     newest pending message is still open (less than a window after its first
 //     decision) joins it and adds no message, so it is not held to the budget
 //     that message already used; that is what lets a group of five cost one.
+//     A message made only of alerts the owner set is not counted, delivered or in
+//     flight; one that also carries a notice of the system's is. A notice cannot join
+//     an uncounted message for nothing: it is what makes that message count.
 //     A reservation is held until the decision is delivered (stays counted) or
 //     reported failed (released). Only notify/escalate rows count; a delivered
 //     digest item does not.
@@ -333,6 +349,8 @@ func evaluate(c proactive.Candidate, f facts) (proactive.Disposition, string) {
 		return proactive.DispDigest, ReasonHoldout
 	case f.overBudget(c):
 		return proactive.DispDigest, ReasonBudget
+	case f.overAlertLimit(c):
+		return proactive.DispDigest, ReasonOwnerAlertLimit
 	case c.Compose == proactive.ComposeLLM:
 		return proactive.DispEscalate, deliverReason(c, f, ReasonComposeLLM)
 	default:
@@ -360,7 +378,12 @@ func (f facts) limitFor(s proactive.Severity) int {
 
 // overBudget is the condition of rule 8.
 func (f facts) overBudget(c proactive.Candidate) bool {
-	return c.Severity < proactive.SeverityCritical && f.SendsToday >= f.limitFor(c.Severity) && !f.JoinsPending
+	return c.Severity < proactive.SeverityCritical && !c.OwnerRequested && f.SendsToday >= f.limitFor(c.Severity) && !f.JoinsPending
+}
+
+// overAlertLimit is the condition of rule 8b.
+func (f facts) overAlertLimit(c proactive.Candidate) bool {
+	return c.Severity < proactive.SeverityCritical && c.OwnerRequested && f.AlertsToday >= ownerAlertsPerDay
 }
 
 // learnable reports whether learning may change c at all: a Notice that is not

@@ -179,6 +179,7 @@ func New(db *sql.DB, p ProfileSource, cfg config.AttentionConfig, effectiveMode 
 // before any transaction opens: the profile is another package's store.
 type profileFacts struct {
 	inActive   bool
+	thai       bool
 	budget     int
 	dayStartMs int64
 	dayEndMs   int64
@@ -196,6 +197,7 @@ func (g *Governor) loadProfile(ctx context.Context, now time.Time) profileFacts 
 	end := time.Date(nl.Year(), nl.Month(), nl.Day()+1, 0, 0, 0, 0, loc)
 	return profileFacts{
 		inActive:   prof.InActiveHours(now),
+		thai:       prof.Language == intent.LanguageThai,
 		budget:     max(prof.NotificationBudgetPerDay, 0),
 		dayStartMs: start.UnixMilli(),
 		dayEndMs:   end.UnixMilli(),
@@ -320,6 +322,11 @@ func (g *Governor) Decide(ctx context.Context, c proactive.Candidate) (Decision,
 	if lrn != nil {
 		lr = learnRecord(lrn, c, f, d)
 	}
+	if c.OwnerRequested && f.AlertsToday == ownerAlertsPerDay-1 &&
+		(d.Disposition == proactive.DispNotify || d.Disposition == proactive.DispEscalate) {
+		// Before the Detail's own lines: the last of them can be the label of the Quote.
+		d.Candidate.Detail = strings.TrimSpace(lastAlertText(pf.thai) + "\n" + d.Candidate.Detail)
+	}
 	if d.Reason == ReasonShadow {
 		// Coalesce: the same situation was already logged at this severity or
 		// higher within the hour. Return that decision and write nothing.
@@ -375,6 +382,17 @@ func (g *Governor) gather(ctx context.Context, tx *sql.Tx, c proactive.Candidate
 	}
 	if f.SendsToday, f.JoinsPending, err = sendsToday(ctx, tx, pf.dayStartMs, pf.dayEndMs, leaseStart, g.groupWindow().Milliseconds(), nowMs); err != nil {
 		return nil, err
+	}
+	if c.OwnerRequested {
+		if f.AlertsToday, err = alertsToday(ctx, tx, c.TriggerID, pf.dayStartMs); err != nil {
+			return nil, err
+		}
+		if f.overAlertLimit(c) && !f.QueuedHit {
+			// One digest item says it for the rest of the day, whatever the dedup window.
+			if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, pf.dayStartMs-1); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// An alert the owner set is never inhibited (rule 5), so no inhibitor is looked up.
 	if !isProtectiveCritical(c) && !c.OwnerRequested {

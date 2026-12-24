@@ -485,6 +485,7 @@ func (in *instance) start(ctx context.Context, cfg Config) error {
 
 // watch records how p ended. The previous exit stays on the instance after a restart.
 func (in *instance) watch(p *proc) {
+	defer close(p.recorded) // after the unlock
 	<-p.exited
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -525,7 +526,9 @@ func (in *instance) watch(p *proc) {
 }
 
 // stop ends the process of in and waits for it. Graceful sends SIGTERM to the group,
-// then SIGKILL after grace; kill sends SIGKILL at once.
+// then SIGKILL after grace; kill sends SIGKILL at once. It returns once the exit is
+// recorded: after a start the watcher would find another process and drop it. The caller
+// must not hold in.mu, which the watcher takes.
 func (in *instance) stop(mode RestartMode, grace time.Duration) error {
 	in.mu.Lock()
 	p := in.p
@@ -535,6 +538,7 @@ func (in *instance) stop(mode RestartMode, grace time.Duration) error {
 	}
 	select {
 	case <-p.exited: // already gone: never signal a pid that may have been reused
+		<-p.recorded
 		return nil
 	default:
 	}
@@ -549,6 +553,7 @@ func (in *instance) stop(mode RestartMode, grace time.Duration) error {
 		termGroup(pid)
 		select {
 		case <-p.exited:
+			<-p.recorded
 			return nil
 		case <-time.After(grace):
 		}
@@ -559,6 +564,7 @@ func (in *instance) stop(mode RestartMode, grace time.Duration) error {
 	killGroup(pid)
 	select {
 	case <-p.exited:
+		<-p.recorded
 		return nil
 	case <-time.After(5 * time.Second):
 		return fmt.Errorf("sandbox: pid %d is still running after SIGKILL", pid)

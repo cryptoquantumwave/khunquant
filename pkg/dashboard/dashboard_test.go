@@ -190,7 +190,8 @@ func TestMetrics_Computation(t *testing.T) {
 	g.respond("I0", feedback.KindUseful, utc(1, 2, 0)) // outside the window
 
 	g.exec(`INSERT INTO cognition_usage (day, kind, wakes, input_tokens, output_tokens) VALUES
-		('2026-03-09', 'heartbeat', 2, 100, 50), ('2026-03-09', 'news', 1, 10, 5), ('2026-03-01', 'news', 9, 9, 9)`)
+		('2026-03-09', 'heartbeat', 2, 100, 50), ('2026-03-09', 'news', 1, 10, 5), ('2026-03-01', 'news', 9, 9, 9),
+		('2026-03-09', 'proactive:skipped', 7, 0, 0), ('2026-03-10', 'proactive:skipped', 3, 0, 0), ('2026-03-10', 'heartbeat_legacy:skipped', 2, 0, 0)`)
 
 	g.proposal("order", 1, "executed", utc(9, 3, 0), "close")
 	g.proposal("order", 1, "rejected", utc(9, 4, 0), "close")
@@ -257,6 +258,9 @@ func TestMetrics_Computation(t *testing.T) {
 	usage := j["llm_usage_per_day"]["value"].([]any)
 	if len(usage) != 1 || fmt.Sprint(usage[0]) != "map[day:2026-03-09 tokens:165 wakes:3]" {
 		t.Errorf("llm usage = %v, want only the 9th, summed over kinds", usage)
+	}
+	if v := j["budget_skips_today"]["value"]; fmt.Sprint(v) != "map[heartbeats:2 notices:3]" {
+		t.Errorf("budget skips = %v, want today's alone", v)
 	}
 	learn := j["learning_per_day"]["value"].([]any)
 	if fmt.Sprint(learn) != "[map[day:2026-03-08 holdout:0 low_acceptance:0] map[day:2026-03-09 holdout:1 low_acceptance:0] map[day:2026-03-10 holdout:0 low_acceptance:1]]" {

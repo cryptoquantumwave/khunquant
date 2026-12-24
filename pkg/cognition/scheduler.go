@@ -136,9 +136,9 @@ type Job struct {
 	Deadline time.Duration
 	// Budgeted jobs count against WakesPerHour and TokensPerDay.
 	Budgeted bool
-	// Optional marks a Budgeted job that must not cost the others anything they need: it
-	// runs only while less than half of each budget is spent, by every kind together, and
-	// no job yields to it (YieldTo).
+	// Optional marks a Budgeted job whose caller has something complete to fall back on: it
+	// leaves the last part of each budget to the jobs that are not (see budgetStore.check),
+	// and no job yields to it (YieldTo).
 	Optional bool
 	// Run does the work and reports what it spent. Its ctx carries the values
 	// of the Submit ctx and is cancelled by the deadline, by CancelAll, by the
@@ -194,6 +194,16 @@ type item struct {
 	// safe to call more than once and from any goroutine.
 	stopWait func() bool
 	endWait  context.CancelFunc
+}
+
+// ReserveForNotices keeps a share of the budget for the jobs that write notices
+// (proactive.TurnProactive), so that heartbeats cannot use up the day before the first
+// one; see budgetStore.check. Call it before Run, and only when notices are written by a
+// model at all: the share is nobody else's.
+func (s *Scheduler) ReserveForNotices() {
+	s.budget.mu.Lock()
+	s.budget.reserveNotices = true
+	s.budget.mu.Unlock()
 }
 
 type yieldKey struct{}

@@ -88,6 +88,9 @@ type sharedResources struct {
 	closers []namedCloser
 	closed  bool
 
+	// chatLang is the language the owner writes in (owner_chat_language.go).
+	chatLang chatLanguage
+
 	// triggerLim is the external trigger route's rate limit, per process: a reload
 	// keeps it (see trigger_api.go).
 	triggerLim *triggerLimiter

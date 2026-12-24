@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cryptoquantumwave/khunquant/pkg/agent"
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
@@ -17,7 +16,6 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/perceptiontest"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/sources"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
-	"github.com/cryptoquantumwave/khunquant/pkg/proactive/engine"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex/sqlitextest"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 	"github.com/cryptoquantumwave/khunquant/pkg/worldmodel"
@@ -175,27 +173,40 @@ func (n noteComposer) Compose(_ context.Context, m attention.Message, _ []attent
 	return m, nil
 }
 
-// With an opening from the model the same message starts with it, and the facts follow whole.
-func TestOwnerMessage_GroupWithAnOpening(t *testing.T) {
-	const opening = "เช้านี้มีเรื่องการเชื่อมต่อบัญชีที่อยากให้ดูหน่อยครับ พอร์ตที่ผมเห็นตอนนี้ยังไม่ครบ"
-	acc := threeAccountsOut(t, intent.LanguageThai)
-	items := []attention.Item{{Candidate: acc}, coverageItem(t, thaiCoverageText)}
-	plain, _ := sentTexts(t, true, nil, items...)
-	runner := &fakeRunner{res: agent.ProactiveTurnResult{Decisions: []proactive.Decision{{Kind: proactive.DecideNotify, Text: opening}}}}
-	comp := engine.NewComposer(agentTurnRunner{run: runner})
-	comp.Thai = func() bool { return true }
-	chat, session := sentTexts(t, true, comp, items...)
-	t.Logf("chat:\n%s\n\nsession:\n%s", chat, session)
-	if chat != opening+"\n\n──────────\n\n"+plain {
-		t.Errorf("chat = %s", chat)
-	}
-	if !strings.Contains(session, attention.SessionNoteMark+opening+"\n\n• ") {
-		t.Errorf("session = %s", session)
-	}
-	// The adapter hands the agent an opening, not a compose turn with its tools and grants.
-	reqs := runner.requests()
-	if len(reqs) != 1 || !reqs[0].Opening || reqs[0].DeliverNow || len(reqs[0].ForcedSkills) != 0 || reqs[0].Kind != proactive.TurnProactive {
-		t.Errorf("requests = %+v", reqs)
+// In the agent's voice the same message starts with its words. The accounts' own sentence is
+// not repeated under them, but every line that says what to do is, and the heartbeat's text
+// stays whole.
+func TestOwnerMessage_GroupInTheAgentsVoice(t *testing.T) {
+	for name, tc := range map[string]struct{ lang, text, said, facts string }{
+		"thai": {
+			intent.LanguageThai, thaiCoverageText,
+			"เช้านี้มีเรื่องการเชื่อมต่อบัญชีที่อยากให้ดูหน่อยครับ พอร์ตที่ผมเห็นตอนนี้ยังไม่ครบ", "บัญชีที่อ่านไม่ได้: 3",
+		},
+		"english": {
+			intent.LanguageEnglish, englishCoverageText,
+			"Three of your accounts have gone dark on me, so what I see of the portfolio is only a part of it.", "Accounts I can't read: 3",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			thai := tc.lang == intent.LanguageThai
+			acc := threeAccountsOut(t, tc.lang)
+			comp, runner := voiceOf(thai, tc.said, nil)
+			chat, session := sentTexts(t, thai, comp, attention.Item{Candidate: acc}, coverageItem(t, tc.text))
+			t.Logf("chat:\n%s\n\nsession:\n%s", chat, session)
+			body := "• " + tc.facts + "\n  " + strings.ReplaceAll(acc.Detail, "\n", "\n  ") + "\n• "
+			if !strings.HasPrefix(chat, tc.said+"\n\n──────────\n\n"+body) || !strings.Contains(session, "\n"+attention.SessionNoteMark+tc.said+"\n\n"+body) {
+				t.Errorf("want it to start with\n%s", tc.said+"\n\n──────────\n\n"+body)
+			}
+			if strings.Contains(chat, acc.Title) || !strings.HasSuffix(squash(chat), tc.text) {
+				t.Error("the sentence is repeated, or the paragraph is not whole")
+			}
+			// The heartbeat's own text may come from anywhere: the turn is not given it.
+			for _, c := range runner.requests()[0].Candidates {
+				if strings.Contains(c.Title, tc.text[:20]) {
+					t.Errorf("the turn was given %q", c.Title)
+				}
+			}
+		})
 	}
 }
 

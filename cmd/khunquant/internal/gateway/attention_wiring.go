@@ -144,8 +144,9 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 	ownerIsThai := func() bool { return lang() == intent.LanguageThai }
 	ob.Thai = ownerIsThai
 	// Set here, before the Run loop below starts, because the field is read by it. It does
-	// not need the perception pipeline: a governed heartbeat alone can group messages.
-	if d.AgentLoop != nil {
+	// not need the perception pipeline: a governed heartbeat alone can group messages. With
+	// the template voice there is no composer at all, so nothing can call a model.
+	if d.AgentLoop != nil && eff.AttentionVoice == config.AttentionVoiceAgent {
 		comp := engine.NewComposer(agentTurnRunner{run: d.AgentLoop})
 		comp.Thai = ownerIsThai
 		ob.Composer = comp

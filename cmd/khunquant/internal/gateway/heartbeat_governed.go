@@ -282,8 +282,9 @@ func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why stri
 			Trust:      proactive.TrustUntrusted,
 			Compose:    proactive.ComposeTemplate,
 		},
-		TitleRest: titleRest,
-		Prose:     prose,
+		TitleRest:    titleRest,
+		Prose:        prose,
+		AgentWritten: true,
 	}, true, ""
 }
 

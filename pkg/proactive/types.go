@@ -230,9 +230,12 @@ const (
 	// turn's own deadline starts when it gets the slot, so a wait does not eat it
 	// (only ComposeTotal does).
 	ComposeQueueWait = 45 * time.Second
-	// OpeningQueueWait is the same wait for the turn that writes the opening of a grouped
-	// message. It is short: the message is complete without one.
-	OpeningQueueWait = 15 * time.Second
+	// VoiceTotal bounds the turn that writes an ordinary message in the agent's voice, its
+	// wait for the model included: the owner's own price alert goes through it, and the
+	// message the code wrote is complete without it. VoiceQueueWait is the part of it that
+	// may go to waiting for the model slot; the rest is enough for one short call.
+	VoiceTotal     = 20 * time.Second
+	VoiceQueueWait = 8 * time.Second
 	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
 	// is what the outbox allows one composition (composeTimeout), so a note that
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait

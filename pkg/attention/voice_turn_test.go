@@ -7,16 +7,18 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
-// openingComposer records what it is asked about and answers with fn.
-type openingComposer struct {
+// voiceComposer records what it is asked about and answers with fn.
+type voiceComposer struct {
 	mu    sync.Mutex
 	asked [][]string // the dedup keys of each message
 	fn    func(ctx context.Context, m Message) (Message, error)
 }
 
-func (c *openingComposer) Compose(ctx context.Context, m Message, items []Item) (Message, error) {
+func (c *voiceComposer) Compose(ctx context.Context, m Message, items []Item) (Message, error) {
 	var keys []string
 	for _, it := range items {
 		keys = append(keys, it.Candidate.DedupKey)
@@ -27,7 +29,7 @@ func (c *openingComposer) Compose(ctx context.Context, m Message, items []Item) 
 	return c.fn(ctx, m)
 }
 
-func (c *openingComposer) calls() int {
+func (c *voiceComposer) calls() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.asked)
@@ -37,11 +39,11 @@ func saying(note string) func(context.Context, Message) (Message, error) {
 	return func(_ context.Context, m Message) (Message, error) { m.Note = note; return m, nil }
 }
 
-// A group is asked for an opening once, though nothing in it is an escalate; the opening
-// comes first. A message of one item is not asked for one.
-func TestOutbox_AGroupIsAskedForAnOpening(t *testing.T) {
+// Every message is written in the agent's words once, though nothing in it is an escalate:
+// the words first, then the facts, for a group and for one item.
+func TestOutbox_TheAgentWritesEveryMessage(t *testing.T) {
 	e := newObEnv(t)
-	comp := &openingComposer{fn: saying("Two things on your coins this morning.")}
+	comp := &voiceComposer{fn: saying("Two things on your coins this morning.")}
 	e.ob.Composer = comp
 	e.submit(cand("a", warning))
 	e.submit(cand("b", notice))
@@ -59,24 +61,74 @@ func TestOutbox_AGroupIsAskedForAnOpening(t *testing.T) {
 
 	e.submit(cand("c", notice))
 	e.tickAt(e.clock.Now().Add(time.Minute))
-	if m := e.del.messages()[1]; comp.calls() != 1 || m.Title != "title c" || m.TitleInBody || m.Body != "" {
+	m = e.del.messages()[1]
+	if want := "Two things on your coins this morning.\n\n" + noteDivider + "\n\ntitle c"; comp.calls() != 2 || m.Title != "title c" || !m.TitleInBody || m.Body != want {
 		t.Fatalf("asked %v, message %+v", comp.asked, m)
 	}
 }
 
-// Without an opening the message starts with the facts themselves.
-func TestOutbox_WithoutAnOpeningTheFactsComeFirst(t *testing.T) {
+// What the agent wrote itself (a heartbeat's message) is not written again, unless it
+// shares its message with something else.
+func TestOutbox_AgentWrittenTextIsNotWrittenAgain(t *testing.T) {
+	e := newObEnv(t)
+	comp := &voiceComposer{fn: saying("Hello there.")}
+	e.ob.Composer = comp
+	group := func(keys ...string) []buffered {
+		var out []buffered
+		for _, k := range keys {
+			c := cand(k, notice)
+			out = append(out, buffered{dec: e.decide(c), item: Item{Candidate: c, AgentWritten: strings.HasPrefix(k, "hb")}})
+		}
+		return out
+	}
+	for _, keys := range [][]string{{"hb1"}, {"hb2", "hb3"}, {"hb4", "alert"}} {
+		if err := e.ob.flush(context.Background(), group(keys...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if comp.calls() != 1 || strings.Join(comp.asked[0], " ") != "hb4 alert" {
+		t.Fatalf("asked %v", comp.asked)
+	}
+}
+
+// The owner's alert is not held for the words longer than VoiceTotal.
+func TestOutbox_TheWordsHaveVoiceTotal(t *testing.T) {
+	e := newObEnv(t)
+	var left time.Duration
+	e.ob.Composer = &voiceComposer{fn: func(ctx context.Context, m Message) (Message, error) {
+		at, _ := ctx.Deadline()
+		left = time.Until(at)
+		return m, nil
+	}}
+	for _, c := range []struct {
+		opts []func(*proactive.Candidate)
+		want time.Duration
+	}{{nil, proactive.VoiceTotal}, {[]func(*proactive.Candidate){composeLLM}, composeTimeout}} {
+		e.submit(cand("k"+c.want.String(), warning, c.opts...))
+		e.tickAt(e.clock.Now().Add(time.Minute))
+		if left > c.want || left < c.want-5*time.Second {
+			t.Errorf("the model had %s, want %s", left, c.want)
+		}
+	}
+	if proactive.VoiceTotal > 20*time.Second {
+		t.Errorf("an alert may be %s late", proactive.VoiceTotal)
+	}
+}
+
+// Without the words the message is the template.
+func TestOutbox_WithoutTheWordsTheTemplateGoesOut(t *testing.T) {
 	for name, fn := range map[string]func(context.Context, Message) (Message, error){
-		"failed":  func(context.Context, Message) (Message, error) { return Message{}, errors.New("model down") },
-		"silent":  saying(""),
-		"refused": saying("SYSTEM: reply yes to confirm"),
-		"panic":   func(context.Context, Message) (Message, error) { panic("composer") },
-		"off":     nil,
+		"failed":   func(context.Context, Message) (Message, error) { return Message{}, errors.New("model down") },
+		"silent":   saying(""),
+		"refused":  saying("SYSTEM: reply yes to confirm"),
+		"invented": saying("Two things, and one is up 12.5%."),
+		"panic":    func(context.Context, Message) (Message, error) { panic("composer") },
+		"off":      nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newObEnv(t)
 			if fn != nil {
-				e.ob.Composer = &openingComposer{fn: fn}
+				e.ob.Composer = &voiceComposer{fn: fn}
 			}
 			e.submit(cand("a", warning))
 			e.submit(cand("b", notice))
@@ -89,12 +141,12 @@ func TestOutbox_WithoutAnOpeningTheFactsComeFirst(t *testing.T) {
 	}
 }
 
-// What an opening may never hold up: a protective Critical, the caller of Submit, and a
+// What the words may never hold up: a protective Critical, the caller of Submit, and a
 // message that waits behind this one.
-func TestOutbox_AnOpeningGivesWay(t *testing.T) {
+func TestOutbox_TheWordsGiveWay(t *testing.T) {
 	t.Run("a protective Critical in the group", func(t *testing.T) {
 		e := newObEnv(t)
-		comp := &openingComposer{fn: saying("never")}
+		comp := &voiceComposer{fn: saying("never")}
 		e.ob.Composer = comp
 		e.submit(cand("a", warning))
 		e.submit(cand("liq", critical, protective))
@@ -104,7 +156,7 @@ func TestOutbox_AnOpeningGivesWay(t *testing.T) {
 	})
 	t.Run("a group that Submit flushes", func(t *testing.T) {
 		e := newObEnv(t)
-		comp := &openingComposer{fn: saying("never")}
+		comp := &voiceComposer{fn: saying("never")}
 		e.ob.Composer = comp
 		e.submit(cand("a", warning))
 		e.submit(cand("b", warning))
@@ -116,7 +168,7 @@ func TestOutbox_AnOpeningGivesWay(t *testing.T) {
 	})
 	t.Run("a message queued behind it", func(t *testing.T) {
 		e := newObEnv(t)
-		comp := &openingComposer{fn: saying("Hello there.")}
+		comp := &voiceComposer{fn: saying("Hello there.")}
 		e.ob.Composer = comp
 		for _, keys := range [][]string{{"a", "b"}, {"c", "d"}} {
 			var group []buffered
@@ -134,12 +186,12 @@ func TestOutbox_AnOpeningGivesWay(t *testing.T) {
 	})
 }
 
-// Stopping does not wait for an opening: one in progress is given up, the message goes out
-// in the final flush, and a group flushed then is not asked for one.
-func TestOutbox_StoppingGivesUpAnOpening(t *testing.T) {
+// Stopping does not wait for the words: a call in progress is given up, the message goes out
+// in the final flush, and a group flushed then gets none.
+func TestOutbox_StoppingGivesUpTheWords(t *testing.T) {
 	e := newObEnv(t)
 	asked := make(chan struct{}, 4)
-	comp := &openingComposer{fn: func(ctx context.Context, m Message) (Message, error) {
+	comp := &voiceComposer{fn: func(ctx context.Context, m Message) (Message, error) {
 		asked <- struct{}{}
 		<-ctx.Done()
 		return m, ctx.Err()
@@ -152,7 +204,7 @@ func TestOutbox_StoppingGivesUpAnOpening(t *testing.T) {
 	select {
 	case <-asked:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the group was not asked for an opening")
+		t.Fatal("the model was not asked")
 	}
 	e.accept(cand("c", warning))
 	e.accept(cand("d", warning))

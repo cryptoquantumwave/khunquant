@@ -315,7 +315,11 @@ func TestComposer_ErrorTimeoutAndCancelReturnErrors(t *testing.T) {
 			if out.Title != template().Title || out.Body != "" {
 				t.Fatalf("message = %+v", out)
 			}
-			if st := c.Stats(); st.Failed != 1 {
+			want := ComposerStats{Failed: 1}
+			if name == "budget skip" {
+				want = ComposerStats{Skipped: 1}
+			}
+			if st := c.Stats(); st != want {
 				t.Fatalf("stats = %+v", st)
 			}
 		})

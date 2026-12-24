@@ -45,9 +45,21 @@ type Plan struct {
 	NotifyChannel    string   // channel to route cron results to
 	NotifyChatID     string   // chatID / user ID to route cron results to
 
+	MaxTotalExec int    // most executions over the plan's life; 0 = no cap
+	Done         int    // read-only: executions taken from the cap
+	FailStreak   int    // read-only: refused orders in a row
+	OffNotice    string // read-only: why failures turned the plan off, not yet told
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// Finished reports whether a capped plan has no execution left.
+func (p *Plan) Finished() bool { return p.MaxTotalExec > 0 && p.Done >= p.MaxTotalExec }
+
+// ClosedBarsOnly reports whether the plan's condition is judged on closed bars
+// only: a capped plan with a condition.
+func (p *Plan) ClosedBarsOnly() bool { return p.MaxTotalExec > 0 && p.Trigger != nil }
 
 // Execution records a single DCA order that was placed by the scheduler.
 type Execution struct {
@@ -66,6 +78,17 @@ type Execution struct {
 	ErrorMsg       string  // failure reason, or the gate that produced a "skipped" row
 	Side           string  // "buy" (default) | "sell"
 	CreatedAt      time.Time
+
+	// The claim this run took, settled in the transaction that writes the row.
+	// ReleaseClaim says that no order exists; ClaimFailure, set with it, says the
+	// order was refused. TurnedOff is set by the store when that refusal was the
+	// last one allowed.
+	ClaimID      int64
+	ReleaseClaim bool
+	ClaimFailure string
+	TurnedOff    bool
+	// Receipt, on a claim that is kept, is what the owner is still to be sent.
+	Receipt *Receipt
 }
 
 // PaperSkipReason is the error_msg of the "skipped" row a paper-mode run

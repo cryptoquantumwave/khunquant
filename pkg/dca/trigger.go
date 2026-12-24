@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/expr-lang/expr"
 )
@@ -112,20 +114,16 @@ func EvaluateTrigger(ctx context.Context, t *Trigger, md broker.MarketDataProvid
 		return true, Snapshot{}, nil
 	}
 
-	lookback := t.Lookback
-	switch {
-	case lookback <= 0:
-		lookback = 200
-	case lookback < 30:
-		lookback = 30
-	case lookback > 1000:
-		lookback = 1000
-	}
-
-	candles, err := md.FetchOHLCV(ctx, symbol, t.Timeframe, nil, lookback)
+	candles, err := md.FetchOHLCV(ctx, symbol, t.Timeframe, nil, GateLookback(t))
 	if err != nil {
 		return false, Snapshot{Expression: t.Expression}, fmt.Errorf("FetchOHLCV: %w", err)
 	}
+	return evaluateCandles(t, candles)
+}
+
+// evaluateCandles judges the trigger on candles, oldest first, taking the last
+// one as current.
+func evaluateCandles(t *Trigger, candles []ccxt.OHLCV) (bool, Snapshot, error) {
 	n := len(candles)
 	if n < 30 {
 		return false, Snapshot{Bars: n, Expression: t.Expression},

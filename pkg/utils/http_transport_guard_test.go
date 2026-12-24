@@ -54,7 +54,6 @@ var transportAllowed = map[string]string{
 		"telegram), and the lock refuses every channel but simchat (channels.Manager)",
 	"pkg/utils/safehttp.go":             "used by the web launcher backend (web/backend/api) only, never by a gateway",
 	"pkg/channels/discord/discord.go":   "a real chat channel: the lock refuses it",
-	"pkg/channels/telegram/telegram.go": "a real chat channel: the lock refuses it",
 	// NewHTTPClient builds a transport only when a proxy is given. The sim/live inner
 	// provider passes none (newSimInner), so its client runs on http.DefaultTransport, which
 	// is the egress guard with exactly the one allowed host (TestLiveInnerUsesGuardedTransport,

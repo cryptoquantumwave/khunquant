@@ -194,6 +194,7 @@ func listAlertsAll(ctx context.Context, cs *cron.CronService, f AlertTriggersFun
 	for _, s := range specs {
 		sb.WriteString(fmt.Sprintf("%-26s  %-8s  %s\n", s.ID, specStatus(s, live), describeSpec(s)))
 	}
+	sb.WriteString(pricePollSection(cfg, specs, live))
 	sb.WriteString(notWatchedSection(cfg, specs))
 	if !live {
 		for _, s := range specs {

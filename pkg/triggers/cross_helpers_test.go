@@ -58,7 +58,18 @@ type crossEnv struct {
 func newCrossEnv(t *testing.T) *crossEnv {
 	t.Helper()
 	ce := &crossEnv{stats: &CrossStats{}, lang: "en", now: noon}
-	cfg := CrossConfig{Language: func() string { return ce.lang }, Stats: ce.stats}
+	return ce.build(t, CrossConfig{Language: func() string { return ce.lang }, Stats: ce.stats})
+}
+
+// newCrossEnvWith is newCrossEnv with a configuration of the test's own.
+func newCrossEnvWith(t *testing.T, cfg CrossConfig) *crossEnv {
+	t.Helper()
+	ce := &crossEnv{stats: &CrossStats{}, lang: "en", now: noon}
+	return ce.build(t, cfg)
+}
+
+func (ce *crossEnv) build(t *testing.T, cfg CrossConfig) *crossEnv {
+	t.Helper()
 	ce.env = newEnv(t, map[string]Factory{
 		KindPriceCross:     PriceCrossFactory(cfg),
 		KindIndicatorCross: IndicatorCrossFactory(cfg),

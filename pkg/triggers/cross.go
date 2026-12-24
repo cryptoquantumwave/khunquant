@@ -58,6 +58,9 @@ type CrossConfig struct {
 	// and must not do I/O; the gateway reads the owner's profile once and returns
 	// what it read. Nil means English.
 	Language func() string
+	// Location returns the owner's time zone, for a message that names a moment. Read
+	// like Language. Nil, or a nil result, means the clock's own zone.
+	Location func() *time.Location
 	// Stats receives the counters of what the kinds skipped. Nil counts nothing.
 	Stats *CrossStats
 }

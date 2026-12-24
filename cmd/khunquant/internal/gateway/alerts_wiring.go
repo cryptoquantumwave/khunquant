@@ -138,6 +138,9 @@ func (b alertBackend) Remove(ctx context.Context, id string) error {
 // touch the database themselves.
 func alertTriggerFactories(d assemblyDeps) map[string]triggers.Factory {
 	cfg := triggers.CrossConfig{Language: ownerLanguage(d)}
+	if d.Cfg != nil {
+		cfg.Location = cachedZone(d)
+	}
 	if d.Alerts != nil {
 		cfg.Stats = d.Alerts.stats
 	}

@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/mymmrac/telego"
+	ta "github.com/mymmrac/telego/telegoapi"
 	th "github.com/mymmrac/telego/telegohandler"
 	tu "github.com/mymmrac/telego/telegoutil"
 
@@ -55,7 +56,7 @@ const (
 	longPollSeconds = 30
 
 	pollRetryDelay    = 8 * time.Second
-	pollRetryMaxDelay = 30 * time.Minute
+	pollRetryMaxDelay = 2 * time.Minute
 
 	// defaultStopGrace is how long Stop lets running handlers finish before it
 	// cancels what they are waiting for.
@@ -64,11 +65,11 @@ const (
 
 type TelegramChannel struct {
 	*channels.BaseChannel
-	bot    *telego.Bot
-	bh     *th.BotHandler
-	config *config.Config
-	ctx    context.Context
-	cancel context.CancelFunc
+	bot     *telego.Bot
+	bh      *th.BotHandler
+	config  *config.Config
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	registerFunc     func(context.Context, []commands.Definition) error
 	commandRegCancel context.CancelFunc
@@ -80,6 +81,7 @@ type TelegramChannel struct {
 	caller          *boundedCaller
 	longPollSeconds int
 	pollDelay       time.Duration
+	pollMaxDelay    time.Duration
 	identityBackoff []time.Duration
 	identityWait    time.Duration
 	stopGrace       time.Duration
@@ -130,6 +132,7 @@ func NewTelegramChannel(cfg *config.Config, bus *bus.MessageBus) (*TelegramChann
 		caller:          caller,
 		longPollSeconds: longPollSeconds,
 		pollDelay:       pollRetryDelay,
+		pollMaxDelay:    pollRetryMaxDelay,
 		identityBackoff: defaultIdentityBackoff,
 		identityWait:    defaultIdentityWait,
 		stopGrace:       defaultStopGrace,
@@ -212,8 +215,9 @@ func allowedUpdates(learning bool) []string {
 func (c *TelegramChannel) SupportsActions() bool { return true }
 
 // runPollingWithBackoff starts long polling and forwards updates to proxyUpdates.
-// On connection failure it retries with exponential backoff starting at 8s, capped at 30 minutes.
-// It resets the delay when the connection was healthy (at least one update received).
+// On failure it retries with exponential backoff starting at 8s, capped at 2 minutes.
+// The delay starts over when a getUpdates succeeded since the last drop, unless
+// Telegram now refuses the poll in a way that waiting does not fix.
 func (c *TelegramChannel) runPollingWithBackoff(ctx context.Context, proxyUpdates chan<- telego.Update) {
 	defer close(proxyUpdates)
 
@@ -235,17 +239,12 @@ func (c *TelegramChannel) runPollingWithBackoff(ctx context.Context, proxyUpdate
 			AllowedUpdates: allowedUpdates(c.learningOn()),
 		}, telego.WithLongPollingRetryTimeout(0))
 
+		message, fields := "Long polling connection dropped, retrying", map[string]any{}
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			logger.ErrorCF("telegram", "Failed to start long polling, retrying", map[string]any{
-				"error": err.Error(), "retry_in": delay.String(),
-			})
+			message = "Failed to start long polling, retrying"
+			fields["error"] = err.Error()
 		} else {
-			receivedAny := false
 			for update := range updates {
-				receivedAny = true
 				select {
 				case <-ctx.Done():
 					return
@@ -253,28 +252,46 @@ func (c *TelegramChannel) runPollingWithBackoff(ctx context.Context, proxyUpdate
 					offset = update.UpdateID + 1
 				}
 			}
-			if ctx.Err() != nil {
-				return
-			}
-			if receivedAny {
-				delay = c.pollDelay
-			}
-			logger.ErrorCF("telegram", "Long polling connection dropped, retrying", map[string]any{
-				"retry_in": delay.String(),
-			})
 		}
+		if ctx.Err() != nil {
+			return
+		}
+
+		succeeded, refusal := c.caller.takePollResult()
+		if succeeded && !refusedForGood(refusal) {
+			delay = c.pollDelay
+		}
+		wait := delay
+		if refusal != nil {
+			fields["reason"] = strings.ReplaceAll(refusal.Error(), c.bot.Token(), "<token>")
+			if refusal.ErrorCode == http.StatusTooManyRequests && refusal.Parameters != nil {
+				wait = max(wait, time.Duration(refusal.Parameters.RetryAfter)*time.Second)
+			}
+		}
+		fields["retry_in"] = wait.String()
+		logger.ErrorCF("telegram", message, fields)
 
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(wait):
 		}
 
-		delay *= 2
-		if delay > pollRetryMaxDelay {
-			delay = pollRetryMaxDelay
-		}
+		delay = min(delay*2, c.pollMaxDelay)
 	}
+}
+
+// refusedForGood reports a refusal that retrying sooner cannot help: a token
+// that is not accepted, or another process polling with it.
+func refusedForGood(refusal *ta.Error) bool {
+	if refusal == nil {
+		return false
+	}
+	switch refusal.ErrorCode {
+	case http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict:
+		return true
+	}
+	return false
 }
 
 func (c *TelegramChannel) Stop(ctx context.Context) error {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	ta "github.com/mymmrac/telego/telegoapi"
@@ -38,6 +39,12 @@ type boundedCaller struct {
 	callTimeout   time.Duration
 	uploadTimeout time.Duration
 	pollMargin    time.Duration
+
+	// How getUpdates was answered since the polling loop last asked. telego
+	// only closes the update channel, so this is where the answer can be seen.
+	pollMu      sync.Mutex
+	pollOK      bool
+	pollRefusal *ta.Error
 }
 
 // newBoundedCaller talks to the Bot API over net/http. telego's default fasthttp
@@ -87,7 +94,33 @@ func (b *boundedCaller) Call(ctx context.Context, apiURL string, data *ta.Reques
 	if err != nil {
 		return nil, redactToken(err, b.token)
 	}
+	if strings.HasSuffix(apiURL, "/getUpdates") {
+		b.recordPoll(resp)
+	}
 	return resp, nil
+}
+
+func (b *boundedCaller) recordPoll(resp *ta.Response) {
+	b.pollMu.Lock()
+	defer b.pollMu.Unlock()
+	if resp.Ok {
+		b.pollOK = true
+	} else {
+		b.pollRefusal = resp.Error
+	}
+}
+
+// takePollResult says whether a getUpdates succeeded since the last call, and
+// what Telegram answered if it refused one. A nil caller has seen neither.
+func (b *boundedCaller) takePollResult() (succeeded bool, refusal *ta.Error) {
+	if b == nil {
+		return false, nil
+	}
+	b.pollMu.Lock()
+	defer b.pollMu.Unlock()
+	succeeded, refusal = b.pollOK, b.pollRefusal
+	b.pollOK, b.pollRefusal = false, nil
+	return succeeded, refusal
 }
 
 func (b *boundedCaller) limit(apiURL string, data *ta.RequestData) time.Duration {

@@ -46,6 +46,18 @@ func StaleClearKey(source string, n int) string {
 	return fmt.Sprintf("%s:%s:ok%d", KindDataStale, cleanKeyToken(source), n)
 }
 
+// StaleAccountsKey is data_stale:accounts:out<n> and StaleAccountsBackKey
+// data_stale:accounts:back<n>: the notices about single accounts. n numbers the
+// notices; no account name is in a key.
+func StaleAccountsKey(n int) string {
+	return fmt.Sprintf("%s:accounts:out%d", KindDataStale, n)
+}
+
+// StaleAccountsBackKey: see StaleAccountsKey.
+func StaleAccountsBackKey(n int) string {
+	return fmt.Sprintf("%s:accounts:back%d", KindDataStale, n)
+}
+
 // LiquidationKey is liquidation_distance:<account>:<symbol>:<side>:<level>, with the
 // account as "provider/account" and the symbol a contract symbol.
 func LiquidationKey(account, symbol, side, level string) string {

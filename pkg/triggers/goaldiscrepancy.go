@@ -277,11 +277,8 @@ func (t *goalDiscrepancy) candidate(falses int, sc *worldmodel.ExprScope, trust 
 	if thai {
 		title = "เป้าหมายไม่เป็นไปตามที่คาด: ตรวจไม่ผ่านติดกัน " + n + " ครั้ง"
 	}
-	every := strconv.Itoa(int(t.p.every() / time.Minute))
-	detail := "checked every " + every + " min"
-	if thai {
-		detail = "ตรวจทุก " + every + " นาที"
-	}
+	every := durationText(thai, t.p.every())
+	detail := say(thai, "checked every "+every, "ตรวจทุก "+every)
 	if len(parts) > 0 {
 		detail += " · " + strings.Join(parts, " · ")
 	}

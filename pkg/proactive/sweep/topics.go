@@ -79,7 +79,7 @@ var kinds = map[string]kindInfo{
 	"allocation_drift":     {classDrift, subjNone, 0},        // allocation_drift:<class>:<dir>
 	"liquidation_distance": {classLiquidation, subjAsset, 2}, // liquidation_distance:<acct>:<symbol>:<side>:<level>
 	"dn_health":            {classHedge, subjPlan, 1},        // dn_health:<plan>:<code>
-	"data_stale":           {classStale, subjNone, 0},        // data_stale:<source>:stale<n>
+	"data_stale":           {classStale, subjNone, 0},        // data_stale:<source>:stale<n>, data_stale:accounts:out<n>
 	"dca_due":              {classDCA, subjPlan, 1},          // dca_due:<plan>:<due ms>
 	"external":             {classExternal, subjNone, 0},     // external:<name>:<hash>
 	"time_at":              {classReminder, subjNone, 0},     // time_at:<intent>:<due ms>

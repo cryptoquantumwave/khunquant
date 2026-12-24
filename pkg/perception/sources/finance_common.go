@@ -17,6 +17,10 @@ type SourceHealthPayload struct {
 	State          string   `json:"state"` // "degraded"
 	Reason         string   `json:"reason"`
 	FailedAccounts []string `json:"failed_accounts,omitempty"` // "exchange/account", sorted
+	// FailureClasses says why each failed account could not be read.
+	FailureClasses map[string]perception.FailureClass `json:"failure_classes,omitempty"`
+	// SomeRead says that the collection behind this report did read some account.
+	SomeRead bool `json:"some_read,omitempty"`
 }
 
 // finite reports whether v is neither NaN nor infinite.

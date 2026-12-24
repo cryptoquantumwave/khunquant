@@ -173,6 +173,22 @@ func (s *Store) noteSource(name string, at time.Time) *sourceState {
 
 // noteSourceAs is noteSource for a speaker that may have spoken only to say it failed.
 func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
+	st := s.sourceLocked(name)
+	if st == nil {
+		return nil
+	}
+	if at.After(st.lastEvent) {
+		st.lastEvent = at
+	}
+	if ok && at.After(st.lastOK) {
+		st.lastOK = at
+	}
+	return st
+}
+
+// sourceLocked is the source's state, made if it is new; nil for a bad name or a
+// full table. The caller holds the write lock.
+func (s *Store) sourceLocked(name string) *sourceState {
 	if !validToken(name, MaxTokenLen) {
 		return nil
 	}
@@ -183,12 +199,6 @@ func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
 		}
 		st = &sourceState{}
 		s.sources[name] = st
-	}
-	if at.After(st.lastEvent) {
-		st.lastEvent = at
-	}
-	if ok && at.After(st.lastOK) {
-		st.lastOK = at
 	}
 	return st
 }
@@ -421,13 +431,14 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 	if len(missing) == 0 {
 		s.recoverSource(d, at, PortfolioSource, nil, trust)
 	} else {
-		s.coverSource(d, at, PortfolioSource, missing, trust)
+		s.coverSource(d, at, PortfolioSource, missing, p.MissingClasses, trust)
 	}
 	cur := &portfolioState{
 		At: at, SnapshotID: p.SnapshotID, TotalUSD: p.TotalValueUSD, ByClass: byClass,
 		Positions: positions, Truncated: truncated,
 		Key: key, UnpricedN: len(p.Unpriced), UnpricedTruncated: p.UnpricedTruncated,
 		Trust: trust, Src: sourceTag(ev.Source.Name), Missing: missing,
+		MissingClasses: knownClasses(p.MissingClasses, missing), Read: readRefs(p.ReadAccounts),
 	}
 
 	comparable := prev != nil && prev.Key == key
@@ -950,8 +961,17 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	covered := !healthy && h.Healthy == nil && s.coveredLocked(h.Source, h.FailedAccounts)
-	s.noteSourceAs(ev.Source.Name, at, healthy)
-	st := s.noteSourceAs(h.Source, at, healthy)
+	// A collection discarded although it read some account: it is not the source
+	// working, and by itself not the source being unreadable either. It leaves the
+	// source's clock alone, so that snapshots that really stop are still noticed.
+	discarded := !healthy && h.Healthy == nil && h.SomeRead && !covered && h.Source == PortfolioSource
+	var st *sourceState
+	if discarded {
+		st = s.sourceLocked(h.Source)
+	} else {
+		s.noteSourceAs(ev.Source.Name, at, healthy)
+		st = s.noteSourceAs(h.Source, at, healthy)
+	}
 	if st == nil {
 		s.c.factsEvicted.Add(1)
 		return nil
@@ -963,12 +983,12 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	case healthy:
 		st.whole, st.unnamed, st.failed = false, false, nil
 	case h.Healthy != nil:
-		st.addFailed(h.Provider)
+		st.addFailed(h.Provider, "")
 	case len(failed) == 0 && len(h.FailedAccounts) > 0 && !covered:
 		st.unnamed = true
 	case len(failed) > 0:
 		for _, n := range failed {
-			st.addFailed(n)
+			st.addFailed(n, knownClass(h.FailureClasses[n]))
 		}
 	case len(h.FailedAccounts) == 0:
 		st.whole = true
@@ -978,6 +998,14 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 		// A report about accounts the snapshot already leaves out is not a step
 		// towards "unreadable": the source is being read.
 		if !covered {
+			st.someRead = discarded
+		}
+		switch {
+		// Accounts that are shut with their market are not a step towards
+		// "unreadable" either, and leave nothing for a later failure to build on.
+		case discarded, allClosed(failed, h.FailureClasses):
+			st.consecutive = 0
+		case !covered:
 			st.consecutive++
 		}
 	} else if !st.degraded() {
@@ -987,6 +1015,18 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 		s.record(d, at, stateChange(h.Source, was, now, trust))
 	}
 	return nil
+}
+
+// readRefs keeps the usable account keys of a snapshot's read list, at most
+// MaxFailedNames.
+func readRefs(in []string) []string {
+	var out []string
+	for _, a := range in {
+		if len(out) < MaxFailedNames && validAccountRef(a, MaxSymbolLen) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // coveredLocked reports whether every account a failure report names is one the
@@ -999,16 +1039,19 @@ func (s *Store) coveredLocked(source string, failed []string) bool {
 // coverSource applies a partial snapshot to the source's health: the accounts it
 // names stay unreadable, everything else is readable. The caller holds the write
 // lock.
-func (s *Store) coverSource(d *Diff, at time.Time, source string, missing []string, trust proactive.Trust) {
+func (s *Store) coverSource(
+	d *Diff, at time.Time, source string, missing []string, classes map[string]perception.FailureClass,
+	trust proactive.Trust,
+) {
 	st := s.sources[source]
 	if st == nil {
 		return
 	}
 	was := st.degraded()
-	st.whole, st.unnamed, st.failed, st.consecutive = false, false, nil, 0
+	st.whole, st.unnamed, st.failed, st.consecutive, st.someRead = false, false, nil, 0, false
 	for _, a := range missing {
 		if validAccountRef(a, MaxSymbolLen) {
-			st.addFailed(a)
+			st.addFailed(a, knownClass(classes[a]))
 		}
 	}
 	if now := st.degraded(); now != was {
@@ -1016,13 +1059,49 @@ func (s *Store) coverSource(d *Diff, at time.Time, source string, missing []stri
 	}
 }
 
-func (st *sourceState) addFailed(name string) {
+// addFailed marks an account or provider as unreadable. The latest class stands; a
+// report without one keeps what is known.
+func (st *sourceState) addFailed(name string, class perception.FailureClass) {
 	if st.failed == nil {
-		st.failed = map[string]struct{}{}
+		st.failed = map[string]perception.FailureClass{}
 	}
-	if len(st.failed) < MaxFailedNames {
-		st.failed[name] = struct{}{}
+	old, had := st.failed[name]
+	if class == "" {
+		class = old
 	}
+	if had || len(st.failed) < MaxFailedNames {
+		st.failed[name] = class
+	}
+}
+
+// allClosed reports whether every one of the accounts failed because its market is
+// closed.
+func allClosed(accounts []string, classes map[string]perception.FailureClass) bool {
+	return len(accounts) > 0 && !slices.ContainsFunc(accounts, func(a string) bool {
+		return classes[a] != perception.FailMarketClosed
+	})
+}
+
+// knownClass is c when it is one of the closed set, else "".
+func knownClass(c perception.FailureClass) perception.FailureClass {
+	if c.Known() {
+		return c
+	}
+	return ""
+}
+
+// knownClasses keeps the known classes of the listed accounts.
+func knownClasses(in map[string]perception.FailureClass, accounts []string) map[string]perception.FailureClass {
+	var out map[string]perception.FailureClass
+	for _, a := range accounts {
+		if c := knownClass(in[a]); c != "" {
+			if out == nil {
+				out = map[string]perception.FailureClass{}
+			}
+			out[a] = c
+		}
+	}
+	return out
 }
 
 func stateChange(source string, was, now bool, trust proactive.Trust) Change {

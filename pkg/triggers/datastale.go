@@ -45,10 +45,17 @@ const (
 
 	// staleErrRunes bounds the last error quoted in a notice.
 	staleErrRunes = 120
+	// maxAccountRunes bounds the account lines of the source's own notice, which has
+	// two more lines of its own.
+	maxAccountRunes = 450
 )
 
 type staleState struct {
 	S map[string]staleSrc `json:"s,omitempty"`
+	// A is what was said about single accounts, and AN how many such notices
+	// there have been.
+	A  map[string]staleAccount `json:"a,omitempty"`
+	AN int                     `json:"an,omitempty"`
 }
 
 type staleSrc struct {
@@ -199,7 +206,7 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 	if s.S == nil {
 		s.S = map[string]staleSrc{}
 	}
-	before := fmt.Sprint(s.S)
+	before := fmt.Sprint(s)
 	var out []proactive.Candidate
 	for _, src := range srcs {
 		if src.ExpectedEvery <= 0 || src.Name == "" {
@@ -266,7 +273,15 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		if broken && sv.ConsecutiveDegraded >= need {
 			unreadable = true
 		}
+		// With nothing read and every failing account shut with its market, nothing is
+		// wrong: neither unreadable nor quiet.
+		if src.Name == worldmodel.PortfolioSource && broken && !sv.SomeRead &&
+			len(sv.Failed) > 0 && len(failedAccounts(sv)) == 0 {
+			quiet, unreadable = false, false
+		}
 		bad := quiet || unreadable
+		fired := false
+		var recovery map[string]any // the evidence of this evaluation's "is back"
 		switch {
 		case bad && !cur.Stale:
 			cur.Stale, cur.E = true, 0
@@ -276,22 +291,32 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			if cur.N < maxOutageCounter {
 				cur.N++
 			}
+			fired = true
 			out = append(out, t.staleCandidate(src, cur.N, silent, unreadable, now, v))
 			t.cfg.stats().StaleFired.Add(1)
-		case !bad && cur.Stale && heard:
+		// Not back while it still reports a failure, however few reports since a
+		// restart.
+		case !bad && !broken && cur.Stale && heard:
 			cur.Stale = false
-			out = append(out, t.recoveredCandidate(src, cur.N, now))
+			back := t.recoveredCandidate(src, cur.N, now)
+			back.Detail = t.stillMissing(src.Name, v)
+			if back.Detail != "" {
+				back.Evidence["still_line"] = back.Detail // the digest prints it
+			}
+			recovery = back.Evidence
+			out = append(out, back)
 			t.cfg.stats().StaleRecovered.Add(1)
 		}
 		s.S[src.Name] = cur
+		if src.Name == worldmodel.PortfolioSource {
+			out = append(out, t.accountNotices(v, &s, fired, recovery, now)...)
+		}
 	}
-	if fmt.Sprint(s.S) != before {
+	if fmt.Sprint(s) != before {
 		marshalState(st, s)
 	}
 	return out, nil
 }
-
-func minutes(d time.Duration) string { return fmtFixed(float64(int(d/time.Minute)), 0) }
 
 // sourceNoun is how the owner calls a data source the gateway wires; any other name (a
 // clean token built from the source's own name) is "the <name> data".
@@ -351,26 +376,32 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 		lastErr = cleanNoticeText(e, staleErrRunes)
 	}
 	who := sourceNoun(thai, src.Name)
-	silentFor, every := minutes(silent), minutes(src.ExpectedEvery)
+	silentFor, every := durationText(thai, silent), durationText(thai, src.ExpectedEvery)
+	justNow := silent < time.Minute
 	var title string
 	switch {
-	case thai && unreadable && silentFor == "0":
+	case thai && unreadable && justNow:
 		title = who + " อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง"
 	case thai && unreadable:
-		title = who + " อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง และไม่มีข้อมูลเข้ามา " + silentFor + " นาทีแล้ว"
+		title = who + " อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง และไม่มีข้อมูลเข้ามา " + silentFor + "แล้ว"
 	case thai:
-		title = who + " เงียบไปครับ ไม่มีข้อมูลเข้ามา " + silentFor + " นาทีแล้ว ทั้งที่ปกติอัปเดตทุก " + every + " นาที"
-	case unreadable && silentFor == "0":
+		title = who + " เงียบไปครับ ไม่มีข้อมูลเข้ามา " + silentFor + "แล้ว ทั้งที่ปกติอัปเดตทุก " + every
+	case unreadable && justNow:
 		title = who + " can't be read: it keeps reporting an error."
 	case unreadable:
-		title = who + " can't be read: it keeps reporting an error, and nothing has come through for " + silentFor + " min."
+		title = who + " can't be read: it keeps reporting an error, and nothing has come through for " + silentFor + "."
 	default:
-		title = who + " has gone quiet: nothing has come through for " + silentFor + " min, when it normally updates every " + every + " min."
+		title = who + " has gone quiet: nothing has come through for " + silentFor + ", when it normally updates every " + every + "."
 	}
 	// The detail is what #286 added (the last error, when it last worked, what to try), in
 	// sentences, then what the silence means for the owner's alerts.
+	// With accounts to name, each with its own reason and fix, they stand in for the
+	// last error and the general step.
+	named := src.Name == worldmodel.PortfolioSource && len(sv.Failed) > 0
 	var lines []string
-	if lastErr != "" {
+	if named {
+		lines = accountLines(thai, sv.Failed, sv.FailedClasses, maxAccountRunes)
+	} else if lastErr != "" {
 		lines = append(lines, say(thai, "The last error it reported was: "+lastErr, "ข้อผิดพลาดล่าสุดที่รายงานคือ: "+lastErr))
 	}
 	switch {
@@ -379,7 +410,7 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 	default:
 		lines = append(lines, say(thai, "It hasn't been read successfully since I started.", "ยังไม่เคยอ่านได้สำเร็จตั้งแต่เริ่มระบบครับ"))
 	}
-	if step := staleNextStep(src.Name, thai); step != "" {
+	if step := staleNextStep(src.Name, thai); step != "" && !named {
 		lines = append(lines, say(thai, "What to try: "+step, "สิ่งที่ลองทำได้: "+step))
 	}
 	lines = append(lines, say(thai,
@@ -389,6 +420,9 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 	ev := map[string]any{
 		"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
 		"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
+	}
+	if named {
+		ev["accounts_out"] = failedAccounts(sv)
 	}
 	if lastErr != "" {
 		ev["last_error"] = lastErr
@@ -462,6 +496,21 @@ func cleanNoticeText(s string, limit int) string {
 		n++
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// stillMissing names the accounts a portfolio that is back still leaves out.
+func (t *dataStale) stillMissing(source string, v worldmodel.View) string {
+	pf, ok := v.Portfolio()
+	if !ok || source != worldmodel.PortfolioSource {
+		return ""
+	}
+	missing := notClosed(pf.Missing, pf.MissingClasses)
+	if len(missing) == 0 {
+		return ""
+	}
+	thai := t.cfg.isThai()
+	names := accountNames(thai, missing, maxAccountLines)
+	return say(thai, "Still can't read: "+names+".", "ยังอ่านไม่ได้: "+names+" ครับ")
 }
 
 func (t *dataStale) recoveredCandidate(src StaleSource, n int, at time.Time) proactive.Candidate {

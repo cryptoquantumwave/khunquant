@@ -651,11 +651,11 @@ func dcaLine(thai bool, where, side, amount, unit string) string {
 func dcaDueLine(thai bool, due string, lateMin int) string {
 	switch {
 	case thai && lateMin > 0:
-		return "กำหนด " + due + " (ช้า " + strconv.Itoa(lateMin) + " นาที)"
+		return "กำหนด " + due + " (ช้า " + durationText(true, time.Duration(lateMin)*time.Minute) + ")"
 	case thai:
 		return "กำหนด " + due
 	case lateMin > 0:
-		return "due " + due + " (late " + strconv.Itoa(lateMin) + " min)"
+		return "due " + due + " (late " + durationText(false, time.Duration(lateMin)*time.Minute) + ")"
 	}
 	return "due " + due
 }

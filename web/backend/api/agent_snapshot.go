@@ -20,6 +20,21 @@ type snapshotListItem struct {
 	TotalValue float64   `json:"total_value"`
 	Label      string    `json:"label"`
 	Note       string    `json:"note"`
+	// Partial marks an automatic snapshot that leaves out accounts that could not
+	// be read: its total is not comparable with one that covers other accounts.
+	Partial         bool     `json:"partial,omitempty"`
+	MissingAccounts []string `json:"missing_accounts,omitempty"`
+}
+
+func newSnapshotListItem(s *snapshot.Snapshot) snapshotListItem {
+	item := snapshotListItem{
+		ID: s.ID, TakenAt: s.TakenAt, Quote: s.Quote, TotalValue: s.TotalValue, Label: s.Label, Note: s.Note,
+	}
+	if snapshot.IsAuto(s.Label, s.Note) {
+		item.MissingAccounts = snapshot.MissingFromNote(s.Note)
+		item.Partial = len(item.MissingAccounts) > 0
+	}
+	return item
 }
 
 type snapshotPositionItem struct {
@@ -84,14 +99,7 @@ func (h *Handler) handleListSnapshots(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]snapshotListItem, len(snapshots))
 	for i, s := range snapshots {
-		items[i] = snapshotListItem{
-			ID:         s.ID,
-			TakenAt:    s.TakenAt,
-			Quote:      s.Quote,
-			TotalValue: s.TotalValue,
-			Label:      s.Label,
-			Note:       s.Note,
-		}
+		items[i] = newSnapshotListItem(&s)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -141,15 +149,8 @@ func (h *Handler) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail := snapshotDetail{
-		snapshotListItem: snapshotListItem{
-			ID:         snap.ID,
-			TakenAt:    snap.TakenAt,
-			Quote:      snap.Quote,
-			TotalValue: snap.TotalValue,
-			Label:      snap.Label,
-			Note:       snap.Note,
-		},
-		Positions: positions,
+		snapshotListItem: newSnapshotListItem(snap),
+		Positions:        positions,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -13,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/perceptiontest"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/sources"
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/snapshot"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex/sqlitextest"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
@@ -32,9 +33,14 @@ type partialRun struct {
 	// prices per asset and venue, and the accounts that fail
 	btc, btcOKX, eth float64
 	fail             map[string]bool
-	fourth           bool // also hold settrade/SET Main
+	errText          map[string]string // the error of a failing account, when not the default
+	fourth           bool              // also hold settrade/SET Main
+	thai             bool
+	removed          string // an account that is no longer configured
+	only             string // the one configured account, when there is only one
 
-	keys     []string // candidates since the last call of take
+	cands    []proactive.Candidate // candidates since the last call of notices
+	keys     []string              // candidates since the last call of take
 	payloads []sources.PortfolioSnapshotPayload
 	health   []sources.SourceHealthPayload
 }
@@ -45,7 +51,7 @@ func newPartialRun(t *testing.T, store *worldmodel.Store, clock *perceptiontest.
 	t.Helper()
 	r := &partialRun{
 		t: t, clock: clock, store: store, states: map[string][]byte{},
-		btc: 60000, btcOKX: 60030, eth: 3000, fail: map[string]bool{},
+		btc: 60000, btcOKX: 60030, eth: 3000, fail: map[string]bool{}, errText: map[string]string{},
 	}
 	if r.clock == nil {
 		r.clock = perceptiontest.NewClock(partialStart)
@@ -61,6 +67,12 @@ func newPartialRun(t *testing.T, store *worldmodel.Store, clock *perceptiontest.
 	// The whole portfolio's own weights: only a part of it is off target.
 	pc.Targets = func() map[string]float64 { return map[string]float64{"crypto": 74, "cash": 26} }
 	pc.SnapshotEvery = 15 * time.Minute
+	pc.Language = func() string {
+		if r.thai {
+			return "th"
+		}
+		return "en"
+	}
 	pc.StaleSources = func() []triggers.StaleSource {
 		return []triggers.StaleSource{{Name: "portfolio", ExpectedEvery: 15 * time.Minute}}
 	}
@@ -87,7 +99,7 @@ func (r *partialRun) collect(context.Context, *config.Config, snapshot.CollectOp
 	}
 	add := func(source, account, asset string, qty, price float64) {
 		label := source + "/" + account
-		if r.fail[label] {
+		if r.fail[label] || r.removed == label || (r.only != "" && r.only != label) {
 			return
 		}
 		res.Snapshot.Positions = append(res.Snapshot.Positions, snapshot.Position{
@@ -108,12 +120,16 @@ func (r *partialRun) collect(context.Context, *config.Config, snapshot.CollectOp
 		labels = append(labels, "settrade/SET Main")
 	}
 	for _, label := range labels {
-		if r.fail[label] {
-			res.Errors = append(res.Errors, label+": get wallet balances: SECRET-KEY 51000")
+		if r.fail[label] && (r.only == "" || r.only == label) {
+			msg := "get wallet balances: SECRET-KEY 51000"
+			if m, ok := r.errText[label]; ok {
+				msg = m
+			}
+			res.Errors = append(res.Errors, label+": "+msg)
 			if res.ErrorsByAccount == nil {
 				res.ErrorsByAccount = map[string]string{}
 			}
-			res.ErrorsByAccount[label] = "get wallet balances: SECRET-KEY 51000"
+			res.ErrorsByAccount[label] = msg
 		}
 	}
 	return res, nil
@@ -154,6 +170,7 @@ func (r *partialRun) deliver(ev events.Event) {
 		}
 		for _, c := range cs {
 			r.keys = append(r.keys, c.DedupKey)
+			r.cands = append(r.cands, c)
 		}
 	}
 }
@@ -173,8 +190,11 @@ func (r *partialRun) take() []string {
 	return k
 }
 
+// stale is the notices about the source as a whole, not those about single accounts.
 func stale(keys []string) []string {
-	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return !strings.HasPrefix(k, "data_stale:") })
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
+		return !strings.HasPrefix(k, "data_stale:") || strings.HasPrefix(k, "data_stale:accounts:")
+	})
 }
 
 // changes of one kind: candidates that are about a loss, a move or a drift.

@@ -88,6 +88,11 @@ type PortfolioSnapshotPayload struct {
 	// could not be read, whose holdings are not in any figure above. Snapshots that
 	// differ in it must not be compared, as with Unpriced.
 	MissingAccounts []string `json:"missing_accounts,omitempty"`
+	// MissingClasses says why each missing account could not be read.
+	MissingClasses map[string]perception.FailureClass `json:"missing_classes,omitempty"`
+	// ReadAccounts are the accounts that were read, empty ones included: an account
+	// that stops being missing has come back only if it is here.
+	ReadAccounts []string `json:"read_accounts,omitempty"`
 }
 
 // PortfolioCollector is snapshot.CollectFromExchanges, as a seam.
@@ -362,9 +367,12 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 	if !ok {
 		return p.degraded(out, res)
 	}
+	read := readAccounts(res, missing)
+	var classes map[string]perception.FailureClass
 	if len(missing) > 0 {
 		p.partial.Add(1)
 		logFailedAccounts(res)
+		classes = classesOf(res, missing)
 		res = withoutAccounts(res, missing)
 	}
 
@@ -382,6 +390,8 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 	}
 	note := snapshot.AutoNoteFor(res.Unpriced(), shown)
 	payload.MissingAccounts = missing
+	payload.MissingClasses = classes
+	payload.ReadAccounts = read
 	payload.Unpriced = snapshot.UnpricedFromNote(note)
 	payload.UnpricedTruncated = len(res.Unpriced()) > len(payload.Unpriced)
 	p.noteUnpriced(payload.Unpriced)
@@ -411,7 +421,10 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 	// After the snapshot, and with Emit so that it cannot overtake it: the report
 	// is about accounts that the snapshot has already said are missing.
 	if len(missing) > 0 {
-		out.Emit(p.degradedEvent("accounts that cannot be read are left out of the portfolio snapshot", missing))
+		out.Emit(p.degradedEvent(SourceHealthPayload{
+			Reason:         "accounts that cannot be read are left out of the portfolio snapshot",
+			FailedAccounts: missing, FailureClasses: classes,
+		}))
 	}
 	if saveErr != nil {
 		return p.fail("snapshot not saved")
@@ -544,15 +557,43 @@ func logFailedAccounts(res *snapshot.CollectResult) []string {
 	return failed
 }
 
-// degradedEvent reports accounts that could not be read: their names and a fixed
-// reason, no exchange text.
-func (p *Portfolio) degradedEvent(reason string, failed []string) events.Event {
+// readAccounts lists, sorted, the accounts of a collection that are not in missing
+// and were read.
+func readAccounts(res *snapshot.CollectResult, missing []string) []string {
+	var out []string
+	for label := range res.AccountTotals {
+		out = append(out, label)
+	}
+	for label := range res.UnpricedByAccount {
+		out = append(out, label)
+	}
+	out = slices.DeleteFunc(out, func(l string) bool { return slices.Contains(missing, l) })
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// classesOf is why each of the given accounts could not be read.
+func classesOf(res *snapshot.CollectResult, accounts []string) map[string]perception.FailureClass {
+	all := res.FailureClasses()
+	out := make(map[string]perception.FailureClass, len(accounts))
+	for _, a := range accounts {
+		if c, ok := all[a]; ok {
+			out[a] = c
+		}
+	}
+	return out
+}
+
+// degradedEvent reports accounts that could not be read: their names, the class of
+// each failure and a fixed reason, no exchange text.
+func (p *Portfolio) degradedEvent(payload SourceHealthPayload) events.Event {
+	payload.Source, payload.State = PortfolioName, "degraded"
 	return events.Event{
 		Kind:     events.KindPerceptionSourceHealth,
 		Time:     p.clock.Now(),
 		Source:   events.Source{Component: "perception", Name: PortfolioName},
 		Severity: events.SeverityWarn,
-		Payload:  SourceHealthPayload{Source: PortfolioName, State: "degraded", Reason: reason, FailedAccounts: failed},
+		Payload:  payload,
 		Attrs:    map[string]any{"subject": PortfolioName},
 		Trust:    events.TrustPtr(proactive.TrustSystem),
 	}
@@ -562,7 +603,12 @@ func (p *Portfolio) degradedEvent(reason string, failed []string) events.Event {
 func (p *Portfolio) degraded(out perception.Emitter, res *snapshot.CollectResult) error {
 	p.partial.Add(1)
 	failed := logFailedAccounts(res)
-	out.EmitLatest(p.degradedEvent("partial portfolio snapshot discarded; the previous baseline stands", failed))
+	out.EmitLatest(p.degradedEvent(SourceHealthPayload{
+		Reason:         "partial portfolio snapshot discarded; the previous baseline stands",
+		FailedAccounts: failed, FailureClasses: classesOf(res, failed),
+		// Set when the collection was discarded only for an account still being counted.
+		SomeRead: p.retrySoon,
+	}))
 	p.health.fail(p.clock.Now(), fmt.Sprintf("partial snapshot: %d account(s) failed %v", len(failed), failed))
 	return fmt.Errorf("portfolio: partial snapshot, accounts failed: %v", failed)
 }

@@ -17,7 +17,8 @@ import (
 //
 // The words lead the message and the owner may act on them, so they may not say more than
 // the code's facts do. CheckVoice holds them to the items: the figures, the symbols and the
-// venues have to be there, and a direction may not be the opposite of the item's. What it
+// venues have to be there, a direction may not be the opposite of the item's, and what was
+// so already may not be told as if it had just happened. What it
 // cannot check it does not claim to: a right number put to a wrong use passes, and so does a
 // wrong direction next to a right one. The facts line under the words is always the code's.
 //
@@ -38,6 +39,9 @@ func CheckVoice(note string, items []Item) error {
 		return err
 	}
 	if err := checkNames(note, facts); err != nil {
+		return err
+	}
+	if err := checkAlready(note, items); err != nil {
 		return err
 	}
 	return checkDirection(note, items)
@@ -271,6 +275,26 @@ func checkDirection(note string, items []Item) error {
 	up, down := reUp.MatchString(note), reDown.MatchString(note)
 	if dir > 0 && down && !up || dir < 0 && up && !down {
 		return errors.New("note says the opposite of the direction in the facts")
+	}
+	return nil
+}
+
+// reJustNow is a claim that a value went over its line a moment ago. "Just above" is where
+// it stands, and "เพิ่งตั้ง" is about the alert, so the word needs a verb of moving.
+var reJustNow = regexp.MustCompile(`(?i)\b(?:just|newly|freshly)(?:\s+now)?\s+(?:crossed|broke|broken|moved|gone|went|passed|pushed|climbed|risen|rose|jumped|hit|reached|touched|fell|fallen|dropped|slipped|slid|dipped|sank|come|came)\b|` +
+	`เพิ่ง(?:จะ|ได้)?\s*(?:ขึ้น|ทะลุ|ข้าม|พุ่ง|แตะ|ผ่าน|เกิน|ลง|หลุด|ร่วง|ตก|ต่ำ|เหนือ)|เมื่อกี้|เมื่อสักครู่`)
+
+// checkAlready refuses a note that says it has just happened when the condition of every
+// item held before anybody looked (proactive.EvidenceAlready). Next to an item that did just
+// happen the words can be about that one, and pass.
+func checkAlready(note string, items []Item) error {
+	for _, it := range items {
+		if held, _ := it.Candidate.Evidence[proactive.EvidenceAlready].(bool); !held {
+			return nil
+		}
+	}
+	if w := reJustNow.FindString(note); w != "" {
+		return fmt.Errorf("note says it just happened (%s), and it was so already", w)
 	}
 	return nil
 }

@@ -288,7 +288,7 @@ func (t *indicatorCross) Evaluate(_ context.Context, v worldmodel.View, d worldm
 		return []proactive.Candidate{t.lateCandidate(hit, latest, trust, v)}, nil
 	}
 	t.cfg.Stats.Fired.Add(1)
-	return []proactive.Candidate{t.candidate(latest, trust, v)}, nil
+	return []proactive.Candidate{t.candidate(latest, crossed{already: hit.already}, trust, v)}, nil
 }
 
 // shown is the threshold and a value of the indicator as a message writes them: every
@@ -302,29 +302,18 @@ func (t *indicatorCross) shown(value float64) (threshold, now string) {
 }
 
 // facts is the alert as one compact line: the pair, the indicator and its value now, the
-// level, and, for an older crossing, when it crossed.
-func (t *indicatorCross) facts(thai bool, value float64, when string) string {
+// level, and what is known of when it went over.
+func (t *indicatorCross) facts(thai bool, value float64, how crossed) string {
 	thr, now := t.shown(value)
 	if t.p.Indicator == IndRSI {
 		now = fmtFixed(value, 2) // the scale is 0 to 100
 	}
-	if when != "" {
-		when = say(thai, "crossed ", "ข้ามเมื่อ ") + when
-	}
-	return factsLine(t.p.Symbol, t.p.label()+" "+now, lineText(thai, thr), when, providerName(t.p.Provider))
+	above := t.p.Direction == DirAbove
+	return factsLine(t.p.Symbol, t.p.label()+" "+now, lineText(thai, above, thr, how), whenFact(thai, above, how), providerName(t.p.Provider))
 }
 
-// candidate is what the alert says when it fires on the newest bar. value is the
-// indicator there.
-func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
-	return t.candidateSince(value, "", trust, v)
-}
-
-// candidateSince is candidate for a crossing that may be older: value is the indicator
-// now, and when, if set, says when it crossed.
-func (t *indicatorCross) candidateSince(value float64, when string, trust proactive.Trust,
-	v worldmodel.View,
-) proactive.Candidate {
+// candidate is what the alert says when it fires. value is the indicator on the newest bar.
+func (t *indicatorCross) candidate(value float64, how crossed, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
 	thai := t.cfg.isThai()
 	thr := fmtThreshold(t.p.Threshold) // the key's form: no separators
 	shownThr, now := t.shown(value)
@@ -337,14 +326,14 @@ func (t *indicatorCross) candidateSince(value float64, when string, trust proact
 	if t.p.Period > 0 {
 		ev["period"] = t.p.Period
 	}
-	key := IndicatorCrossKey(t.p.Provider, t.p.Symbol, t.p.Timeframe, t.p.Indicator, t.p.Period, t.p.Direction, thr)
-	title := crossTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now)
-	if when != "" {
-		title = crossLateTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now, when)
+	if how.already {
+		ev[proactive.EvidenceAlready] = true
 	}
+	key := IndicatorCrossKey(t.p.Provider, t.p.Symbol, t.p.Timeframe, t.p.Indicator, t.p.Period, t.p.Direction, thr)
+	title := crossTitle(thai, t.indicatorSubject(thai), t.p.Direction == DirAbove, t.p.Provider, shownThr, now, how)
 	c := crossCandidate(key, t.p.Symbol, title, "", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
-	c.Facts = t.facts(thai, value, when)
+	c.Facts = t.facts(thai, value, how)
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindIndicatorCross, t.p.Symbol, thai, c)
 	return c

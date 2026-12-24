@@ -100,6 +100,7 @@ func (c CrossConfig) withStats() CrossConfig {
 //	unknown  --first observation on the far side-------------> far, armed
 //	unknown  --first observation on the target side----------> target, FIRE if
 //	                                                            fire_if_already, else disarmed
+//	                                                            (the message says "already")
 //	any      --value at or past the retreat line while disarmed--> retreated (remembered)
 //	disarmed --retreated AND cooldown elapsed since the last fire--> armed
 //	armed    --value on the target side-------------------------> FIRE, disarmed
@@ -361,21 +362,63 @@ func fmtNumber(v float64) string {
 // fmtThreshold renders the user's own threshold exactly as given.
 func fmtThreshold(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
+// crossed says what is known of when a value went over its alert's line.
+type crossed struct {
+	// already: it was over before the alert, or this firing of it, had a chance to see it
+	// go over. The message then claims no crossing.
+	already bool
+	// when is set for a bar that is not the newest: when the value went over, or, with
+	// already, a time at which it was over.
+	when string
+}
+
+// before reports whether the alert last saw the value on the target side, or has seen
+// nothing yet: a firing on the next value over the line is then not a crossing.
+func (l line) before(st crossState) bool {
+	return st.Side == "" || (st.Side == DirAbove) == l.above
+}
+
 // crossTitle is what an alert says when it fires, as a sentence, English and Thai. The only
 // parts that come from outside are the subject and the exchange's name, both of which
 // passed validation (letters, digits and a few separators); the numbers are formatted here.
 // The user's message is never in it. subject is the pair, or the indicator and its pair.
-func crossTitle(thai bool, subject string, above bool, provider, threshold, now string) string {
+func crossTitle(thai bool, subject string, above bool, provider, threshold, now string, how crossed) string {
 	where := providerName(provider)
-	switch {
-	case thai && above:
-		return clipTitle(subject + " ขึ้นทะลุระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " แล้วครับ ตอนนี้อยู่ที่ " + now)
-	case thai:
-		return clipTitle(subject + " ลงต่ำกว่าระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " แล้วครับ ตอนนี้อยู่ที่ " + now)
-	case above:
-		return clipTitle(subject + " just crossed above your " + threshold + " line on " + where + " — it's at " + now + " now.")
+	if thai {
+		verb := "ลงต่ำกว่า"
+		switch {
+		case above && how.already:
+			verb = "อยู่เหนือ"
+		case above:
+			verb = "ขึ้นทะลุ"
+		case how.already:
+			verb = "อยู่ต่ำกว่า"
+		}
+		line := subject + " " + verb + "ระดับ " + threshold + " ที่คุณตั้งไว้บน " + where
+		switch {
+		case how.when != "":
+			return clipTitle(line + " เมื่อ " + how.when + " ตอนนี้อยู่ที่ " + now + " ครับ")
+		case how.already:
+			return clipTitle(line + " อยู่แล้วครับ ตอนนี้อยู่ที่ " + now)
+		}
+		return clipTitle(line + " แล้วครับ ตอนนี้อยู่ที่ " + now)
 	}
-	return clipTitle(subject + " just fell below your " + threshold + " line on " + where + " — it's at " + now + " now.")
+	verb, side := "fell below", "below"
+	if above {
+		verb, side = "crossed above", "above"
+	}
+	switch {
+	case how.already && how.when != "":
+		verb = "was " + side
+	case how.already:
+		verb = "is already " + side
+	case how.when == "":
+		verb = "just " + verb
+	}
+	if how.when != "" {
+		where += " at " + how.when
+	}
+	return clipTitle(subject + " " + verb + " your " + threshold + " line on " + where + " — it's at " + now + " now.")
 }
 
 func dedupWindow(cooldownMin int) time.Duration {

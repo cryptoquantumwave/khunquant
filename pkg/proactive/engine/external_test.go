@@ -332,13 +332,13 @@ func TestPriceAlert_TheNoteIsNotKeptInTheOwnersSession(t *testing.T) {
 
 	waitFor(t, "the delivery", func() bool { return len(sender.Sent()) == 1 })
 	chat := sender.Sent()[0].Content
-	if !strings.Contains(chat, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+	if !strings.Contains(chat, "BTC/USDT is already above your 60,000 line on OKX — it's at 61,000 now.") ||
 		!strings.Contains(chat, "Your note (set with the alert):") || !strings.Contains(chat, "> "+note) {
 		t.Fatalf("the owner was sent %q", chat)
 	}
 	waitFor(t, "the session write", func() bool { return len(appender.Appends()) == 1 })
 	got := appender.Appends()[0].Content
-	if !strings.Contains(got, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+	if !strings.Contains(got, "BTC/USDT is already above your 60,000 line on OKX — it's at 61,000 now.") ||
 		!strings.Contains(got, "Your note (set with the alert):") || !strings.Contains(got, attention.SessionWithheld) {
 		t.Fatalf("session = %q", got)
 	}

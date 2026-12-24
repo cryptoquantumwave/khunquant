@@ -327,6 +327,10 @@ const (
 // MaxFactsRunes bounds Candidate.Facts.
 const MaxFactsRunes = 200
 
+// EvidenceAlready is the Evidence key, set to true, of an alert whose condition held before
+// it was looked at: nobody saw it begin, so no text may say that it has just happened.
+const EvidenceAlready = "already"
+
 // Candidate is "something might deserve attention", produced by triggers (or,
 // in Phase 1, by a heartbeat turn's respond_proactive call).
 type Candidate struct {

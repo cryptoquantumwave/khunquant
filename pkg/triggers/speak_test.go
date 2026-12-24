@@ -334,7 +334,7 @@ func TestSpeak_PriceCrossGolden(t *testing.T) {
 		{"below, thai, baht", build("bitkub", "BTC/THB", DirBelow, 3000000, "th"), 2999000, "BTC/THB ลงต่ำกว่าระดับ ฿3,000,000 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ ฿2,999,000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := tc.tr.candidate(tc.price, proactive.TrustExchange, v)
+			c := tc.tr.candidate(tc.price, crossed{}, proactive.TrustExchange, v)
 			if c.Title != tc.want || c.Detail != "" {
 				t.Fatalf("title %q\n  want %q\ndetail %q", c.Title, tc.want, c.Detail)
 			}
@@ -361,7 +361,7 @@ func TestSpeak_IndicatorCrossGolden(t *testing.T) {
 		{"rsi above, thai", build(IndRSI, "BTC/USDT", DirAbove, 14, 70, "th"), 71.5, "RSI(14) 1h ของ BTC/USDT ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Binance แล้วครับ ตอนนี้อยู่ที่ 71.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := tc.tr.candidate(tc.value, proactive.TrustExchange, v)
+			c := tc.tr.candidate(tc.value, crossed{}, proactive.TrustExchange, v)
 			if c.Title != tc.want || c.Detail != "" {
 				t.Fatalf("title %q\n  want %q\ndetail %q", c.Title, tc.want, c.Detail)
 			}
@@ -473,9 +473,9 @@ func TestSpeak_NoInternalWordsOrRawFloats(t *testing.T) {
 		lang := lang
 		cc := CrossConfig{Language: func() string { return lang }}
 		pc := &priceCross{p: PriceCrossParams{Provider: "binance", Symbol: "BTC/USDT", Direction: DirAbove, Threshold: 98098.5}, cfg: cc}
-		all = append(all, pc.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon}))
+		all = append(all, pc.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon}))
 		ic := &indicatorCross{p: IndicatorCrossParams{Provider: "binance", Symbol: "BTC/USDT", Timeframe: "1h", Indicator: IndEMA, Period: 20, Direction: DirBelow, Threshold: 98098.5}, cfg: cc}
-		all = append(all, ic.candidate(98000.987654, proactive.TrustExchange, crossView{now: noon}))
+		all = append(all, ic.candidate(98000.987654, crossed{}, proactive.TrustExchange, crossView{now: noon}))
 	}
 
 	rawFloat := regexp.MustCompile(`\d{4,}\.\d{2}|\d{7,}`)
@@ -521,10 +521,10 @@ func TestSpeak_TitlesFitTheRegistryAndTheDigest(t *testing.T) {
 			add := func(s string) { titles = append(titles, s) }
 
 			pc := &priceCross{p: PriceCrossParams{Provider: names["provider"], Symbol: names["pair"], Direction: DirAbove, Threshold: 98098.12345678}, cfg: cross}
-			c := pc.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon})
+			c := pc.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon})
 			add(order.shape(KindPriceCross, names["pair"], thai, c).Title)
 			ic := &indicatorCross{p: IndicatorCrossParams{Provider: names["provider"], Symbol: names["pair"], Timeframe: "999w", Indicator: IndMACDSignal, Period: 499, Direction: DirBelow, Threshold: 98098.12345678}, cfg: cross}
-			c = ic.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon})
+			c = ic.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon})
 			add(order.shape(KindIndicatorCross, names["pair"], thai, c).Title)
 
 			lq, _ := PortfolioFactories(pcfg)[KindLiquidationDistance](Spec{ID: "l", Kind: KindLiquidationDistance, Mode: ModeLive, Origin: "test", Params: json.RawMessage(`{}`)})

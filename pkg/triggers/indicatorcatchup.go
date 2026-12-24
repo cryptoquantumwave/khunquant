@@ -17,6 +17,8 @@ type crossing struct {
 	at    time.Time // when the bar that went over the line closed
 	value float64   // the indicator on that bar
 	late  bool      // the message has to say when: it was not the newest bar
+	// already: nobody saw the value go over; at and value are of the bar that fired.
+	already bool
 }
 
 // observe is step for a value too old to tell anyone about: the alert's side and its
@@ -64,25 +66,38 @@ func (t *indicatorCross) valueAt(c perception.CandleClose, end int) (float64, bo
 	return t.p.IndicatorValue(c.Closes[max(end-t.width(c), 0):end])
 }
 
+// offAt reports whether the value at the bar that ends c.Closes[:end] is known and on the
+// far side of the line.
+func (t *indicatorCross) offAt(c perception.CandleClose, end int) bool {
+	if end < t.p.minBars() {
+		return false
+	}
+	v, ok := t.valueAt(c, end)
+	return ok && !t.line.onTarget(v)
+}
+
 // judge steps the alert through every bar that is new in c, oldest first, each on the
 // closes up to it, and returns its first firing. latest is the value at the newest
 // bar. An event that does not say when its bars closed has one new bar.
 //
 // A firing is dated to the bar on which the value went over the line, which after a
 // gap is older than the bar that fired. That bar is known if the value was seen on the
-// other side before it; if not, the alert speaks of now, unless the value has since
-// gone back.
+// other side before it; if not, the alert says that the value was over already, and
+// speaks of now unless the value has since gone back. For an alert that has seen nothing
+// yet the bar before the first new one is looked at: a first bar can be the crossing.
 func (t *indicatorCross) judge(cs *crossState, c perception.CandleClose, latest float64, now time.Time) *crossing {
 	n := len(c.ClosedAt)
+	unseen, already := cs.Side == "", t.line.before(*cs)
 	if n == 0 {
+		already = already && !(unseen && t.offAt(c, len(c.Closes)-1))
 		if t.line.step(cs, latest, now) {
-			return &crossing{at: now, value: latest}
+			return &crossing{at: now, value: latest, already: already}
 		}
 		return nil
 	}
 	// seenOff: the value was on the other side of the line before the bar in hand;
 	// over is the bar on which it last went over.
-	seenOff := cs.Side != "" && (cs.Side == DirAbove) != t.line.above
+	seenOff := !already
 	var over crossing
 	staleAfter := max(2*c.BarLength, minStaleAfter)
 	var hit *crossing
@@ -107,9 +122,12 @@ func (t *indicatorCross) judge(cs *crossState, c perception.CandleClose, latest 
 		}
 		// A second crossing in the same read is used up: one message says it all.
 		if t.line.step(cs, value, closed) && hit == nil {
-			if over.at.IsZero() {
-				hit = &crossing{at: closed, value: value, late: !t.line.onTarget(latest)}
-			} else {
+			switch {
+			case over.at.IsZero() && unseen && t.offAt(c, end-1):
+				hit = &crossing{at: closed, value: value, late: i < n-1}
+			case over.at.IsZero():
+				hit = &crossing{at: closed, value: value, late: !t.line.onTarget(latest), already: true}
+			default:
 				first := over
 				first.late = i < n-1 || !first.at.Equal(closed)
 				hit = &first
@@ -119,8 +137,8 @@ func (t *indicatorCross) judge(cs *crossState, c perception.CandleClose, latest 
 	return hit
 }
 
-// lateCandidate is the candidate of a crossing on a bar that is not the newest: it
-// says when it crossed and what the value is now.
+// lateCandidate is the candidate of a firing on a bar that is not the newest: it says when
+// the value crossed, or that it was over then, and what it is now.
 func (t *indicatorCross) lateCandidate(hit *crossing, latest float64, trust proactive.Trust,
 	v worldmodel.View,
 ) proactive.Candidate {
@@ -130,22 +148,8 @@ func (t *indicatorCross) lateCandidate(hit *crossing, latest float64, trust proa
 			at = hit.at.In(loc)
 		}
 	}
-	c := t.candidateSince(latest, whenText(t.cfg.isThai(), at, v.Now()), trust, v)
+	c := t.candidate(latest, crossed{already: hit.already, when: whenText(t.cfg.isThai(), at, v.Now())}, trust, v)
 	c.Evidence["crossed_value"] = hit.value
 	c.Evidence["crossed_at"] = at.Format(time.RFC3339)
 	return c
-}
-
-// crossLateTitle is crossTitle for a crossing that happened on an earlier bar.
-func crossLateTitle(thai bool, subject string, above bool, provider, threshold, now, when string) string {
-	where := providerName(provider)
-	switch {
-	case thai && above:
-		return clipTitle(subject + " ขึ้นทะลุระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " เมื่อ " + when + " ตอนนี้อยู่ที่ " + now + " ครับ")
-	case thai:
-		return clipTitle(subject + " ลงต่ำกว่าระดับ " + threshold + " ที่คุณตั้งไว้บน " + where + " เมื่อ " + when + " ตอนนี้อยู่ที่ " + now + " ครับ")
-	case above:
-		return clipTitle(subject + " crossed above your " + threshold + " line on " + where + " at " + when + " — it's at " + now + " now.")
-	}
-	return clipTitle(subject + " fell below your " + threshold + " line on " + where + " at " + when + " — it's at " + now + " now.")
 }

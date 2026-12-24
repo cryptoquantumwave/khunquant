@@ -65,6 +65,7 @@ set_indicator_alert: BTC/USDT SMA period=200 (1d) below 60000 → trend break
 - One-shot alerts (recurring=false) auto-cancel after firing.
 - An alert the user set comes in quiet hours too, and does not count towards their daily budget of notices.
 - A recurring alert is held to its `cooldown_minutes` (default 60) and to 24 messages a day. The 24th says so, and the daily digest mentions it if the alert goes off again.
+- An alert whose condition already holds when it is set fires at once and says that it already does. Tell the user so when you set one like that.
 - Alerts poll every minute — they may fire up to 1 minute after the condition is met.
 - The cron tool must be enabled for alerts to function.
 - Alerts request `period * 3` candles (min 100, max 500). Exchanges with shallow history (e.g. Bitkub TradingView feed ~180 daily bars) will return a `not enough data: have X bars, need >= Y` error for very long periods on long timeframes.

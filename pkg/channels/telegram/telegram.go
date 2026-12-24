@@ -64,12 +64,11 @@ const (
 
 type TelegramChannel struct {
 	*channels.BaseChannel
-	bot     *telego.Bot
-	bh      *th.BotHandler
-	config  *config.Config
-	chatIDs map[string]int64
-	ctx     context.Context
-	cancel  context.CancelFunc
+	bot    *telego.Bot
+	bh     *th.BotHandler
+	config *config.Config
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	registerFunc     func(context.Context, []commands.Definition) error
 	commandRegCancel context.CancelFunc
@@ -128,7 +127,6 @@ func NewTelegramChannel(cfg *config.Config, bus *bus.MessageBus) (*TelegramChann
 		BaseChannel:     base,
 		bot:             bot,
 		config:          cfg,
-		chatIDs:         make(map[string]int64),
 		caller:          caller,
 		longPollSeconds: longPollSeconds,
 		pollDelay:       pollRetryDelay,
@@ -749,7 +747,6 @@ func (c *TelegramChannel) handleMessage(ctx context.Context, message *telego.Mes
 	}
 
 	chatID := message.Chat.ID
-	c.chatIDs[platformID] = chatID
 
 	content := ""
 	mediaPaths := []string{}

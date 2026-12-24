@@ -30,7 +30,6 @@ func newControlTestChannel() (*TelegramChannel, *recordingRouter, *bus.MessageBu
 	mb := bus.NewMessageBus()
 	ch := &TelegramChannel{
 		BaseChannel: channels.NewBaseChannel("telegram", nil, mb, nil),
-		chatIDs:     make(map[string]int64),
 		ctx:         context.Background(),
 		config:      &config.Config{},
 	}

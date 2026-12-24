@@ -203,23 +203,20 @@ func TestUnknownIdentity(t *testing.T) {
 		case "getMe":
 			return nil, false
 		case "getUpdates":
-			// One message a poll: the channel's handlers are not safe to run
-			// side by side here.
-			if n == 1 {
-				return []any{groupUpdate(1, "@testbot hello",
-					telego.MessageEntity{Type: telego.EntityTypeMention, Offset: 0, Length: 8})}, true
-			}
-			if n > 2 {
+			if n > 1 {
 				return nil, false
 			}
-			time.Sleep(100 * time.Millisecond)
 			private := groupUpdate(2, "private")
 			private.Message.Chat = telego.Chat{ID: 7, Type: "private"}
 			private.Message.ReplyToMessage = &telego.Message{
 				MessageID: 9, Text: "earlier",
 				From: &telego.User{ID: 1234567890, IsBot: true, FirstName: "b"},
 			}
-			return []any{private}, true
+			return []any{
+				groupUpdate(1, "@testbot hello",
+					telego.MessageEntity{Type: telego.EntityTypeMention, Offset: 0, Length: 8}),
+				private,
+			}, true
 		default:
 			return quietAnswer(method, n, body)
 		}
@@ -240,9 +237,6 @@ func TestUnknownIdentity(t *testing.T) {
 func TestGetUpdatesHangsOnceThenDelivers(t *testing.T) {
 	var offsetMu sync.Mutex
 	var offsets []int
-	// Closed once the first message is through: handleMessage writes c.chatIDs
-	// without a lock.
-	gotFirst := make(chan struct{})
 	f := newFakeAPI(t, func(method string, n int, body []byte) (any, bool) {
 		if method != "getUpdates" {
 			return quietAnswer(method, n, body)
@@ -263,7 +257,6 @@ func TestGetUpdatesHangsOnceThenDelivers(t *testing.T) {
 		case 2:
 			return nil, false
 		case 3:
-			<-gotFirst
 			return msg(6, "after"), true
 		default:
 			return nil, false
@@ -273,7 +266,6 @@ func TestGetUpdatesHangsOnceThenDelivers(t *testing.T) {
 	startFastChannel(t, f.URL, messageBus, nil)
 
 	assert.Equal(t, "before", inbound(t, messageBus).Content)
-	close(gotFirst)
 	assert.Equal(t, "after", inbound(t, messageBus).Content)
 	offsetMu.Lock()
 	defer offsetMu.Unlock()

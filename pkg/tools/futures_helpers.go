@@ -10,6 +10,7 @@ import (
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 )
 
@@ -92,6 +93,15 @@ func mergeOrderFillData(create, fetched ccxt.Order) ccxt.Order {
 func spotFeeCostUSDT(order ccxt.Order, side string, fillPrice float64) float64 {
 	if order.Fee.Cost == nil || *order.Fee.Cost <= 0 {
 		return 0
+	}
+	// A fee the exchange says it took in the quote currency is already that much.
+	if cur := order.Fee.Currency; cur != nil && order.Symbol != nil {
+		if _, quote, ok := strings.Cut(*order.Symbol, "/"); ok && strings.EqualFold(*cur, quote) {
+			if exchanges.USDLike(quote) {
+				return *order.Fee.Cost
+			}
+			return 0
+		}
 	}
 	if strings.EqualFold(side, "buy") {
 		if fillPrice <= 0 {

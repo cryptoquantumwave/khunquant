@@ -752,6 +752,11 @@ func mergeFill(prior, f Fill) Fill {
 		out.Status = f.Status
 	}
 	out.Done = out.Done || f.Done
+	// An order that is done without saying how much filled is not empty because
+	// the answer to its placement had nothing filled yet.
+	if f.Done && !f.Known && out.Filled == 0 {
+		out.Known = false
+	}
 	return out
 }
 

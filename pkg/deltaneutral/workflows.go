@@ -898,6 +898,11 @@ func mergeOrder(prior, f Order) Order {
 		out.FeeUSDT = f.FeeUSDT
 	}
 	out.Done = out.Done || f.Done
+	// An order that is done without saying how much filled is not empty because
+	// the answer to its placement had nothing filled yet.
+	if f.Done && !f.FilledKnown && out.Filled == 0 {
+		out.FilledKnown = false
+	}
 	return out
 }
 

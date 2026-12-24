@@ -248,8 +248,8 @@ func (f *flexInt64) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// bitkubOrder is the unified order shape returned by open-orders, order-history, order-info,
-// place-bid, place-ask. Field names match Bitkub's compact API keys.
+// bitkubOrder is the unified order shape of open-orders, order-history, place-bid and
+// place-ask. Field names match Bitkub's compact API keys.
 type bitkubOrder struct {
 	ID  string        `json:"id"`
 	Sym string        `json:"sym"`
@@ -260,7 +260,7 @@ type bitkubOrder struct {
 	Rec numericString `json:"rec"` // received (base for buy, THB for sell)
 	Fee numericString `json:"fee"`
 	Ts  flexInt64     `json:"ts"` // Unix milliseconds
-	St  string        `json:"st"` // "open" | "filled" | "cancelled" (only in order-info)
+	St  string        `json:"st"` // "open" | "filled" | "cancelled" (not in the place answers)
 	Ci  string        `json:"ci"` // client_id
 }
 
@@ -362,11 +362,8 @@ type orderHistoryResponse struct {
 }
 
 type orderInfoResponse struct {
-	Error  int `json:"error"`
-	Result struct {
-		bitkubOrder
-		History []bitkubFill `json:"history"`
-	} `json:"result"`
+	Error  int             `json:"error"`
+	Result bitkubOrderInfo `json:"result"`
 }
 
 type placeOrderResponse struct {
@@ -617,8 +614,9 @@ func (b *BitkubExchange) fetchOrderHistory(ctx context.Context, sym string, page
 	return out, nil
 }
 
-// fetchOrderInfo returns details for a single order (authenticated).
-func (b *BitkubExchange) fetchOrderInfo(ctx context.Context, sym, id, side string) (bitkubOrder, []bitkubFill, error) {
+// fetchOrderInfo returns details for a single order (authenticated). An answer that
+// is not about the order asked for is an error.
+func (b *BitkubExchange) fetchOrderInfo(ctx context.Context, sym, id, side string) (bitkubOrderInfo, error) {
 	params := map[string]string{
 		"sym": strings.ToLower(sym),
 		"id":  id,
@@ -626,12 +624,15 @@ func (b *BitkubExchange) fetchOrderInfo(ctx context.Context, sym, id, side strin
 	}
 	var resp orderInfoResponse
 	if err := b.privateGet(ctx, endpointOrderInfo, params, &resp); err != nil {
-		return bitkubOrder{}, nil, fmt.Errorf("bitkub: order info: %w", err)
+		return bitkubOrderInfo{}, fmt.Errorf("bitkub: order info: %w", err)
 	}
 	if resp.Error != 0 {
-		return bitkubOrder{}, nil, fmt.Errorf("bitkub: order info error code %d", resp.Error)
+		return bitkubOrderInfo{}, fmt.Errorf("bitkub: order info error code %d", resp.Error)
 	}
-	return resp.Result.bitkubOrder, resp.Result.History, nil
+	if got := resp.Result.ID.String(); got != id {
+		return bitkubOrderInfo{}, fmt.Errorf("bitkub: order info answered for order %q, not %q", got, id)
+	}
+	return resp.Result, nil
 }
 
 // bitkubFloat formats a float for Bitkub: fixed-point, no trailing zeros, no scientific notation.
@@ -662,6 +663,7 @@ func (b *BitkubExchange) placeBid(ctx context.Context, sym string, amt, rat floa
 	}
 	resp.Result.Sd = "buy"
 	resp.Result.Sym = sym
+	b.rememberSide(sym, resp.Result.ID, "buy")
 	return resp.Result, nil
 }
 
@@ -687,6 +689,7 @@ func (b *BitkubExchange) placeAsk(ctx context.Context, sym string, amt, rat floa
 	}
 	resp.Result.Sd = "sell"
 	resp.Result.Sym = sym
+	b.rememberSide(sym, resp.Result.ID, "sell")
 	return resp.Result, nil
 }
 

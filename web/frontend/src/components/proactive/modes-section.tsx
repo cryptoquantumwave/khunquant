@@ -195,7 +195,7 @@ export function ModesSection({ status }: { status: ProactiveStatus }) {
             {VOICES.map((v) => (
               <label
                 key={v}
-                className="border-border/60 has-checked:border-primary flex cursor-pointer gap-2 rounded-lg border p-3 text-sm"
+                className="border-border/60 has-checked:border-primary flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm"
               >
                 <input
                   type="radio"

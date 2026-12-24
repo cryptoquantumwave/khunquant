@@ -260,6 +260,8 @@ type dcaPreviewOf struct {
 	defaultedEnd       bool
 	// change is true for an update of an existing plan.
 	change bool
+	// limitRemoved: the update takes the per-period limit away.
+	limitRemoved bool
 }
 
 // dcaPreviewText describes a plan that will trade by itself. published words it
@@ -360,6 +362,8 @@ func dcaPreviewText(ctx context.Context, cfg *config.Config, md broker.MarketDat
 			per = orElse(map[string]string{"hour": "ชั่วโมง", "day": "วัน", "week": "สัปดาห์"}[per], per)
 		}
 		field("Limit", "เพดานต่อช่วง", fmt.Sprintf(dcaSay(th, "at most %d per %s", "ไม่เกิน %d ครั้งต่อ%s"), plan.MaxExecPerPeriod, per))
+	} else if in.limitRemoved {
+		field("Limit", "เพดานต่อช่วง", dcaSay(th, "none per period any more", "ไม่มีเพดานต่อช่วงแล้ว"))
 	}
 	expires := dcaSay(th, "never", "ไม่มีวันหมดอายุ")
 	if plan.EndDate != nil {

@@ -274,6 +274,11 @@ func TestPublishedPreview_OtherLines(t *testing.T) {
 			"  หมดอายุ: ไม่มีวันหมดอายุ",
 			"ตอบว่า ตกลง เพื่อใช้การเปลี่ยนแปลงนี้ หรือบอกสิ่งที่อยากแก้",
 		}},
+		{name: "limit removed", change: func(_ *dca.Plan, in *dcaPreviewOf, _ *config.Config) { in.limitRemoved = true }, en: []string{
+			"  Limit:      none per period any more",
+		}, th: []string{
+			"  เพดานต่อช่วง: ไม่มีเพดานต่อช่วงแล้ว",
+		}},
 		{name: "not judged, candle times unreadable", change: func(_ *dca.Plan, in *dcaPreviewOf, _ *config.Config) {
 			in.gridKnown = false
 			f.mock.candles = bars15m(f.now.Add(-5 * time.Hour))

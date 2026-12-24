@@ -62,7 +62,7 @@ expect:
     message: { to: owner, contains: ["Your portfolio is down 5.9%", "That leaves out 1 account that can't be read."], count: 1 }
     within: { from: "+25m", to: "+50m" }
   - id: move-says-one-account-is-left-out
-    message: { to: owner, contains: ["BTC fell sharply, down 12.0%", "That leaves out 1 account that can't be read."], count: 1 }
+    message: { to: owner, contains: ["BTC · -12.0% (1h)", "leaves out 1 account that can't be read"], count: 1 }
     within: { from: "+25m", to: "+75m" }
   - id: nothing-else
     message: { to: owner, count: 3 }

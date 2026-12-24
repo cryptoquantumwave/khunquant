@@ -274,7 +274,7 @@ func changeItem(c Change) item {
 		}
 	case strings.HasPrefix(c.Subject, "futures:"):
 		acct, sym, _ := strings.Cut(strings.TrimPrefix(c.Subject, "futures:"), ":")
-		who := fmt.Sprintf("Futures %s %s %s", ident(acct, maxIdentRunes), ident(sym, maxIdentRunes), ident(c.Key, 12))
+		who := fmt.Sprintf("Futures %s %s %s", accountIdent(acct), ident(sym, maxIdentRunes), ident(c.Key, 12))
 		switch {
 		case c.Old == nil && newIsNum:
 			return item{score: score(classFutures, 5), text: line(who+": opened, "+num(newF)+" contracts", c.Trust)}
@@ -285,7 +285,7 @@ func changeItem(c Change) item {
 		}
 	case strings.HasPrefix(c.Subject, "order:") && c.Key == "fill":
 		acct, sym, _ := strings.Cut(strings.TrimPrefix(c.Subject, "order:"), ":")
-		return item{score: score(classFill, 5), text: line(fmt.Sprintf("Fill %s %s: %s", ident(acct, maxIdentRunes), ident(sym, maxIdentRunes), val(c.New)), c.Trust)}
+		return item{score: score(classFill, 5), text: line(fmt.Sprintf("Fill %s %s: %s", accountIdent(acct), ident(sym, maxIdentRunes), val(c.New)), c.Trust)}
 	case strings.HasPrefix(c.Subject, "plan:"):
 		kind, id, _ := strings.Cut(strings.TrimPrefix(c.Subject, "plan:"), ":")
 		return item{score: score(classPlan, 1), text: line(fmt.Sprintf("Plan %s#%s %s: %s", ident(kind, maxIdentRunes), ident(id, 12), ident(c.Key, 16), arrowText(c)), c.Trust)}
@@ -297,6 +297,15 @@ func changeItem(c Change) item {
 		return item{score: score(class, 1), text: line(fmt.Sprintf("Source %s %s: %s", ident(strings.TrimPrefix(c.Subject, "source:"), maxIdentRunes), ident(c.Key, 16), arrowText(c)), c.Trust)}
 	}
 	return item{score: score(classOther, rel*10), text: line(fmt.Sprintf("%s %s: %s", ident(c.Subject, maxIdentRunes), ident(c.Key, 24), arrowText(c)), c.Trust)}
+}
+
+// accountIdent keeps a valid account key as the owner wrote it: reduced like other
+// identifiers, "OKX Main" would read as another account and a Thai name as none.
+func accountIdent(key string) string {
+	if validAccountKey(key) {
+		return key
+	}
+	return ident(key, maxIdentRunes)
 }
 
 func arrowText(c Change) string { return val(c.Old) + " -> " + val(c.New) }

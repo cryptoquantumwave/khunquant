@@ -1,8 +1,10 @@
 package worldmodel
 
 import (
+	"strings"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/worldmodel/detect"
 )
 
@@ -61,6 +63,9 @@ const (
 	// freshSkew is how far ahead of the clock a fact stamp may be to still count as
 	// fresh in View.Fresh.
 	freshSkew = time.Minute
+
+	// maxRefusedNames bounds the refused account names remembered one by one.
+	maxRefusedNames = 64
 
 	// warnEvery rate-limits each kind of log line.
 	warnEvery = time.Minute
@@ -127,6 +132,16 @@ func validToken(s string, max int) bool {
 	}
 	return true
 }
+
+// validAccountKey reports whether s is "provider/account".
+func validAccountKey(s string) bool {
+	provider, account, ok := strings.Cut(s, "/")
+	return ok && validToken(provider, MaxTokenLen) && perception.ValidAccountName(account, MaxTokenLen)
+}
+
+// validAccountRef is a failed-account entry or a stored account key: an account
+// key, or the symbol shape that covers a bare provider.
+func validAccountRef(s string, max int) bool { return validSymbol(s, max) || validAccountKey(s) }
 
 // validSymbol is validToken that also allows '/', ':', '@' and '+', which
 // symbols ("BTC/USDT:USDT", "SET:PTT") and account paths use.

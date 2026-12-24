@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
@@ -115,6 +116,21 @@ func (s *Store) afterApply() {
 	if s.noteEvicted.Swap(false) {
 		s.warn("evict", "World model series limit reached; least recently updated series evicted", nil)
 	}
+}
+
+// refuseAccount counts an event dropped for its account name and says so once per
+// name (per warnEvery). The name is logged quoted and escaped, and only so much of
+// it; past maxRefusedNames distinct names the rest share one line.
+func (s *Store) refuseAccount(name string) {
+	s.c.droppedBadName.Add(1)
+	quoted := strconv.QuoteToASCII(name[:min(len(name), 2*MaxTokenLen)])
+	key := "account:" + quoted
+	s.warnMu.Lock()
+	if _, seen := s.warned[key]; !seen && len(s.warned) >= maxRefusedNames {
+		key = "account"
+	}
+	s.warnMu.Unlock()
+	s.warn(key, "World model event dropped: account name refused", nil)
 }
 
 // ---- recording ------------------------------------------------------------
@@ -587,7 +603,11 @@ func (s *Store) applyFutures(ev events.Event, at time.Time, d *Diff) error {
 	if err != nil {
 		return err
 	}
-	if !validToken(p.Provider, MaxTokenLen) || !validToken(p.Account, MaxTokenLen) {
+	if !perception.ValidAccountName(p.Account, MaxTokenLen) {
+		s.refuseAccount(p.Account)
+		return nil
+	}
+	if !validToken(p.Provider, MaxTokenLen) {
 		s.c.droppedBadName.Add(1)
 		return nil
 	}
@@ -861,9 +881,9 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	}
 	var failed []string
 	for _, n := range h.FailedAccounts {
-		if !validSymbol(n, MaxSymbolLen) {
-			s.c.droppedBadName.Add(1)
-			return nil
+		if !validAccountRef(n, MaxSymbolLen) {
+			s.refuseAccount(n)
+			continue // the rest of the report still stands
 		}
 		failed = append(failed, n)
 	}
@@ -898,9 +918,11 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	case healthy && h.Healthy != nil:
 		delete(st.failed, h.Provider)
 	case healthy:
-		st.whole, st.failed = false, nil
+		st.whole, st.unnamed, st.failed = false, false, nil
 	case h.Healthy != nil:
 		st.addFailed(h.Provider)
+	case len(failed) == 0 && len(h.FailedAccounts) > 0:
+		st.unnamed = true
 	case len(failed) > 0:
 		for _, n := range failed {
 			st.addFailed(n)
@@ -946,6 +968,9 @@ func (s *Store) recoverSource(d *Diff, at time.Time, source string, accounts []s
 	if st == nil || !st.degraded() {
 		return
 	}
+	// A read that worked ends a failure that named nobody; the next failed one
+	// reports it again.
+	st.unnamed = false
 	if len(accounts) == 0 {
 		st.whole, st.failed = false, nil
 	} else {
@@ -994,7 +1019,15 @@ func (s *Store) applyFill(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedPaper.Add(1)
 		return nil
 	}
-	if !validToken(o.Provider, MaxTokenLen) || !validToken(o.Account, MaxTokenLen) || !validSymbol(o.Symbol, MaxSymbolLen) ||
+	if o.Account == "" {
+		s.c.droppedBadName.Add(1) // an order placed without naming the account
+		return nil
+	}
+	if !perception.ValidAccountName(o.Account, MaxTokenLen) {
+		s.refuseAccount(o.Account)
+		return nil
+	}
+	if !validToken(o.Provider, MaxTokenLen) || !validSymbol(o.Symbol, MaxSymbolLen) ||
 		!validToken(o.Side, 16) || (o.AmountUnit != "" && !validToken(o.AmountUnit, 24)) {
 		s.c.droppedBadName.Add(1)
 		return nil

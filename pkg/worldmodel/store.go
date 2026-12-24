@@ -351,10 +351,13 @@ type sourceState struct {
 	reason      string
 	whole       bool                // degraded as a whole, not by account
 	failed      map[string]struct{} // accounts or providers that cannot be read
+	// unnamed: a failure was reported only under refused names. It marks the source
+	// and no account.
+	unnamed     bool
 	consecutive int
 }
 
-func (st *sourceState) degraded() bool { return st.whole || len(st.failed) > 0 }
+func (st *sourceState) degraded() bool { return st.whole || st.unnamed || len(st.failed) > 0 }
 
 type dayHint struct{ Date, Zone string }
 

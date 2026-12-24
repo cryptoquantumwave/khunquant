@@ -1,6 +1,7 @@
 package triggers
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -48,7 +49,20 @@ func StaleClearKey(source string, n int) string {
 // LiquidationKey is liquidation_distance:<account>:<symbol>:<side>:<level>, with the
 // account as "provider/account" and the symbol a contract symbol.
 func LiquidationKey(account, symbol, side, level string) string {
-	return fmt.Sprintf("%s:%s:%s:%s:%s", KindLiquidationDistance, cleanKeyToken(account), cleanKeyToken(symbol), side, level)
+	return fmt.Sprintf("%s:%s:%s:%s:%s", KindLiquidationDistance, accountKeyToken(account), cleanKeyToken(symbol), side, level)
+}
+
+// accountKeyToken is cleanKeyToken for an account key. A name it would have to
+// rewrite or cut (a space, a non-ASCII letter) also gets a hash of the whole name,
+// behind a '~' cleanKeyToken never writes, so that "OKX Main" and "OKX_Main" keep
+// separate keys.
+func accountKeyToken(account string) string {
+	clean := cleanKeyToken(account)
+	if clean == account {
+		return clean
+	}
+	sum := sha256.Sum256([]byte(account))
+	return clean[:min(len(clean), 47)] + "~" + hex.EncodeToString(sum[:8])
 }
 
 // DNHealthKey is dn_health:<plan number>:<breach code>.

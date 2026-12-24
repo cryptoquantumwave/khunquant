@@ -2,6 +2,7 @@ package triggers
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
@@ -223,8 +225,17 @@ func saveCross(st *State, cs crossState, fired, recurring bool) {
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// validAlertToken is the shape of a provider or account name in an alert: printable
-// ASCII without separators that could forge a dedup key.
+var errAlertAccount = fmt.Errorf(
+	"account must be at most %d bytes of letters, digits, single spaces, '_', '-', '.', '@', '+', '#', '(' or ')'", maxAlertTokenLen)
+
+// validAlertAccount is the shape of an account name in an alert; empty means the
+// default account.
+func validAlertAccount(s string) bool {
+	return s == "" || perception.ValidAccountName(s, maxAlertTokenLen)
+}
+
+// validAlertToken is the shape of a provider name or mandate ID in an alert:
+// printable ASCII without separators that could forge a dedup key.
 func validAlertToken(s string, allowEmpty bool) bool {
 	if s == "" {
 		return allowEmpty

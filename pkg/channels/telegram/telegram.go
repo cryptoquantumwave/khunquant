@@ -1073,13 +1073,15 @@ func (c *TelegramChannel) downloadFileWithInfo(file *telego.File, ext string) st
 		return ""
 	}
 
+	// The URL has the bot token in it, so only the file's name is logged.
 	url := c.bot.FileDownloadURL(file.FilePath)
-	logger.DebugCF("telegram", "File URL", map[string]any{"url": url})
+	logger.DebugCF("telegram", "Downloading file", map[string]any{"file": filepath.Base(file.FilePath)})
 
 	// Use FilePath as filename for better identification
 	filename := file.FilePath + ext
 	return utils.DownloadFile(url, filename, utils.DownloadOptions{
 		LoggerPrefix: "telegram",
+		Secret:       c.bot.Token(),
 	})
 }
 

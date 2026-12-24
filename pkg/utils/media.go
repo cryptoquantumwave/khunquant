@@ -69,6 +69,16 @@ type DownloadOptions struct {
 	ExtraHeaders map[string]string
 	LoggerPrefix string
 	ProxyURL     string
+	// Secret is a credential that is part of the URL; it is kept out of the logs.
+	Secret string
+}
+
+// redact keeps the URL's credential, if it has one, out of a logged value.
+func (o DownloadOptions) redact(s string) string {
+	if o.Secret == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, o.Secret, "<redacted>")
 }
 
 // DownloadFile downloads a file from URL to a local temp directory.
@@ -98,7 +108,7 @@ func DownloadFile(urlStr, filename string, opts DownloadOptions) string {
 	req, err := http.NewRequest("GET", urlStr, nil)
 	if err != nil {
 		logger.ErrorCF(opts.LoggerPrefix, "Failed to create download request", map[string]any{
-			"error": err.Error(),
+			"error": opts.redact(err.Error()),
 		})
 		return ""
 	}
@@ -125,8 +135,8 @@ func DownloadFile(urlStr, filename string, opts DownloadOptions) string {
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.ErrorCF(opts.LoggerPrefix, "Failed to download file", map[string]any{
-			"error": err.Error(),
-			"url":   urlStr,
+			"error": opts.redact(err.Error()),
+			"url":   opts.redact(urlStr),
 		})
 		return ""
 	}
@@ -135,7 +145,7 @@ func DownloadFile(urlStr, filename string, opts DownloadOptions) string {
 	if resp.StatusCode != http.StatusOK {
 		logger.ErrorCF(opts.LoggerPrefix, "File download returned non-200 status", map[string]any{
 			"status": resp.StatusCode,
-			"url":    urlStr,
+			"url":    opts.redact(urlStr),
 		})
 		return ""
 	}
@@ -153,7 +163,7 @@ func DownloadFile(urlStr, filename string, opts DownloadOptions) string {
 		out.Close()
 		os.Remove(localPath)
 		logger.ErrorCF(opts.LoggerPrefix, "Failed to write file", map[string]any{
-			"error": err.Error(),
+			"error": opts.redact(err.Error()),
 		})
 		return ""
 	}

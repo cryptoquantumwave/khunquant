@@ -1,0 +1,2 @@
+{"clock":"2026-11-16T12:30:00+07:00","event":{"kind":"perception.market.tick","time":"2026-11-16T12:30:00+07:00","payload":{"provider":"binance","symbol":"BTC/USDT","last":106}}}
+{"clock":"2026-11-16T12:30:00+07:00","event":{"kind":"perception.market.candle_closed","time":"2026-11-16T12:30:00+07:00","payload":{"provider":"binance","symbol":"BTC/USDT","timeframe":"15m","bar":{"open_time":1794807000000,"open":96,"high":106,"low":96,"close":106}}}}

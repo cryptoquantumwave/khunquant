@@ -1,0 +1,57 @@
+# A 15m RSI alert on a thinly traded pair: the bar that takes RSI over 70 is the last
+# trade for a long while. An exchange that shows no bar where nothing traded (Bitkub
+# does so) gives no later bar, so a reader that waits for one to call a bar closed
+# never judges it.
+#
+# The price falls gently first, so RSI starts far under the line. From 12:30 the market
+# is a recording with one bar, 12:30-12:45 closing at 106, and nothing after it. The
+# venue is Binance because the Bitkub adapter asks for its bars by the machine's clock,
+# which the lab's clock does not move.
+version: 1
+scenario: indicator-alert-quiet-pair
+covers: [ALERT-CADENCE]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-11-16T10:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100 }
+account:
+  binance: { balances: { USDT: 10000 } }
+setup:
+  - call_tool:
+      as: owner
+      name: set_indicator_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, timeframe: 15m, indicator: RSI, period: 14, condition: above, threshold: 70 }
+timeline:
+  - at: "+0m"
+    market.path: { symbol: BTC/USDT, to: 96, over: 2h, shape: linear }
+  - run_until: "+2h30m"
+  - market.recording: { symbol: BTC/USDT, path: testdata/scenarios/perception/quiet-pair-events.jsonl }
+  - run_until: "+5h"
+expect:
+  - id: alert-was-set
+    event: { kind: tool.call, fields: { name: set_indicator_alert, is_error: false } }
+    count: ">= 1"
+  # the alert's candles were read at all, so a silence is not a dead alert.
+  - id: candles-were-judged
+    event: { kind: perception.market.candle_closed }
+    count: ">= 1"
+  - id: told-when-the-bar-ended
+    message: { to: owner, contains: ["RSI(14) 15m of BTC/USDT just crossed above"], count: 1 }
+    within: { from: "+2h45m", to: "+2h47m" }
+  - id: told-once
+    message: { to: owner, contains: ["RSI(14) 15m of BTC/USDT"], count: 1 }
+    within: { from: "+0m", to: "+5h" }

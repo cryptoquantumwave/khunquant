@@ -240,6 +240,8 @@ func (a *BitkubBrokerAdapter) CreateOrder(ctx context.Context, symbol, orderType
 
 	var o bitkubOrder
 	var err error
+	// The base quantity ordered; a market buy spends THB, so it has none.
+	ordered := &amount
 
 	switch strings.ToLower(side) {
 	case "buy":
@@ -261,6 +263,7 @@ func (a *BitkubBrokerAdapter) CreateOrder(ctx context.Context, symbol, orderType
 			}
 			thbAmount = amount * currentPrice
 			// rat stays 0 for market order (as Bitkub requires)
+			ordered = nil
 		}
 		o, err = a.placeBid(ctx, sym, thbAmount, rat, orderType)
 	case "sell":
@@ -272,46 +275,48 @@ func (a *BitkubBrokerAdapter) CreateOrder(ctx context.Context, symbol, orderType
 	if err != nil {
 		return ccxt.Order{}, err
 	}
-	return a.orderToCCXT(o), nil
+	return placedToCCXT(o, ordered), nil
 }
 
 // CancelOrder cancels an open order. The symbol is required.
-// Bitkub requires the order side (buy/sell) to cancel; we try "buy" first,
-// then "sell" if that fails with an API error.
+// Bitkub requires the order side to cancel: the side the order was placed with when
+// this process placed it, else "buy" first and then "sell".
 func (a *BitkubBrokerAdapter) CancelOrder(ctx context.Context, id, symbol string) (ccxt.Order, error) {
 	sym := normalizeSymbol(symbol)
 
-	for _, side := range []string{"buy", "sell"} {
-		err := a.cancelBitkubOrder(ctx, sym, id, side)
-		if err == nil {
-			// Fetch the order state to return accurate info.
-			orderInfo, _, fetchErr := a.fetchOrderInfo(ctx, sym, id, side)
-			if fetchErr != nil {
-				// Return a minimal order on fetch failure — cancel succeeded.
-				return ccxt.Order{Id: &id}, nil
-			}
-			orderInfo.St = "cancelled"
-			return a.orderToCCXT(orderInfo), nil
+	for _, side := range a.sidesFor(sym, id) {
+		if err := a.cancelBitkubOrder(ctx, sym, id, side); err != nil {
+			continue
 		}
+		// Read the order for what it had filled.
+		status := "canceled"
+		info, err := a.fetchOrderInfo(ctx, sym, id, side)
+		if err != nil {
+			// Return a minimal order on fetch failure — cancel succeeded.
+			return ccxt.Order{Id: &id, Status: &status}, nil
+		}
+		o := orderInfoToCCXT(info, sym, side)
+		o.Status = &status
+		return o, nil
 	}
 
 	return ccxt.Order{}, fmt.Errorf("bitkub: CancelOrder: failed to cancel order %s on %s", id, sym)
 }
 
-// FetchOrder returns a single order's details. Side must be supplied via
-// symbol suffix convention "BTC/THB:buy" or defaults to trying both sides.
+// FetchOrder returns a single order's details. Bitkub requires the side: the one the
+// order was placed with when this process placed it, else "buy" first, then "sell".
 func (a *BitkubBrokerAdapter) FetchOrder(ctx context.Context, id, symbol string) (ccxt.Order, error) {
 	sym := normalizeSymbol(symbol)
 
-	// Try buy side first, then sell.
-	o, _, err := a.fetchOrderInfo(ctx, sym, id, "buy")
-	if err != nil {
-		o, _, err = a.fetchOrderInfo(ctx, sym, id, "sell")
-		if err != nil {
-			return ccxt.Order{}, fmt.Errorf("bitkub: FetchOrder %s: %w", id, err)
+	var last error
+	for _, side := range a.sidesFor(sym, id) {
+		info, err := a.fetchOrderInfo(ctx, sym, id, side)
+		if err == nil {
+			return orderInfoToCCXT(info, sym, side), nil
 		}
+		last = err
 	}
-	return a.orderToCCXT(o), nil
+	return ccxt.Order{}, fmt.Errorf("bitkub: FetchOrder %s: %w", id, last)
 }
 
 // FetchOpenOrders returns all open orders for the symbol.

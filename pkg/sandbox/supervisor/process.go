@@ -186,11 +186,13 @@ func childEnv(home, name, token string, extra map[string]string) []string {
 }
 
 // proc is one running gateway process. exited closes when it has ended and code is
-// then valid (128+signal for a killed process).
+// then valid (128+signal for a killed process). recorded closes after that, when the
+// instance's watcher has finished with the exit.
 type proc struct {
-	cmd    *exec.Cmd
-	exited chan struct{}
-	code   int
+	cmd      *exec.Cmd
+	exited   chan struct{}
+	recorded chan struct{}
+	code     int
 }
 
 // spawn starts the gateway in its own process group with the environment from childEnv
@@ -209,7 +211,7 @@ func spawn(bin string, args, env []string, home string) (*proc, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox up: start the gateway: %w", err)
 	}
-	p := &proc{cmd: cmd, exited: make(chan struct{})}
+	p := &proc{cmd: cmd, exited: make(chan struct{}), recorded: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
 		p.code = exitCode(cmd.ProcessState)

@@ -358,7 +358,7 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 
 	plan.UpdatedAt = dcaNow().UTC()
 
-	if used < plan.MaxTotalExec && dcaNeedsAgreement(&before, plan) {
+	if used < plan.MaxTotalExec && dcaNeedsAgreement(&before, plan, newSchedule) {
 		if res := t.askAgreement(ctx, args, &before, plan, newSchedule, used); res != nil {
 			return res
 		}
@@ -561,16 +561,46 @@ func dcaNotifyChanged(before, after *dca.Plan) bool {
 // dcaNeedsAgreement reports whether the change leaves a capped plan on and able
 // to trade by itself in a way the owner has not agreed to: turned on, newly
 // capped, on another condition or none, the other side, more per order, more
-// times or for longer, or its results sent elsewhere.
-func dcaNeedsAgreement(before, after *dca.Plan) bool {
-	if after.MaxTotalExec == 0 || !after.Enabled || (after.Trigger == nil && before.Trigger == nil) {
+// times or for longer, more often within a period, on another schedule, or its
+// results sent elsewhere. newSchedule is the schedule about to replace the job's,
+// "" for none. A plan with no condition is asked about its per-period limit only.
+func dcaNeedsAgreement(before, after *dca.Plan, newSchedule string) bool {
+	if after.MaxTotalExec == 0 || !after.Enabled {
+		return false
+	}
+	if dcaPeriodLoosened(before, after) {
+		return true
+	}
+	if after.Trigger == nil && before.Trigger == nil {
 		return false
 	}
 	later := before.EndDate != nil && (after.EndDate == nil || after.EndDate.After(*before.EndDate))
 	return !before.Enabled || before.MaxTotalExec == 0 || after.MaxTotalExec > before.MaxTotalExec ||
 		!reflect.DeepEqual(before.Trigger, after.Trigger) || after.Side != before.Side ||
 		after.AmountUnit != before.AmountUnit || after.AmountPerOrder > before.AmountPerOrder || later ||
-		dcaNotifyChanged(before, after)
+		dcaNotifyChanged(before, after) || after.Timezone != before.Timezone ||
+		newSchedule != "" && newSchedule != before.FrequencyExpr
+}
+
+// dcaPeriodLimited reports whether the plan has a per-period execution limit.
+func dcaPeriodLimited(p *dca.Plan) bool { return p.MaxExecPerPeriod > 0 && p.ExecPeriod != "" }
+
+// dcaPeriodLoosened reports whether the per-period limit now lets the plan trade
+// more in some stretch of time than it did: the limit gone or raised, or counted
+// over a period short enough to allow more within the old one.
+func dcaPeriodLoosened(before, after *dca.Plan) bool {
+	switch {
+	case !dcaPeriodLimited(before):
+		return false
+	case !dcaPeriodLimited(after):
+		return true
+	}
+	hours := map[string]int{"hour": 1, "day": 24, "week": 168}
+	was, is := hours[before.ExecPeriod], hours[after.ExecPeriod]
+	if was == 0 || is == 0 {
+		return before.ExecPeriod != after.ExecPeriod || after.MaxExecPerPeriod > before.MaxExecPerPeriod
+	}
+	return after.MaxExecPerPeriod > before.MaxExecPerPeriod/max(1, was/is)
 }
 
 // askAgreement returns the preview of the change, or nil when this call confirms
@@ -597,6 +627,7 @@ func (t *UpdateDCAPlanTool) askAgreement(ctx context.Context, args map[string]an
 	}
 	in := dcaPreviewOf{
 		plan: &shown, done: used, change: true,
+		limitRemoved: dcaPeriodLimited(before) && !dcaPeriodLimited(plan),
 		defaultedEnd: before.EndDate == nil && plan.EndDate != nil && endDate == "",
 	}
 	if cron, _ := sched["cron"].(string); cron == "" && shown.Trigger != nil {

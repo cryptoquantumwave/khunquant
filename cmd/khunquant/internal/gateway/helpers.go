@@ -696,6 +696,8 @@ type cronHooks struct {
 	DNSync tools.DNSyncFunc
 	// Clock drives the cron service's schedule decisions and job loop; nil is the wall clock.
 	Clock simclock.Clock
+	// Thai says whether code-built notices are worded in Thai; nil is English.
+	Thai func() bool
 }
 
 func setupCronTool(
@@ -776,7 +778,11 @@ func setupCronTool(
 			return handleIndicatorAlertJob(ctx, job, cfg, cronService, msgBus)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
-			res, err := handleDCAAutoJob(ctx, job, cfg, dcaStore, cronTool)
+			gate := dcaGateDeps{jobs: cronService, thai: h.Thai}
+			if msgBus != nil {
+				gate.pub = msgBus
+			}
+			res, err := handleDCAAutoJob(ctx, job, cfg, dcaStore, cronTool, gate)
 			if msgBus != nil {
 				notifyDCAJobNotPlanOwned(msgBus, job, err)
 			}
@@ -812,19 +818,27 @@ func setupCronTool(
 		cfg.Tools.IsToolEnabled("get_dca_summary")
 	if dcaEnabled && dcaStore != nil {
 		if cfg.Tools.IsToolEnabled("create_dca_plan") {
-			agentLoop.RegisterTool(tools.NewCreateDCAPlanTool(cfg, dcaStore, cronService))
+			create := tools.NewCreateDCAPlanTool(cfg, dcaStore, cronService)
+			if msgBus != nil {
+				create.WithPreview(msgBus, h.Thai)
+			}
+			agentLoop.RegisterTool(create)
 		}
 		if cfg.Tools.IsToolEnabled("list_dca_plans") {
 			agentLoop.RegisterTool(tools.NewListDCAPlansTool(dcaStore))
 		}
 		if cfg.Tools.IsToolEnabled("update_dca_plan") {
-			agentLoop.RegisterTool(tools.NewUpdateDCAPlanTool(dcaStore, cronService))
+			update := tools.NewUpdateDCAPlanTool(dcaStore, cronService)
+			if msgBus != nil {
+				update.WithPreview(msgBus, h.Thai)
+			}
+			agentLoop.RegisterTool(update)
 		}
 		if cfg.Tools.IsToolEnabled("delete_dca_plan") {
 			agentLoop.RegisterTool(tools.NewDeleteDCAPlanTool(dcaStore, cronService))
 		}
 		if cfg.Tools.IsToolEnabled("execute_dca_order") {
-			agentLoop.RegisterTool(tools.NewExecuteDCAOrderTool(cfg, dcaStore))
+			agentLoop.RegisterTool(tools.NewExecuteDCAOrderTool(cfg, dcaStore).WithCron(cronService))
 		}
 		if cfg.Tools.IsToolEnabled("get_dca_history") {
 			agentLoop.RegisterTool(tools.NewGetDCAHistoryTool(dcaStore))

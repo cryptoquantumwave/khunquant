@@ -373,7 +373,8 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		cfg.Agents.Defaults.RestrictToWorkspace,
 		execTimeout,
 		cfg,
-		cronHooks{Alerts: s.Alerts.resolver(), DNSync: s.Alerts.requestDNSync, Clock: d.Shared.simClock()},
+		cronHooks{Alerts: s.Alerts.resolver(), DNSync: s.Alerts.requestDNSync, Clock: d.Shared.simClock(),
+			Thai: thaiOwner(ownerLanguage(d))},
 	)
 	d.DNStore = s.DNStore
 	s.Alerts.dn.configure(s.DNStore)

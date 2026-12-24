@@ -13,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/dca"
+	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
@@ -79,6 +80,93 @@ func notifyDCAJobNotPlanOwned(pub ceilingNoticePublisher, job *cron.CronJob, err
 	}
 }
 
+// dcaGateDeps is what the gate needs to report on and stop a plan with a total
+// cap. Every field is optional.
+type dcaGateDeps struct {
+	jobs dcaJobs
+	pub  ceilingNoticePublisher
+	thai func() bool
+}
+
+func thaiOwner(language func() string) func() bool {
+	return func() bool { return language() == intent.LanguageThai }
+}
+
+// report tells the owner, from code, what a capped plan's runs could not: that one
+// never finished, or that refused orders turned the plan off. Each is marked told
+// only once it was published, so a failed publish is retried on the next tick.
+func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	if d.pub == nil || job.Payload.Channel == "" || job.Payload.To == "" {
+		return
+	}
+	plan, err := store.GetPlan(ctx, planID)
+	if err != nil {
+		return
+	}
+	thai := d.thai != nil && d.thai()
+	paper := cfg.TradingRisk.PaperTradingMode
+	send := func(text string) bool {
+		err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{Channel: job.Payload.Channel, ChatID: job.Payload.To, Content: text})
+		if err != nil {
+			logger.WarnCF("dca-gate", "failed to publish a plan notice; will retry", map[string]any{
+				"plan_id": planID, "error": err.Error(),
+			})
+		}
+		return err == nil
+	}
+	// Writes "told" on its own budget: a slow publish must not leave it unrecorded,
+	// which would send the notice again.
+	record := func(write func(context.Context) error) {
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+		defer cancel()
+		if err := write(wctx); err != nil {
+			logger.WarnCF("dca-gate", "Could not record a plan notice", map[string]any{"plan_id": planID, "error": err.Error()})
+		}
+	}
+	claims, err := store.UnfinishedClaims(ctx, planID, true)
+	if err != nil {
+		logger.WarnCF("dca-gate", "Could not look for unfinished runs", map[string]any{"plan_id": planID, "error": err.Error()})
+	}
+	for _, id := range claims {
+		if send(dca.RunNotFinishedText(thai, paper, plan)) {
+			record(func(c context.Context) error { return store.MarkClaimTold(c, id) })
+		}
+	}
+	receipts, err := store.PendingReceipts(ctx, planID)
+	if err != nil {
+		logger.WarnCF("dca-gate", "Could not look for unsent results", map[string]any{"plan_id": planID, "error": err.Error()})
+	}
+	for _, r := range receipts {
+		if send(dca.ReceiptText(thai, plan, r)) {
+			record(func(c context.Context) error { return store.ClearReceipt(c, r.ClaimID) })
+		}
+	}
+	if plan.OffNotice != "" && send(dca.OffAfterFailuresText(thai, paper, plan)) {
+		record(func(c context.Context) error { return store.ClearOffNotice(c, planID) })
+	}
+}
+
+// stopIfOver switches off the job of a capped plan that will not run again, once
+// there is nothing left that only its next tick could tell the owner.
+func (d dcaGateDeps) stopIfOver(ctx context.Context, job *cron.CronJob, store *dca.Store, planID int64) {
+	if d.jobs == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	plan, err := store.GetPlan(ctx, planID)
+	if err != nil || plan.Enabled || plan.OffNotice != "" || !(plan.Finished() || plan.FailStreak >= dca.FailedAttemptsLimit) {
+		return
+	}
+	// A job with no chat to publish to has nobody to tell.
+	if n, err := store.OwedMessages(ctx, planID); err != nil || (n != 0 && job.Payload.Channel != "" && job.Payload.To != "") {
+		return
+	}
+	d.jobs.EnableJob(job.ID, false)
+}
+
 // handleDCAAutoJob is the cron dispatcher for DCA plans (job name prefix "dca:").
 //
 // It runs enabled/expiry/period-cap and indicator-trigger checks in pure Go before
@@ -92,7 +180,12 @@ func handleDCAAutoJob(
 	cfg *config.Config,
 	dcaStore *dca.Store,
 	cronTool *tools.CronTool,
+	deps ...dcaGateDeps,
 ) (string, error) {
+	var d dcaGateDeps
+	if len(deps) > 0 {
+		d = deps[0]
+	}
 	// Parse plan ID from "dca:<id>:<name>".
 	parts := strings.SplitN(job.Name, ":", 3)
 	if len(parts) < 2 {
@@ -123,6 +216,17 @@ func handleDCAAutoJob(
 		// looking like a run that went fine.
 		return "", &dcaJobNotPlanOwnedError{
 			PlanID: planID, PlanName: plan.Name, JobName: job.Name, JobID: job.ID, RecordedJobID: plan.CronJobID,
+		}
+	}
+
+	// A capped plan reports before the checks below, which a plan it has turned off
+	// does not get past.
+	if plan.MaxTotalExec > 0 {
+		d.report(ctx, job, cfg, dcaStore, planID)
+		d.stopIfOver(ctx, job, dcaStore, planID)
+		if plan.Finished() {
+			logger.DebugCF("dca-gate", "Plan finished, skipping", map[string]any{"plan_id": planID})
+			return "plan finished", nil
 		}
 	}
 
@@ -174,15 +278,25 @@ func handleDCAAutoJob(
 			return "", fmt.Errorf("dca-gate: provider %q does not support market data", plan.Provider)
 		}
 
-		met, snap, err := dca.EvaluateTrigger(ctx, plan.Trigger, md, plan.Symbol)
+		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, processNow())
 		if err != nil {
 			return "", fmt.Errorf("dca-gate: trigger evaluation for plan %d: %w", planID, err)
 		}
-		if !met {
+		if !j.Judged {
+			logger.DebugCF("dca-gate", "No closed candle recent enough, not judged", map[string]any{"plan_id": planID})
+			return "condition not judged", nil
+		}
+		if j.BarMS > 0 {
+			// The tool enforces this too; here it saves a model turn.
+			if done, err := dcaStore.BarClaimed(ctx, planID, j.BarMS); err == nil && done {
+				return "already acted on this candle", nil
+			}
+		}
+		if !j.Met {
 			logger.DebugCF("dca-gate", "Trigger condition not met, skipping LLM", map[string]any{
 				"plan_id":    planID,
 				"expression": plan.Trigger.Expression,
-				"snapshot":   snap.FormatSnapshot(),
+				"snapshot":   j.Snapshot.FormatSnapshot(),
 			})
 			return "condition not met", nil
 		}
@@ -198,5 +312,10 @@ func handleDCAAutoJob(
 	// The turn may execute this plan and no other: execute_dca_order checks the
 	// plan_id it is given against this scope.
 	ctx = tools.WithAutomationScope(ctx, tools.AutomationScope{JobName: job.Name, DCAPlanID: planID})
-	return cronTool.ExecuteJob(ctx, job)
+	res, err := cronTool.ExecuteJob(ctx, job)
+	if plan.MaxTotalExec > 0 {
+		d.report(ctx, job, cfg, dcaStore, planID)
+		d.stopIfOver(ctx, job, dcaStore, planID)
+	}
+	return res, err
 }

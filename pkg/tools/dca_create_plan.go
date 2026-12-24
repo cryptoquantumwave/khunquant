@@ -19,6 +19,7 @@ type CreateDCAPlanTool struct {
 	cfg         *config.Config
 	store       *dca.Store
 	cronService *cron.CronService
+	preview     dcaPreviewSender
 }
 
 func NewCreateDCAPlanTool(cfg *config.Config, store *dca.Store, cronService *cron.CronService) *CreateDCAPlanTool {
@@ -37,7 +38,12 @@ func (t *CreateDCAPlanTool) Description() string {
 		"\"rsi14 < 30\" — buy when RSI(14) is oversold; " +
 		"\"m.histogram > 0 and m.histogram_prev <= 0\" — MACD histogram just flipped positive; " +
 		"\"close < bb.lower and rsi14 < 40\" — price below BB lower band AND RSI under 40.\n" +
-		"The expression is compiled at create time — typos in alias names cause an immediate error."
+		"The expression is compiled at create time — typos in alias names cause an immediate error.\n" +
+		"\"When X happens, sell (or buy) once\" is a plan with a trigger and guardrails.max_total_executions=1: it trades without asking " +
+		"again, then turns itself off. An alert only notifies. Such a plan is judged on closed candles, lasts 30 days unless end_date " +
+		"is given, and needs a preview first: call without confirm, show the owner the preview, and call again with confirm=true only after " +
+		"they answer that they agree. confirm=true without that preview is not accepted. In a chat the system sends the owner the preview " +
+		"itself: then do not repeat it, only ask."
 }
 
 func (t *CreateDCAPlanTool) Parameters() map[string]any {
@@ -134,7 +140,15 @@ func (t *CreateDCAPlanTool) Parameters() map[string]any {
 						"enum":        []string{"hour", "day", "week"},
 						"description": "Time window for the guardrail counter.",
 					},
+					"max_total_executions": map[string]any{
+						"type":        "integer",
+						"description": "Total executions over the plan's life, 1-1000; the plan turns itself off at the last one. Omit for no cap.",
+					},
 				},
+			},
+			"confirm": map[string]any{
+				"type":        "boolean",
+				"description": "Needed only with both trigger and max_total_executions: true creates the plan, after the owner agreed to the preview.",
 			},
 			"notify": map[string]any{
 				"type":        "object",
@@ -245,6 +259,8 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		}
 	}
 
+	ownerCron := frequencyExpr
+
 	// Parse trigger.
 	var trigger *dca.Trigger
 	if trigMap, ok := args["trigger"].(map[string]any); ok {
@@ -283,6 +299,24 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	if maxExec > 0 && execPeriod == "" {
 		return ErrorResult("guardrails.period is required when max_executions_per_period > 0 (use 'hour', 'day', or 'week')")
 	}
+	maxTotal, _, capErr := dcaTotalCapArg(args)
+	if capErr != "" {
+		return ErrorResult(capErr)
+	}
+	if maxTotal > 0 && ask.requested {
+		return ErrorResult(dcaCapMandateRefusal)
+	}
+	closedBars := trigger != nil && maxTotal > 0
+	gridKnown := true
+	if closedBars && ownerCron == "" {
+		// The venue's own candle grid, in UTC whatever zone the owner reads.
+		md, _ := p.(broker.MarketDataProvider)
+		derived, known, err := dca.VenueCloseCron(ctx, md, symbol, trigger.Timeframe)
+		if err != nil {
+			return ErrorResult(fmt.Sprintf("cannot derive schedule from timeframe: %v", err))
+		}
+		frequencyExpr, timezone, gridKnown = derived, "UTC", known
+	}
 
 	startDate := dcaNow().UTC()
 	if startDateStr != "" {
@@ -309,6 +343,11 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	}
 
 	now := dcaNow().UTC()
+	defaultedEnd := false
+	if closedBars && endDate == nil {
+		end := now.AddDate(0, 0, dcaOneShotDays)
+		endDate, defaultedEnd = &end, true
+	}
 	plan := &dca.Plan{
 		Name:             planName,
 		Provider:         providerID,
@@ -329,6 +368,20 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		NotifyChatID:     notifyChatID,
 		CreatedAt:        now,
 		UpdatedAt:        now,
+		MaxTotalExec:     maxTotal,
+	}
+
+	if closedBars {
+		sched, _ := args["schedule"].(map[string]any)
+		key := dcaPreviewKey(ctx, plan, sched, endDateStr)
+		confirm, _ := args["confirm"].(bool)
+		md, _ := p.(broker.MarketDataProvider)
+		in := dcaPreviewOf{plan: plan, derived: ownerCron == "", gridKnown: gridKnown, defaultedEnd: defaultedEnd}
+		if res := t.preview.ask(ctx, key, confirm, NameCreateDCAPlan, func(th, published bool, refused string) string {
+			return dcaPreviewText(ctx, t.cfg, md, in, th, published, refused)
+		}); res != nil {
+			return res
+		}
 	}
 
 	planID, err := t.store.SavePlan(ctx, plan)
@@ -376,6 +429,15 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	}
 	if maxExec > 0 {
 		out += fmt.Sprintf("  Guardrail:     max %d per %s\n", maxExec, execPeriod)
+	}
+	if maxTotal > 0 {
+		out += fmt.Sprintf("  Total cap:     at most %d, then the plan turns itself off\n", maxTotal)
+	}
+	if closedBars {
+		out += fmt.Sprintf("  Judged:        on closed %s candles only; it trades without asking again\n", trigger.Timeframe)
+	}
+	if endDate != nil && closedBars {
+		out += "  Expires:       " + dcaExpiryText(*endDate, defaultedEnd, false) + "\n"
 	}
 	out += fmt.Sprintf("  Cron job ID:   %s\n", job.ID)
 	out += fmt.Sprintf("\nOn each cron tick the agent will receive:\n  \"%s\"\n", cronMsg)

@@ -11,7 +11,9 @@ import (
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/dca"
+	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/orderfeed"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
@@ -66,10 +68,17 @@ const (
 type ExecuteDCAOrderTool struct {
 	cfg   *config.Config
 	store *dca.Store
+	cron  *cron.CronService // nil: a finished plan's job is stopped by its next tick
 }
 
 func NewExecuteDCAOrderTool(cfg *config.Config, store *dca.Store) *ExecuteDCAOrderTool {
 	return &ExecuteDCAOrderTool{cfg: cfg, store: store}
+}
+
+// WithCron lets the tool stop the job of a plan it has finished.
+func (t *ExecuteDCAOrderTool) WithCron(svc *cron.CronService) *ExecuteDCAOrderTool {
+	t.cron = svc
+	return t
 }
 
 func (t *ExecuteDCAOrderTool) Name() string { return NameExecuteDCAOrder }
@@ -77,6 +86,7 @@ func (t *ExecuteDCAOrderTool) Name() string { return NameExecuteDCAOrder }
 func (t *ExecuteDCAOrderTool) Description() string {
 	return "Executes one DCA order for a plan, buy (DCA-in) or sell (DCA-out), under the plan's limits and subject to trading_risk. " +
 		"For indicator-triggered plans it evaluates the TA condition first and places nothing if it is not met. " +
+		"A plan with a total cap judges its condition on closed candles only and turns itself off after its last execution. " +
 		"It enforces the plan's per-period execution cap, the configured USD order-value ceilings (max_dca_amount_per_order_usd, max_order_value_usd) " +
 		"and, for buys, the daily loss limit; with paper mode on it simulates instead of trading. " +
 		"Every attempt, whether placed, failed or skipped, is recorded in the plan's execution history."
@@ -105,6 +115,28 @@ type dcaAttempt struct {
 	// orderID is set once the exchange has accepted an order, so a failure row
 	// written afterwards (the order then ended with nothing filled) carries it.
 	orderID string
+
+	// claimID is the execution taken from a capped plan's cap, 0 before that.
+	// release and failure say how the row settles it (dca.Execution).
+	claimID   int64
+	release   bool
+	failure   string
+	turnedOff bool
+
+	// receipt is what the owner is to be sent about a kept claim, set only in the
+	// plan's scheduled job: in their own conversation the result is the reply.
+	receipt *dca.Receipt
+}
+
+// receiptNote tells a job's model turn not to repeat what the system sends.
+const receiptNote = "The system sends the owner its own notice of this run. Do not repeat it."
+
+// owe sets the receipt of a run that keeps its claim.
+func (a *dcaAttempt) owe(kind string, qty, price float64, paper bool) {
+	if a.claimID == 0 || !(ToolOrigin(a.ctx) == OriginCron && isDCAJobScope(a.ctx)) {
+		return
+	}
+	a.receipt = &dca.Receipt{Kind: kind, Side: a.side, Symbol: a.plan.Symbol, Qty: qty, Price: price, OrderID: a.orderID, Paper: paper}
 }
 
 // intendedQuote is the quote amount the plan meant to trade, for the row of an
@@ -126,9 +158,9 @@ func (a *dcaAttempt) intendedQuote() float64 {
 }
 
 // record writes the row of an attempt that placed no order. It is best effort:
-// when the write cannot be made the failure is logged and the caller still
-// returns the gate's own result.
-func (a *dcaAttempt) record(status, reason string) {
+// when the write cannot be made the failure is logged, false is returned, and the
+// caller still returns the gate's own result.
+func (a *dcaAttempt) record(status, reason string) bool {
 	now := dcaNow().UTC()
 	exec := &dca.Execution{
 		PlanID:      a.plan.ID,
@@ -143,6 +175,8 @@ func (a *dcaAttempt) record(status, reason string) {
 		ErrorMsg:    reason,
 		Side:        a.side,
 		CreatedAt:   now,
+
+		ClaimID: a.claimID, ReleaseClaim: a.release, ClaimFailure: a.failure, Receipt: a.receipt,
 	}
 	bctx, cancel := bookkeepingContext(a.ctx)
 	defer cancel()
@@ -150,7 +184,103 @@ func (a *dcaAttempt) record(status, reason string) {
 		logger.ErrorCF("dca", "Could not record DCA attempt", map[string]any{
 			"plan_id": a.plan.ID, "status": status, "reason": reason, "error": err.Error(),
 		})
+		return false
 	}
+	a.turnedOff = exec.TurnedOff
+	return true
+}
+
+// told adds receiptNote to the result of a run whose receipt is stored.
+func (a *dcaAttempt) told(res *ToolResult, saved bool) *ToolResult {
+	if saved && a.receipt != nil {
+		res.ForLLM += "\n" + receiptNote
+	}
+	return res
+}
+
+// claim takes one execution of a capped plan. A non-nil result ends the run:
+// there is nothing to take, so no order is placed.
+func (a *dcaAttempt) claim(barMS int64) *ToolResult {
+	id, err := a.t.store.Claim(a.ctx, a.plan.ID, barMS)
+	if err != nil {
+		return a.fail(fmt.Sprintf("could not reserve the execution: %v", err))
+	}
+	if id == 0 {
+		reason := "nothing left to take from the plan's total cap, the plan is off, or it already acted on this bar"
+		return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan %d (%s): %s - skipping", a.plan.ID, a.plan.Name, reason)))
+	}
+	a.claimID = id
+	return nil
+}
+
+// settleCapped re-reads a capped plan after its claim was settled, stops or
+// restores its job to match, and returns the plan.
+func (a *dcaAttempt) settleCapped() *dca.Plan {
+	ctx, cancel := bookkeepingContext(a.ctx)
+	defer cancel()
+	p, err := a.t.store.GetPlan(ctx, a.plan.ID)
+	if err != nil {
+		return nil
+	}
+	if a.t.cron == nil || p.CronJobID == "" {
+		return p
+	}
+	job := a.t.cron.GetJob(p.CronJobID)
+	switch {
+	case job == nil:
+	case p.Finished() && !p.Enabled && job.Enabled:
+		// A run that never finished is reported by the job's next tick.
+		if n, err := a.t.store.OwedMessages(ctx, p.ID); err == nil && n == 0 {
+			a.t.cron.EnableJob(p.CronJobID, false)
+		}
+	case a.release && p.Enabled && !job.Enabled:
+		a.t.cron.EnableJob(p.CronJobID, true)
+	}
+	return p
+}
+
+// released settles a refused order's claim on the result of the run.
+func (a *dcaAttempt) released(res *ToolResult) *ToolResult {
+	if a.claimID == 0 {
+		return res
+	}
+	p := a.settleCapped()
+	if a.turnedOff {
+		res.ForLLM += fmt.Sprintf("\nDCA plan %d (%s) turned itself off after %d failed attempts in a row. Last reason: %s. "+
+			"Nothing more will be placed. Tell the user; after they fix it, update_dca_plan with enabled=true turns it on again (it shows a preview first).",
+			a.plan.ID, a.plan.Name, dca.FailedAttemptsLimit, dca.RefusalText(a.failure, false))
+	} else if p != nil && p.Enabled {
+		res.ForLLM += "\nNothing was used from the plan's total cap. It will be tried again after the next bar closes."
+	}
+	return res
+}
+
+// progress says how far a capped plan is after a run that kept its claim.
+func (a *dcaAttempt) progress() string {
+	if a.claimID == 0 {
+		return ""
+	}
+	p := a.settleCapped()
+	if p == nil {
+		return ""
+	}
+	out := fmt.Sprintf("Execution %d of %d.", p.Done, p.MaxTotalExec)
+	if p.Finished() {
+		out += " This plan is finished and has turned itself off; it will not trade again."
+	}
+	return out
+}
+
+// dcaRefusalCode classes a refused order for dca.RefusalText, which words it
+// without any of the exchange's own text.
+func dcaRefusalCode(err error) string {
+	if errors.Is(err, exchanges.ErrNeedsReauth) {
+		return "reauth"
+	}
+	if typ, ok := broker.CCXTErrorType(err); ok {
+		return typ
+	}
+	return "not_sent"
 }
 
 // skip records a "skipped" row carrying the gate's reason and returns res.
@@ -244,6 +374,10 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if msg := contractSymbolRefusal(plan.Symbol); msg != "" {
 		return ErrorResult(fmt.Sprintf("DCA plan %d (%s): %s", planID, plan.Name, msg))
 	}
+	if plan.Finished() {
+		return ErrorResult(fmt.Sprintf("DCA plan %d (%s) is finished: %d of %d done. Nothing was placed.",
+			planID, plan.Name, plan.Done, plan.MaxTotalExec))
+	}
 	if !plan.Enabled {
 		return ErrorResult(fmt.Sprintf("DCA plan %d (%s) is disabled — enable it first with update_dca_plan", planID, plan.Name))
 	}
@@ -294,18 +428,33 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	}
 
 	// Indicator trigger evaluation — only for plans with a trigger configured.
+	var barMS int64
 	if plan.Trigger != nil {
-		met, snap, err := dca.EvaluateTrigger(ctx, plan.Trigger, md, plan.Symbol)
+		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, now)
 		if err != nil {
 			return a.fail(fmt.Sprintf("trigger evaluation failed: %v", err))
 		}
-		if !met {
+		if !j.Judged {
+			reason := "condition not judged: no closed " + plan.Trigger.Timeframe + " candle recent enough"
+			return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
+		}
+		if !j.Met {
 			return a.skip(
 				"trigger condition not met: "+plan.Trigger.Expression,
 				SilentResult(fmt.Sprintf(
 					"DCA plan '%s' (id=%d) skipped — expression false\n  %s",
-					plan.Name, planID, snap.FormatSnapshot(),
+					plan.Name, planID, j.Snapshot.FormatSnapshot(),
 				)))
+		}
+		if barMS = j.BarMS; barMS > 0 {
+			done, err := t.store.BarClaimed(ctx, planID, barMS)
+			if err != nil {
+				return a.fail(fmt.Sprintf("guardrail check failed: %v", err))
+			}
+			if done {
+				reason := "already acted on this candle"
+				return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
+			}
 		}
 	}
 
@@ -387,9 +536,22 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// record of real fills only.
 	if t.cfg.TradingRisk.PaperTradingMode {
 		quoteNotional := baseAmount * currentPrice
-		return a.skip(dca.PaperSkipReason, UserResult(fmt.Sprintf(
+		// A simulated run uses the total cap as a real one does.
+		if plan.MaxTotalExec > 0 {
+			if res := a.claim(barMS); res != nil {
+				return res
+			}
+			a.owe("filled", baseAmount, currentPrice, true)
+		}
+		saved := a.record("skipped", dca.PaperSkipReason)
+		res := UserResult(fmt.Sprintf(
 			"[paper] DCA %s for plan %d (%s) simulated — no live order placed:\n  Symbol: %s\n  Price:  %.8g\n  Qty:    %.8g\n  Amount: %.4f\n",
-			side, planID, plan.Name, plan.Symbol, currentPrice, baseAmount, quoteNotional)))
+			side, planID, plan.Name, plan.Symbol, currentPrice, baseAmount, quoteNotional))
+		if line := a.progress(); line != "" {
+			res.ForUser += "  [paper] " + line + "\n"
+			res.ForLLM += "  [paper] " + line + "\n"
+		}
+		return a.told(res, saved)
 	}
 
 	tp, ok := p.(broker.TradingProvider)
@@ -404,6 +566,14 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		return a.skip(reason, ErrorResult(reason).WithError(broker.ErrRateLimited))
 	}
 
+	// A capped plan places nothing without first taking one of its executions.
+	// Everything from here keeps that claim unless it is certain no order exists.
+	if plan.MaxTotalExec > 0 {
+		if res := a.claim(barMS); res != nil {
+			return res
+		}
+	}
+
 	// A market order carries no price: some adapters read a non-nil price as a
 	// limit. A lost answer is looked for, never answered by placing again
 	// (order_place_once.go).
@@ -411,18 +581,26 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		Market: broker.OrderMarketSpot, Symbol: plan.Symbol, Type: "market", Side: side, Amount: baseAmount,
 	}, NameExecuteDCAOrder)
 	if err != nil {
-		if res := a.failReauth(err); res != nil {
-			return res
+		a.release = a.claimID != 0
+		if a.release && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			a.failure = dcaRefusalCode(err)
 		}
-		return a.fail(fmt.Sprintf("order placement failed: %v", err))
+		if res := a.failReauth(err); res != nil {
+			return a.released(res)
+		}
+		return a.released(a.fail(fmt.Sprintf("order placement failed: %v", err)))
 	}
 	if pending != nil {
 		// The order may exist, so this is not a failure: the "unknown" row counts toward
 		// the period cap, and nothing is recorded as bought.
 		msg := pending.unknownText(plan.Provider) + " Nothing was recorded as bought: check the exchange's orders and balances. Do not re-run this plan for the same period. " +
 			pending.clientIDLine()
-		a.record(dcaStatusUnknown, msg)
-		return ErrorResult(fmt.Sprintf("DCA plan %d (%s): %s", planID, plan.Name, msg)).WithError(pending.unknownErr())
+		a.owe("unknown", 0, 0, false)
+		saved := a.record(dcaStatusUnknown, msg)
+		if line := a.progress(); line != "" {
+			msg += " " + line + " It counts because the order may exist."
+		}
+		return a.told(ErrorResult(fmt.Sprintf("DCA plan %d (%s): %s", planID, plan.Name, msg)).WithError(pending.unknownErr()), saved)
 	}
 
 	orderID := ""
@@ -482,10 +660,19 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	switch {
 	case state == dcaOrderFilled:
 		execStatus = dcaStatusCompleted
+	case state == dcaOrderDead && filledQty == 0 && a.claimID != 0 && !dcaProvenEmpty(final):
+		// The claim is kept: the order's end does not say that nothing filled.
+		execStatus = dcaStatusUnknown
+		filledPrice, feeQuote = currentPrice, 0
+		note = fmt.Sprintf("order %s ended %q and the exchange did not report how much filled. Check it on the exchange.",
+			orElse(orderID, "(no id)"), status)
 	case state == dcaOrderDead && filledQty == 0:
 		// Ended with nothing filled: no position, so a failure row (carrying the
 		// order id) and an error result.
-		return a.fail(fmt.Sprintf("order %s ended %q with nothing filled", orElse(orderID, "(no id)"), status))
+		if a.claimID != 0 {
+			a.release, a.failure = true, "nothing_filled"
+		}
+		return a.released(a.fail(fmt.Sprintf("order %s ended %q with nothing filled", orElse(orderID, "(no id)"), status)))
 	case state == dcaOrderDead:
 		// Canceled/expired after a partial fill: final, so the filled part is a
 		// real (smaller) completed buy.
@@ -553,7 +740,11 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		ErrorMsg:       note,
 		Side:           side,
 		CreatedAt:      execAt,
+		ClaimID:        a.claimID,
 	}
+	kind := map[string]string{dcaStatusCompleted: "filled", dcaStatusPending: "pending"}[execStatus]
+	a.owe(orElse(kind, "unknown"), filledQty, filledPrice, false)
+	exec.Receipt = a.receipt
 	var delta *dca.StatsDelta
 	if filledQty > 0 {
 		delta = &dca.StatsDelta{Side: side, AmountQuote: actualQuote, Quantity: filledQty}
@@ -596,7 +787,10 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if lostNote != "" {
 		out += "\n" + lostNote + "\n"
 	}
-	return UserResult(out)
+	if line := a.progress(); line != "" {
+		out += "  " + line + "\n"
+	}
+	return a.told(UserResult(out), true)
 }
 
 // sleepCtx waits for d or until ctx is done.
@@ -618,6 +812,15 @@ const (
 	dcaOrderFilled                       // closed with a positive fill
 	dcaOrderDead                         // canceled/expired/rejected (fill may be partial)
 )
+
+// dcaProvenEmpty reports whether an ended order certainly filled nothing: it was
+// rejected, or the exchange reports a filled quantity of zero.
+func dcaProvenEmpty(o ccxt.Order) bool {
+	if o.Status != nil && strings.EqualFold(strings.TrimSpace(*o.Status), "rejected") {
+		return o.Filled == nil || *o.Filled == 0
+	}
+	return o.Filled != nil && *o.Filled == 0
+}
 
 // dcaFilledQty is the filled quantity an order reports, 0 when missing or
 // non-finite.

@@ -3,10 +3,12 @@ package tools
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/adhocore/gronx"
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/dca"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
@@ -16,6 +18,7 @@ import (
 type UpdateDCAPlanTool struct {
 	store       *dca.Store
 	cronService *cron.CronService
+	preview     dcaPreviewSender
 }
 
 func NewUpdateDCAPlanTool(store *dca.Store, cronService *cron.CronService) *UpdateDCAPlanTool {
@@ -30,6 +33,8 @@ func (t *UpdateDCAPlanTool) Description() string {
 		"guardrails (max_executions_per_period / period), and notification routing. " +
 		"When trigger is supplied the expression is compiled at update time — typos cause an immediate error. " +
 		"When schedule.cron changes the cron job is recreated automatically. " +
+		"A change that lets a plan with a total cap trade by itself in a new or larger way returns a preview and changes nothing: " +
+		"show it to the owner and call again with confirm=true only after they agree. " +
 		"With mandates on, changing the amount, side or schedule asks the owner (in their own conversation) to approve a new mandate; " +
 		"revoke_mandate=true (owner only) withdraws the plan's mandate and puts it back on its scheduled job."
 }
@@ -39,6 +44,7 @@ func (t *UpdateDCAPlanTool) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"plan_id": map[string]any{"type": "integer", "description": "ID of the plan to update."},
+			"confirm": map[string]any{"type": "boolean", "description": "Only after a preview: true applies the change the owner agreed to."},
 			"revoke_mandate": map[string]any{"type": "boolean", "description": "Owner only. Revoke the plan's mandate; the plan returns to its scheduled job."},
 			"name":    map[string]any{"type": "string", "description": "Rename the plan. Also updates the cron job label."},
 			"enabled": map[string]any{"type": "boolean", "description": "Enable or disable the plan."},
@@ -102,6 +108,10 @@ func (t *UpdateDCAPlanTool) Parameters() map[string]any {
 						"type": "string",
 						"enum": []string{"hour", "day", "week"},
 					},
+					"max_total_executions": map[string]any{
+						"type":        "integer",
+						"description": "Total executions over the plan's life, 1-1000, past ones included. A finished plan needs a higher number and enabled=true.",
+					},
 				},
 			},
 			"notify": map[string]any{
@@ -149,6 +159,12 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	}
 	if ask.requested { // a mandate asked for on its own is a change worth saving
 		changed, mandateRelevant = true, true
+	}
+
+	before := *plan // the edits below replace pointers and never write through them
+	wasClosedBars, oldTimeframe := plan.ClosedBarsOnly(), ""
+	if plan.Trigger != nil {
+		oldTimeframe = plan.Trigger.Timeframe
 	}
 
 	// Everything below up to the "no changes" check only validates arguments and
@@ -285,11 +301,68 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		}
 	}
 
+	newCap, capSet, capErr := dcaTotalCapArg(args)
+	if capErr != "" {
+		return ErrorResult(capErr)
+	}
+	if capSet && newCap != plan.MaxTotalExec {
+		if res := t.changeTotalCap(ctx, plan, newCap); res != nil {
+			return res
+		}
+		changed = true
+	}
+	used := 0
+	if plan.MaxTotalExec > 0 {
+		if ask.requested {
+			return ErrorResult(dcaCapMandateRefusal)
+		}
+		if used, err = t.usedExecutions(ctx, planID); err != nil {
+			return ErrorResult(fmt.Sprintf("failed to read the plan's executions: %v", err))
+		}
+		if enabledArg && used >= plan.MaxTotalExec {
+			return ErrorResult(fmt.Sprintf("DCA plan %d (%s) is finished: %d of %d done. Set a higher guardrails.max_total_executions to turn it on again. Nothing was changed.",
+				planID, plan.Name, used, plan.MaxTotalExec))
+		}
+	}
+
 	if !changed {
 		return UserResult("No changes specified.")
 	}
 
+	// A plan that now judges closed candles gets an end date and, unless the
+	// owner chose one, the schedule that follows each close.
+	becameNote := ""
+	if plan.ClosedBarsOnly() {
+		tf := plan.Trigger.Timeframe
+		if _, given := args["end_date"].(string); !wasClosedBars && !given && plan.EndDate == nil {
+			end := dcaNow().UTC().AddDate(0, 0, dcaOneShotDays)
+			plan.EndDate = &end
+			becameNote += " Expires " + dcaExpiryText(end, true, false) + "."
+		}
+		if newSchedule == "" && (!wasClosedBars || tf != oldTimeframe) {
+			md := dcaMarketData(plan)
+			derived := dcaDerivedSchedule(plan.FrequencyExpr, oldTimeframe, tf)
+			if !derived && oldTimeframe != "" {
+				old, _, err := dca.VenueCloseCron(ctx, md, plan.Symbol, oldTimeframe)
+				derived = err == nil && old == plan.FrequencyExpr
+			}
+			if derived {
+				next, _, err := dca.VenueCloseCron(ctx, md, plan.Symbol, tf)
+				if err != nil {
+					return ErrorResult(fmt.Sprintf("cannot derive schedule from timeframe: %v", err))
+				}
+				newSchedule, plan.Timezone = next, "UTC"
+			}
+		}
+	}
+
 	plan.UpdatedAt = dcaNow().UTC()
+
+	if used < plan.MaxTotalExec && dcaNeedsAgreement(&before, plan) {
+		if res := t.askAgreement(ctx, args, &before, plan, newSchedule, used); res != nil {
+			return res
+		}
+	}
 
 	// A new schedule means a new cron job. The gateway runs a "dca:" job only if
 	// its ID is the one the plan records, so the swap must never leave the stored
@@ -321,11 +394,26 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		plan.CronJobID = job.ID
 	}
 
+	// Before the write, so that a run in flight cannot undo the owner's choice.
+	if hasEnabledArg {
+		if err := t.store.ResetTurnOff(ctx, planID); err != nil {
+			if newJob != nil {
+				t.cronService.RemoveJob(newJob.ID)
+			}
+			return ErrorResult(fmt.Sprintf("failed to update plan: %v", err))
+		}
+	}
+
 	if err := t.store.UpdatePlan(ctx, plan); err != nil {
 		if newJob != nil {
 			t.cronService.RemoveJob(newJob.ID)
 		}
 		return ErrorResult(fmt.Sprintf("failed to update plan: %v", err))
+	}
+
+	// The store keeps a plan with no execution left off.
+	if stored, err := t.store.GetPlan(ctx, planID); err == nil {
+		plan.Enabled, plan.Done = stored.Enabled, stored.Done
 	}
 
 	// The plan is stored; from here on nothing returns an error. The old job goes
@@ -339,7 +427,7 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		// gateway, and a re-link is what is supposed to clean that up.
 		removeDCAPlanJobs(t.cronService, plan.ID, newJob.ID)
 	}
-	if hasEnabledArg || newJob != nil {
+	if hasEnabledArg || newJob != nil || capSet {
 		// A new job starts enabled; carry the plan's state onto it.
 		t.cronService.EnableJob(plan.CronJobID, plan.Enabled)
 	}
@@ -348,6 +436,10 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	if job := t.cronService.GetJob(plan.CronJobID); job != nil {
 		job.Name = fmt.Sprintf("dca:%d:%s", plan.ID, plan.Name)
 		job.Payload.Message = fmt.Sprintf("[DCA-AUTO] Execute plan: %s plan_id=%d", plan.Name, plan.ID)
+		// Results go to the job's target, so a changed one has to reach the job.
+		if dcaNotifyChanged(&before, plan) {
+			job.Payload.Channel, job.Payload.To = plan.NotifyChannel, plan.NotifyChatID
+		}
 		_ = t.cronService.UpdateJob(job)
 	}
 
@@ -365,6 +457,21 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		plan.FrequencyExpr, plan.Timezone, guardrail)
 	if plan.Trigger != nil {
 		out += fmt.Sprintf(", trigger=%s @ %s", plan.Trigger.Expression, plan.Trigger.Timeframe)
+	}
+	if plan.MaxTotalExec > 0 {
+		out += fmt.Sprintf(". Total cap: %d of %d done", plan.Done, plan.MaxTotalExec)
+		switch {
+		case plan.Finished():
+			out += "; the plan is finished and stays off"
+		case !plan.Enabled:
+			out += "; the plan is still off, send enabled=true to turn it on"
+		}
+		if plan.ClosedBarsOnly() {
+			out += ". It trades without asking again, judged on closed " + plan.Trigger.Timeframe + " candles." + becameNote
+			if w := dcaCoarseWarning(plan, dcaNow(), false); w != "" {
+				out += " " + w
+			}
+		}
 	}
 	if mandateRelevant {
 		out += proposeMandateFor(ctx, armedConfig.Load(), t.store, plan, ask)
@@ -391,4 +498,113 @@ func (t *UpdateDCAPlanTool) revokeMandate(ctx context.Context, plan *dca.Plan) *
 		return UserResult(fmt.Sprintf("Plan %d (%s) has no active mandate.", plan.ID, plan.Name))
 	}
 	return UserResult(fmt.Sprintf("Mandate of plan %d (%s) revoked. The plan is awaiting a mandate and runs on its scheduled job again.", plan.ID, plan.Name))
+}
+
+// usedExecutions is how many executions of the plan's total cap are taken.
+func (t *UpdateDCAPlanTool) usedExecutions(ctx context.Context, planID int64) (int, error) {
+	p, err := t.store.GetPlan(ctx, planID)
+	if err != nil {
+		return 0, err
+	}
+	if p.MaxTotalExec == 0 {
+		return t.store.PriorExecutions(ctx, planID)
+	}
+	return p.Done, nil
+}
+
+// changeTotalCap sets a new total cap on plan, or returns why it cannot.
+func (t *UpdateDCAPlanTool) changeTotalCap(ctx context.Context, plan *dca.Plan, newCap int) *ToolResult {
+	used, err := t.usedExecutions(ctx, plan.ID)
+	if err != nil {
+		return ErrorResult(fmt.Sprintf("failed to read the plan's executions: %v", err))
+	}
+	if newCap <= used {
+		return ErrorResult(fmt.Sprintf("DCA plan %d (%s) already ran %d time(s), and the total counts them. To allow one more set max_total_executions=%d. Nothing was changed.",
+			plan.ID, plan.Name, used, used+1))
+	}
+	_, active, err := t.store.ActiveMandateForPlan(ctx, plan.ID, dcaNow())
+	if err != nil {
+		return ErrorResult(fmt.Sprintf("failed to read the plan's mandate: %v", err))
+	}
+	pending, err := t.store.PendingMandates(ctx)
+	if err != nil {
+		return ErrorResult(fmt.Sprintf("failed to read the plan's mandate: %v", err))
+	}
+	for _, m := range pending {
+		active = active || m.PlanID == plan.ID
+	}
+	if active {
+		return ErrorResult(dcaCapMandateRefusal + " Revoke the mandate first (revoke_mandate=true).")
+	}
+	plan.MaxTotalExec = newCap
+	return nil
+}
+
+// dcaMarketData is the plan's market data, nil when it cannot be had.
+func dcaMarketData(plan *dca.Plan) broker.MarketDataProvider {
+	cfg := armedConfig.Load()
+	if cfg == nil {
+		return nil
+	}
+	p, err := broker.CreateProviderForAccount(plan.Provider, plan.Account, cfg)
+	if err != nil {
+		return nil
+	}
+	md, _ := p.(broker.MarketDataProvider)
+	return md
+}
+
+func dcaNotifyChanged(before, after *dca.Plan) bool {
+	return before.NotifyChannel != after.NotifyChannel || before.NotifyChatID != after.NotifyChatID
+}
+
+// dcaNeedsAgreement reports whether the change leaves a capped plan on and able
+// to trade by itself in a way the owner has not agreed to: turned on, newly
+// capped, on another condition or none, the other side, more per order, more
+// times or for longer, or its results sent elsewhere.
+func dcaNeedsAgreement(before, after *dca.Plan) bool {
+	if after.MaxTotalExec == 0 || !after.Enabled || (after.Trigger == nil && before.Trigger == nil) {
+		return false
+	}
+	later := before.EndDate != nil && (after.EndDate == nil || after.EndDate.After(*before.EndDate))
+	return !before.Enabled || before.MaxTotalExec == 0 || after.MaxTotalExec > before.MaxTotalExec ||
+		!reflect.DeepEqual(before.Trigger, after.Trigger) || after.Side != before.Side ||
+		after.AmountUnit != before.AmountUnit || after.AmountPerOrder > before.AmountPerOrder || later ||
+		dcaNotifyChanged(before, after)
+}
+
+// askAgreement returns the preview of the change, or nil when this call confirms
+// one shown earlier. Nothing is written.
+func (t *UpdateDCAPlanTool) askAgreement(ctx context.Context, args map[string]any, before, plan *dca.Plan, newSchedule string, used int) *ToolResult {
+	sched, _ := args["schedule"].(map[string]any)
+	endDate, _ := args["end_date"].(string)
+	key := dcaPreviewKey(ctx, plan, sched, endDate)
+	confirm, _ := args["confirm"].(bool)
+
+	cfg := armedConfig.Load()
+	if cfg == nil {
+		cfg = config.DefaultConfig()
+	}
+	md := dcaMarketData(plan)
+	shown := *plan
+	if newSchedule != "" {
+		shown.FrequencyExpr = newSchedule
+	} else if !dcaNotifyChanged(before, plan) {
+		// The job that stays is what says where results go.
+		if job := t.cronService.GetJob(plan.CronJobID); job != nil {
+			shown.NotifyChannel, shown.NotifyChatID = job.Payload.Channel, job.Payload.To
+		}
+	}
+	in := dcaPreviewOf{
+		plan: &shown, done: used, change: true,
+		defaultedEnd: before.EndDate == nil && plan.EndDate != nil && endDate == "",
+	}
+	if cron, _ := sched["cron"].(string); cron == "" && shown.Trigger != nil {
+		venue, known, err := dca.VenueCloseCron(ctx, md, shown.Symbol, shown.Trigger.Timeframe)
+		in.derived = err == nil && (shown.FrequencyExpr == venue || dcaDerivedSchedule(shown.FrequencyExpr, shown.Trigger.Timeframe))
+		in.gridKnown = known
+	}
+	return t.preview.ask(ctx, key, confirm, NameUpdateDCAPlan, func(th, published bool, refused string) string {
+		return dcaPreviewText(ctx, cfg, md, in, th, published, refused)
+	})
 }

@@ -40,8 +40,8 @@ func (p PriceCrossParams) Validate() error {
 	switch {
 	case !validAlertToken(p.Provider, false):
 		return fmt.Errorf("provider must be 1-%d letters, digits, '_', '-', '.' or '@'", maxAlertTokenLen)
-	case !validAlertToken(p.Account, true):
-		return fmt.Errorf("account must be at most %d letters, digits, '_', '-', '.' or '@'", maxAlertTokenLen)
+	case !validAlertAccount(p.Account):
+		return errAlertAccount
 	case !validAlertSymbol(p.Symbol):
 		return fmt.Errorf("symbol must be 1-%d letters, digits or '/', ':', '_', '-', '.'", maxAlertTokenLen)
 	case p.Direction != DirAbove && p.Direction != DirBelow:

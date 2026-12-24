@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -31,6 +32,20 @@ const (
 
 	// maxPortfolioRows bounds the positions in one event; ByClass still covers all.
 	maxPortfolioRows = 200
+
+	// partialAfter is how many collections in a row an account must fail before it
+	// is left out of a snapshot. One timeout must not move any baseline.
+	partialAfter = 3
+
+	// While an account is on its way to partialAfter the next collection comes
+	// after retryEvery, so that the readable accounts are not blind for hours. At
+	// most maxFastRetries such collections are made in retryWindow (or in one
+	// interval, if longer), whatever the accounts do; after that the schedule is
+	// the usual one. retryWindow is longer than the retries take, so that they
+	// cannot renew their own allowance.
+	retryEvery     = 5 * time.Minute
+	maxFastRetries = 4
+	retryWindow    = time.Hour
 )
 
 // PortfolioPosition is one holding in a PortfolioSnapshotPayload: the amount of one
@@ -44,9 +59,9 @@ type PortfolioPosition struct {
 }
 
 // PortfolioSnapshotPayload is the Payload of a perception.portfolio.snapshot event:
-// a valuation of every configured account, with every account read. A snapshot with
-// an account that could not be read is never emitted as one (see
-// SourceHealthPayload).
+// a valuation of the configured accounts. An account that could not be read for
+// partialAfter collections in a row is left out whole and named in MissingAccounts;
+// before that the collection is discarded (see SourceHealthPayload).
 //
 // Unpriced lists assets that were held but could not be priced (a delisted or dust
 // token): the values below EXCLUDE them. Two snapshots whose Unpriced sets differ
@@ -69,6 +84,15 @@ type PortfolioSnapshotPayload struct {
 	// to snapshot.MaxUnpriced; UnpricedTruncated says more were left out.
 	Unpriced          []string `json:"unpriced,omitempty"`
 	UnpricedTruncated bool     `json:"unpriced_truncated,omitempty"`
+	// MissingAccounts is sorted, entries are "exchange/account": the accounts that
+	// could not be read, whose holdings are not in any figure above. Snapshots that
+	// differ in it must not be compared, as with Unpriced.
+	MissingAccounts []string `json:"missing_accounts,omitempty"`
+	// MissingClasses says why each missing account could not be read.
+	MissingClasses map[string]perception.FailureClass `json:"missing_classes,omitempty"`
+	// ReadAccounts are the accounts that were read, empty ones included: an account
+	// that stops being missing has come back only if it is here.
+	ReadAccounts []string `json:"read_accounts,omitempty"`
 }
 
 // PortfolioCollector is snapshot.CollectFromExchanges, as a seam.
@@ -97,17 +121,17 @@ type PortfolioOptions struct {
 // PortfolioStats are the source's counters since it was built.
 type PortfolioStats struct {
 	Cycles  uint64 // collections attempted
-	Saved   uint64 // complete snapshots saved
-	Partial uint64 // collections with a failed account: nothing saved, a degraded signal sent
+	Saved   uint64 // snapshots saved
+	Partial uint64 // collections with a failed account: discarded or left out, a degraded signal sent
 	Failed  uint64 // collections that failed outright, or whose snapshot could not be saved
 	Dropped uint64 // snapshots dropped for a non-finite or negative number
 	Pruned  uint64 // automatic snapshots deleted
 
-	WithUnpriced uint64 // complete snapshots saved and emitted although some assets could not be priced
+	WithUnpriced uint64 // snapshots saved and emitted although some assets could not be priced
 }
 
-// Portfolio takes a portfolio snapshot on a schedule, saves it (labelled auto) when
-// every account was valued, and emits it.
+// Portfolio takes a portfolio snapshot on a schedule, saves it (labelled auto) and
+// emits it.
 //
 // It reads: balances and prices through snapshot.CollectFromExchanges, the same
 // call take_snapshot makes, and so it asks nothing of an account that take_snapshot
@@ -146,6 +170,15 @@ type Portfolio struct {
 	cycles, saved, partial, failed, dropped, pruned, withUnpriced atomic.Uint64
 
 	lastUnpriced string // the unpriced list of the last snapshot, to log a change once (run held)
+	// failures counts, per account, the collections in a row in which it could not
+	// be read (run held). A restart starts again from none.
+	failures map[string]int
+	// retrySoon says the last collection was discarded only because an account has
+	// not yet failed partialAfter times. retriesFrom and retries count the fast
+	// retries against maxFastRetries. All are touched with run held.
+	retrySoon   bool
+	retriesFrom time.Time
+	retries     int
 }
 
 // reconcileReuse is how recent the last collection may be for Reconcile to return
@@ -219,9 +252,9 @@ func (p *Portfolio) Start(ctx context.Context, out perception.Emitter) error {
 		}
 	}
 	for {
-		_ = p.cycle(ctx, out)
+		wait := p.cycle(ctx, out)
 		select {
-		case <-p.clock.After(p.wait()):
+		case <-p.clock.After(wait):
 		case <-ctx.Done():
 			return nil
 		}
@@ -253,6 +286,22 @@ func (p *Portfolio) wait() time.Duration {
 	return min(p.interval<<n, max(maxPortfolioInterval, p.interval))
 }
 
+// nextWait is wait, or retryEvery while a failing account is still being counted
+// and the fast retries are not spent. The caller holds p.run.
+func (p *Portfolio) nextWait() time.Duration {
+	if !p.retrySoon {
+		return p.wait()
+	}
+	if now := p.clock.Now(); p.retriesFrom.IsZero() || now.Sub(p.retriesFrom) >= max(p.interval, retryWindow) {
+		p.retriesFrom, p.retries = now, 0
+	}
+	if p.retries >= maxFastRetries {
+		return p.wait()
+	}
+	p.retries++
+	return min(p.interval, retryEvery)
+}
+
 func (p *Portfolio) fail(msg string) error {
 	p.failed.Add(1)
 	p.health.fail(p.clock.Now(), msg)
@@ -263,16 +312,17 @@ func (p *Portfolio) fail(msg string) error {
 // collection is a timer, not busy.
 func (p *Portfolio) Idle() bool { return p.inflight.Idle() }
 
-// cycle runs one collection of the schedule, after any collection in flight. It
-// returns an error for a failed or partial one.
-func (p *Portfolio) cycle(ctx context.Context, out perception.Emitter) error {
+// cycle runs one collection of the schedule, after any collection in flight, and
+// returns how long to wait for the next.
+func (p *Portfolio) cycle(ctx context.Context, out perception.Emitter) time.Duration {
 	select {
 	case p.run <- struct{}{}:
 	case <-ctx.Done():
-		return nil // stopping
+		return p.interval // stopping
 	}
 	defer func() { <-p.run }()
-	return p.collectLocked(ctx, out)
+	_ = p.collectLocked(ctx, out) // recorded in health and lastErr
+	return p.nextWait()
 }
 
 // collectLocked runs one collection and remembers how it ended. The caller holds
@@ -289,6 +339,7 @@ func (p *Portfolio) collectLocked(ctx context.Context, out perception.Emitter) e
 // collectOnce is the collection itself. The caller holds p.run.
 func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) error {
 	p.cycles.Add(1)
+	p.retrySoon = false
 	defer p.pruneIfDue(ctx)
 
 	cctx, cancel := context.WithTimeout(ctx, p.timeout)
@@ -305,14 +356,24 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 		return p.fail("collection returned no snapshot")
 	}
 
-	// One account that could not be read makes the whole snapshot unusable as a
-	// baseline: a total that leaves it out reads as a loss. Nothing is saved, and
-	// nothing is emitted as a snapshot. An asset that could not be PRICED is another
-	// matter when it is the only problem: a dust or delisted token would otherwise
-	// suppress every snapshot of an account for good. Then the snapshot is saved and
-	// emitted, with the unpriced assets listed and left out of the values.
-	if len(res.Errors) > 0 && !res.OnlyUnpricedErrors() {
+	// A total that leaves an account out reads as a loss, so a collection with a
+	// failed account is discarded until that account has failed partialAfter times
+	// in a row; then it is left out whole and the snapshot names it. An asset that
+	// could not be PRICED is another matter when it is the only problem: a dust or
+	// delisted token would otherwise suppress every snapshot of an account for
+	// good. Then the snapshot is saved and emitted, with the unpriced assets listed
+	// and left out of the values.
+	missing, ok := p.leaveOut(res)
+	if !ok {
 		return p.degraded(out, res)
+	}
+	read := readAccounts(res, missing)
+	var classes map[string]perception.FailureClass
+	if len(missing) > 0 {
+		p.partial.Add(1)
+		logFailedAccounts(res)
+		classes = classesOf(res, missing)
+		res = withoutAccounts(res, missing)
 	}
 
 	payload, ok := p.payload(res)
@@ -322,8 +383,15 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 		return p.fail("snapshot dropped: bad number")
 	}
 
-	// The list travels with the saved row (in its note) and in the event.
-	note := snapshot.AutoNoteWith(res.Unpriced())
+	// The lists travel with the saved row (in its note) and in the event.
+	shown := make([]string, len(missing))
+	for i, m := range missing {
+		shown[i] = perception.DisplayAccountKey(m)
+	}
+	note := snapshot.AutoNoteFor(res.Unpriced(), shown)
+	payload.MissingAccounts = missing
+	payload.MissingClasses = classes
+	payload.ReadAccounts = read
 	payload.Unpriced = snapshot.UnpricedFromNote(note)
 	payload.UnpricedTruncated = len(res.Unpriced()) > len(payload.Unpriced)
 	p.noteUnpriced(payload.Unpriced)
@@ -350,6 +418,14 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 		Attrs:    map[string]any{"subject": PortfolioName},
 		Trust:    events.TrustPtr(proactive.TrustExchange),
 	})
+	// After the snapshot, and with Emit so that it cannot overtake it: the report
+	// is about accounts that the snapshot has already said are missing.
+	if len(missing) > 0 {
+		out.Emit(p.degradedEvent(SourceHealthPayload{
+			Reason:         "accounts that cannot be read are left out of the portfolio snapshot",
+			FailedAccounts: missing, FailureClasses: classes,
+		}))
+	}
 	if saveErr != nil {
 		return p.fail("snapshot not saved")
 	}
@@ -372,35 +448,167 @@ func (p *Portfolio) noteUnpriced(list []string) {
 		map[string]any{"count": len(list), "assets": key})
 }
 
-// degraded reports a partial collection: the names of the accounts that failed and
-// nothing else. The exchange's messages go to the log, as the loss guard's do.
-func (p *Portfolio) degraded(out perception.Emitter, res *snapshot.CollectResult) error {
-	p.partial.Add(1)
+// leaveOut counts the accounts that failed and says which of them to leave out of
+// the snapshot. ok is false when the collection has to be discarded: an account
+// has not failed often enough yet, no account could be read, or an error cannot be
+// tied to an account. Both are empty and true when nothing but unpriced assets is
+// wrong.
+func (p *Portfolio) leaveOut(res *snapshot.CollectResult) (missing []string, ok bool) {
+	failed, attributed := res.UnreadAccounts()
+	if !attributed {
+		return nil, false
+	}
+	counts := make(map[string]int, len(failed))
+	ready := true
+	for _, label := range failed {
+		counts[label] = p.failures[label] + 1
+		ready = ready && counts[label] >= partialAfter
+	}
+	p.failures = counts
+	if len(failed) == 0 {
+		return nil, len(res.Errors) == 0 || res.OnlyUnpricedErrors()
+	}
+	if !anyReadable(res, counts) {
+		return nil, false
+	}
+	if !ready {
+		p.retrySoon = true
+		return nil, false
+	}
+	return failed, true
+}
+
+// anyReadable reports whether the collection holds an account that did not fail; an
+// empty one counts.
+func anyReadable(res *snapshot.CollectResult, failed map[string]int) bool {
+	good := func(label string) bool { _, bad := failed[label]; return !bad }
+	for label := range res.AccountTotals {
+		if good(label) {
+			return true
+		}
+	}
+	for label := range res.UnpricedByAccount {
+		if good(label) {
+			return true
+		}
+	}
+	for _, pos := range res.Snapshot.Positions {
+		if good(positionAccount(pos)) {
+			return true
+		}
+	}
+	return false
+}
+
+// positionAccount is the collector's "exchange/account" label of a position.
+func positionAccount(p snapshot.Position) string {
+	if p.Account == "" {
+		return p.Source
+	}
+	return p.Source + "/" + p.Account
+}
+
+// withoutAccounts is res without anything of the given accounts: their positions
+// and unpriced assets go, and the total is that of the positions that stay, at the
+// collector's own rates.
+func withoutAccounts(res *snapshot.CollectResult, accounts []string) *snapshot.CollectResult {
+	snap := *res.Snapshot
+	snap.Positions, snap.TotalValue = nil, 0
+	for _, pos := range res.Snapshot.Positions {
+		if slices.Contains(accounts, positionAccount(pos)) {
+			continue
+		}
+		snap.Positions = append(snap.Positions, pos)
+		if pos.Value > 0 {
+			// A position with no rate belongs to a failed account, which is left out;
+			// payload() refuses one that is not.
+			snap.TotalValue += pos.Value * res.QuoteRates[pos.Quote]
+		}
+	}
+	out := &snapshot.CollectResult{Snapshot: &snap, QuoteRates: res.QuoteRates}
+	for label, assets := range res.UnpricedByAccount {
+		if !slices.Contains(accounts, label) {
+			if out.UnpricedByAccount == nil {
+				out.UnpricedByAccount = map[string][]string{}
+			}
+			out.UnpricedByAccount[label] = assets
+		}
+	}
+	return out
+}
+
+// logFailedAccounts writes the exchange's messages to the log, as the loss guard's
+// do; they go nowhere else.
+func logFailedAccounts(res *snapshot.CollectResult) []string {
 	names := map[string]bool{}
 	for label, msg := range res.ErrorsByAccount {
 		names[label] = true
-		logger.WarnCF("perception", "Portfolio snapshot not saved: account failed", map[string]any{"account": label, "error": msg})
+		logger.WarnCF("perception", "Portfolio snapshot: account failed", map[string]any{"account": label, "error": msg})
 	}
 	for label, msg := range res.WalletErrorsByAccount {
 		names[label] = true
-		logger.WarnCF("perception", "Portfolio snapshot not saved: wallet failed", map[string]any{"account": label, "error": msg})
+		logger.WarnCF("perception", "Portfolio snapshot: wallet failed", map[string]any{"account": label, "error": msg})
 	}
 	failed := make([]string, 0, len(names))
 	for n := range names {
 		failed = append(failed, n)
 	}
 	sort.Strings(failed)
+	return failed
+}
 
-	reason := "partial portfolio snapshot discarded; the previous baseline stands"
-	out.EmitLatest(events.Event{
+// readAccounts lists, sorted, the accounts of a collection that are not in missing
+// and were read.
+func readAccounts(res *snapshot.CollectResult, missing []string) []string {
+	var out []string
+	for label := range res.AccountTotals {
+		out = append(out, label)
+	}
+	for label := range res.UnpricedByAccount {
+		out = append(out, label)
+	}
+	out = slices.DeleteFunc(out, func(l string) bool { return slices.Contains(missing, l) })
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// classesOf is why each of the given accounts could not be read.
+func classesOf(res *snapshot.CollectResult, accounts []string) map[string]perception.FailureClass {
+	all := res.FailureClasses()
+	out := make(map[string]perception.FailureClass, len(accounts))
+	for _, a := range accounts {
+		if c, ok := all[a]; ok {
+			out[a] = c
+		}
+	}
+	return out
+}
+
+// degradedEvent reports accounts that could not be read: their names, the class of
+// each failure and a fixed reason, no exchange text.
+func (p *Portfolio) degradedEvent(payload SourceHealthPayload) events.Event {
+	payload.Source, payload.State = PortfolioName, "degraded"
+	return events.Event{
 		Kind:     events.KindPerceptionSourceHealth,
 		Time:     p.clock.Now(),
 		Source:   events.Source{Component: "perception", Name: PortfolioName},
 		Severity: events.SeverityWarn,
-		Payload:  SourceHealthPayload{Source: PortfolioName, State: "degraded", Reason: reason, FailedAccounts: failed},
+		Payload:  payload,
 		Attrs:    map[string]any{"subject": PortfolioName},
 		Trust:    events.TrustPtr(proactive.TrustSystem),
-	})
+	}
+}
+
+// degraded discards a collection with a failed account and reports it.
+func (p *Portfolio) degraded(out perception.Emitter, res *snapshot.CollectResult) error {
+	p.partial.Add(1)
+	failed := logFailedAccounts(res)
+	out.EmitLatest(p.degradedEvent(SourceHealthPayload{
+		Reason:         "partial portfolio snapshot discarded; the previous baseline stands",
+		FailedAccounts: failed, FailureClasses: classesOf(res, failed),
+		// Set when the collection was discarded only for an account still being counted.
+		SomeRead: p.retrySoon,
+	}))
 	p.health.fail(p.clock.Now(), fmt.Sprintf("partial snapshot: %d account(s) failed %v", len(failed), failed))
 	return fmt.Errorf("portfolio: partial snapshot, accounts failed: %v", failed)
 }

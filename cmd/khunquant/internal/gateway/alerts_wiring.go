@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/agent"
+	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
@@ -147,13 +150,38 @@ func alertTriggerFactories(d assemblyDeps) map[string]triggers.Factory {
 	}
 }
 
+// noticeLanguage is the language code writes to the owner in, for this profile: the
+// profile's, else the one the workspace USER.md names. Everything that words a
+// message asks here, so that one message does not mix languages.
+func noticeLanguage(d assemblyDeps, p intent.Profile) string {
+	if d.Cfg == nil {
+		return p.Language
+	}
+	return intent.NoticeLanguage(p.Language, filepath.Join(agent.DefaultAgentWorkspace(d.Cfg), "USER.md"))
+}
+
+// noticeProfiles is a profile store as the governor reads it: the language is the one
+// notices are written in. Nothing is written back.
+type noticeProfiles struct {
+	d     assemblyDeps
+	store attention.ProfileSource
+}
+
+func (n noticeProfiles) Profile(ctx context.Context) (intent.Profile, error) {
+	p, err := n.store.Profile(ctx)
+	if err == nil {
+		p.Language = noticeLanguage(n.d, p)
+	}
+	return p, err
+}
+
 // ownerLanguageTTL is how long the owner's language is cached: a change made through
 // update_profile (chat, CLI or web) applies to the alert titles within this time, with
 // no restart or reload. The intent store has no change notification, so this is a
 // short read-through cache of one small row.
 const ownerLanguageTTL = 30 * time.Second
 
-// ownerLanguage returns a function that gives the owner's profile language as it is
+// ownerLanguage returns a function that gives the owner's notice language as it is
 // now, read from the intent store at most every ownerLanguageTTL. English when it has
 // never been read or is not Thai. A failed read keeps the last good value (and is
 // retried after the next window, not on every call). A read is a local database read
@@ -195,7 +223,7 @@ func newOwnerLanguage(d assemblyDeps, ttl time.Duration) func() string {
 			return // keep the last good value
 		}
 		lang = intent.LanguageEnglish
-		if p.Language == intent.LanguageThai {
+		if noticeLanguage(d, p) == intent.LanguageThai {
 			lang = intent.LanguageThai
 		}
 	}

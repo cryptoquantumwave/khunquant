@@ -106,9 +106,19 @@ func (t *QuerySnapshotsTool) Execute(ctx context.Context, args map[string]any) *
 	sb.WriteString(fmt.Sprintf("%-6s  %-20s  %14s  %-8s  %s\n", "ID", "Taken At", "Total Value", "Quote", "Label"))
 	sb.WriteString(strings.Repeat("-", 70) + "\n")
 
+	var partial []string
 	for _, s := range snaps {
+		label := s.Label
+		if missing := snapshot.MissingFromNote(s.Note); snapshot.IsAuto(s.Label, s.Note) && len(missing) > 0 {
+			label += " PARTIAL"
+			partial = append(partial, fmt.Sprintf("  #%d: %s", s.ID, strings.Join(missing, ", ")))
+		}
 		sb.WriteString(fmt.Sprintf("%-6d  %-20s  %14.2f  %-8s  %s\n",
-			s.ID, s.TakenAt.Format("2006-01-02 15:04:05"), s.TotalValue, s.Quote, s.Label))
+			s.ID, s.TakenAt.Format("2006-01-02 15:04:05"), s.TotalValue, s.Quote, label))
+	}
+	if len(partial) > 0 {
+		sb.WriteString("\nPARTIAL snapshots leave out accounts that could not be read. Do not compare their totals " +
+			"with snapshots that cover other accounts.\n" + strings.Join(partial, "\n") + "\n")
 	}
 
 	if includePositions {

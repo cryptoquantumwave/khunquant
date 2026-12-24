@@ -172,6 +172,29 @@ func whenText(thai bool, t, now time.Time) string {
 	return out + " " + t.Format("MST")
 }
 
+// minutes is a duration as a whole number of minutes.
+func minutes(d time.Duration) string { return fmtFixed(float64(int(d/time.Minute)), 0) }
+
+// durationText is a length of time as a person says it: minutes below two hours,
+// then hours, and days from a day up, to one decimal.
+func durationText(thai bool, d time.Duration) string {
+	if d < 2*time.Hour {
+		return minutes(d) + say(thai, " min", " นาที")
+	}
+	v, one, many, th := d.Hours(), "hour", "hours", "ชั่วโมง"
+	if d >= 24*time.Hour {
+		v, one, many, th = d.Hours()/24, "day", "days", "วัน"
+	}
+	n := fmtFixed(v, 1)
+	switch {
+	case thai:
+		return n + " " + th
+	case n == "1":
+		return n + " " + one
+	}
+	return n + " " + many
+}
+
 // windowText says the span a move was measured over.
 func windowText(thai bool, window string) string {
 	switch window {
@@ -181,6 +204,17 @@ func windowText(thai bool, window string) string {
 		return say(thai, "in the last 24 hours", "ใน 24 ชั่วโมงที่ผ่านมา")
 	}
 	return say(thai, "over "+window, "ในช่วง "+window)
+}
+
+// leftOutText says how many accounts that cannot be read are not in the figures.
+func leftOutText(thai bool, n int) string {
+	if thai {
+		return "ตัวเลขนี้ไม่รวม " + strconv.Itoa(n) + " บัญชีที่อ่านไม่ได้ครับ"
+	}
+	if n == 1 {
+		return "That leaves out 1 account that can't be read."
+	}
+	return "That leaves out " + strconv.Itoa(n) + " accounts that can't be read."
 }
 
 // assetsText counts assets: "1 asset", "3 assets".

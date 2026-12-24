@@ -11,19 +11,40 @@ import (
 // MaxUnpriced bounds the list of unpriced assets an automatic snapshot records.
 const MaxUnpriced = 500
 
-// unpricedPrefix leads the note of an automatic snapshot that was saved although
-// some assets could not be priced: AutoNote, then this, then the sorted list
-// "exchange/account:ASSET" separated by commas.
-const unpricedPrefix = AutoNote + "; unpriced="
+// The note of an automatic snapshot is AutoNote, then, when accounts could not be
+// read and are left out, missingPart and their sorted list "exchange/account", then,
+// when assets could not be priced, unpricedPart and their sorted list
+// "exchange/account:ASSET". Lists are separated by commas.
+const (
+	missingPart  = "; missing="
+	unpricedPart = "; unpriced="
 
-// AutoNoteWith returns the note of an automatic snapshot whose valuation leaves
-// out the given assets ("exchange/account:ASSET"). The list is sorted, without
-// duplicates, and at most MaxUnpriced long; an entry that is empty or holds a comma
-// or a line break is dropped. With nothing to record it is AutoNote.
-func AutoNoteWith(unpriced []string) string {
-	clean := make([]string, 0, len(unpriced))
-	for _, u := range unpriced {
-		if u == "" || strings.ContainsAny(u, ",\r\n") {
+	missingPrefix  = AutoNote + missingPart
+	unpricedPrefix = AutoNote + unpricedPart
+)
+
+// AutoNoteWith is AutoNoteFor with every account read.
+func AutoNoteWith(unpriced []string) string { return AutoNoteFor(unpriced, nil) }
+
+// AutoNoteFor returns the note of an automatic snapshot whose valuation leaves out
+// the given assets and accounts. Each list is sorted, without duplicates, and at
+// most MaxUnpriced long; an entry that is empty, holds a comma or a line break, or
+// holds unpricedPart is dropped. With nothing to record it is AutoNote.
+func AutoNoteFor(unpriced, missing []string) string {
+	note := AutoNote
+	if m := noteList(missing); len(m) > 0 {
+		note += missingPart + strings.Join(m, ",")
+	}
+	if u := noteList(unpriced); len(u) > 0 {
+		note += unpricedPart + strings.Join(u, ",")
+	}
+	return note
+}
+
+func noteList(in []string) []string {
+	clean := make([]string, 0, len(in))
+	for _, u := range in {
+		if u == "" || strings.ContainsAny(u, ",\r\n") || strings.Contains(u, unpricedPart) {
 			continue
 		}
 		clean = append(clean, u)
@@ -35,20 +56,17 @@ func AutoNoteWith(unpriced []string) string {
 			out = append(out, u)
 		}
 	}
-	if len(out) == 0 {
-		return AutoNote
-	}
 	if len(out) > MaxUnpriced {
 		out = out[:MaxUnpriced]
 	}
-	return unpricedPrefix + strings.Join(out, ",")
+	return out
 }
 
 // IsAutoNote reports whether note is the note of an automatic snapshot: exactly
-// AutoNote, or AutoNote followed by the unpriced list written by AutoNoteWith. It
-// is an exact match on that shape, not a substring test.
+// AutoNote, or AutoNote followed by a list written by AutoNoteFor. It is an exact
+// match on that shape, not a substring test.
 func IsAutoNote(note string) bool {
-	return note == AutoNote || strings.HasPrefix(note, unpricedPrefix)
+	return note == AutoNote || strings.HasPrefix(note, unpricedPrefix) || strings.HasPrefix(note, missingPrefix)
 }
 
 // UnpricedFromNote returns the unpriced assets recorded in the note of an
@@ -56,7 +74,27 @@ func IsAutoNote(note string) bool {
 // note).
 func UnpricedFromNote(note string) []string {
 	rest, ok := strings.CutPrefix(note, unpricedPrefix)
+	if !ok {
+		if rest, ok = strings.CutPrefix(note, missingPrefix); ok {
+			_, rest, ok = strings.Cut(rest, unpricedPart)
+		}
+	}
 	if !ok || rest == "" {
+		return nil
+	}
+	return strings.Split(rest, ",")
+}
+
+// MissingFromNote returns the accounts the note of an automatic snapshot records as
+// left out, sorted, or nil when it records none. A snapshot with any is partial:
+// its total is not comparable with one that covers other accounts.
+func MissingFromNote(note string) []string {
+	rest, ok := strings.CutPrefix(note, missingPrefix)
+	if !ok {
+		return nil
+	}
+	rest, _, _ = strings.Cut(rest, unpricedPart)
+	if rest == "" {
 		return nil
 	}
 	return strings.Split(rest, ",")
@@ -94,8 +132,9 @@ func autoSQL(alias string) (string, []any) {
 	if p != "" {
 		p += "."
 	}
-	return "(" + p + "label = ? AND (" + p + "note = ? OR substr(" + p + "note, 1, ?) = ?))",
-		[]any{LabelAuto, AutoNote, len(unpricedPrefix), unpricedPrefix}
+	prefix := "substr(" + p + "note, 1, ?) = ?"
+	return "(" + p + "label = ? AND (" + p + "note = ? OR " + prefix + " OR " + prefix + "))",
+		[]any{LabelAuto, AutoNote, len(unpricedPrefix), unpricedPrefix, len(missingPrefix), missingPrefix}
 }
 
 // excludeAuto adds to a WHERE list (over the snapshots table aliased "s") the

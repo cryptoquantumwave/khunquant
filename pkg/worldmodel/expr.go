@@ -200,11 +200,12 @@ func (s *ExprScope) price(sym string) (float64, error) {
 }
 
 // portfolio is the last snapshot when it can be judged: fresh, from an exchange-level
-// source, positive, and not while the portfolio source cannot read an account.
+// source, positive, covering every account, and not while the portfolio source cannot
+// read one.
 func (s *ExprScope) portfolio() (PortfolioView, bool) {
 	pf, ok := s.v.Portfolio()
 	if !ok || !s.v.Fresh(pf.At, exprPortfolioMaxAge) || pf.Trust < proactive.TrustExchange ||
-		!finite(pf.TotalUSD) || pf.TotalUSD <= 0 {
+		!finite(pf.TotalUSD) || pf.TotalUSD <= 0 || len(pf.Missing) > 0 {
 		return pf, false
 	}
 	if ss, ok := s.v.SourceState(PortfolioSource); ok && ss.Degraded {

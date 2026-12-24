@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
@@ -55,6 +57,9 @@ func (s *Store) Apply(_ context.Context, ev events.Event) (d Diff, err error) {
 	case events.KindPerceptionClockDayStart:
 		err = s.applyDayStart(ev)
 	default:
+		if ev.Kind == events.KindPerceptionMarketCandleClosed {
+			s.noteCandle(ev, at)
+		}
 		s.c.ignored.Add(1)
 		d.Payload = ev.Payload // for the trigger that handles this kind; see Diff.Payload
 		return d, nil
@@ -75,7 +80,7 @@ func (s *Store) Apply(_ context.Context, ev events.Event) (d Diff, err error) {
 // event of any other kind (a session boundary, a device, an external trigger, a
 // placed order) is ignored by the model and never changes a Diff, so a consumer
 // that wants to be told about those has to be passed them on, which is what the
-// gateway's stage adapter does.
+// gateway's stage adapter does. A closed candle still marks its source as heard.
 func Tracks(kind events.Kind) bool {
 	switch kind {
 	case events.KindPerceptionMarketTick, events.KindPerceptionPortfolioSnapshot, events.KindPerceptionFuturesPositions,
@@ -117,6 +122,21 @@ func (s *Store) afterApply() {
 	}
 }
 
+// refuseAccount counts an event dropped for its account name and says so once per
+// name (per warnEvery). The name is logged quoted and escaped, and only so much of
+// it; past maxRefusedNames distinct names the rest share one line.
+func (s *Store) refuseAccount(name string) {
+	s.c.droppedBadName.Add(1)
+	quoted := strconv.QuoteToASCII(name[:min(len(name), 2*MaxTokenLen)])
+	key := "account:" + quoted
+	s.warnMu.Lock()
+	if _, seen := s.warned[key]; !seen && len(s.warned) >= maxRefusedNames {
+		key = "account"
+	}
+	s.warnMu.Unlock()
+	s.warn(key, "World model event dropped: account name refused", nil)
+}
+
 // ---- recording ------------------------------------------------------------
 
 func (s *Store) touchRow(k rowKey) {
@@ -153,6 +173,22 @@ func (s *Store) noteSource(name string, at time.Time) *sourceState {
 
 // noteSourceAs is noteSource for a speaker that may have spoken only to say it failed.
 func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
+	st := s.sourceLocked(name)
+	if st == nil {
+		return nil
+	}
+	if at.After(st.lastEvent) {
+		st.lastEvent = at
+	}
+	if ok && at.After(st.lastOK) {
+		st.lastOK = at
+	}
+	return st
+}
+
+// sourceLocked is the source's state, made if it is new; nil for a bad name or a
+// full table. The caller holds the write lock.
+func (s *Store) sourceLocked(name string) *sourceState {
 	if !validToken(name, MaxTokenLen) {
 		return nil
 	}
@@ -164,13 +200,19 @@ func (s *Store) noteSourceAs(name string, at time.Time, ok bool) *sourceState {
 		st = &sourceState{}
 		s.sources[name] = st
 	}
-	if at.After(st.lastEvent) {
-		st.lastEvent = at
-	}
-	if ok && at.After(st.lastOK) {
-		st.lastOK = at
-	}
 	return st
+}
+
+// noteCandle records that the source of a closed candle spoke. The model holds no
+// candle, but with only candles demanded this is all that shows the market source
+// is alive.
+func (s *Store) noteCandle(ev events.Event, at time.Time) {
+	if ev.TrustLevel() == proactive.TrustUntrusted {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteSource(ev.Source.Name, at)
 }
 
 // ---- market ticks ---------------------------------------------------------
@@ -321,7 +363,7 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedInvalid.Add(1) // the total would not be dollars
 		return nil
 	}
-	if !nonNegative(p.TotalValueUSD) || len(p.ByClass) > MaxClasses {
+	if !nonNegative(p.TotalValueUSD) || len(p.ByClass) > MaxClasses || len(p.MissingAccounts) > MaxFailedNames {
 		s.c.droppedInvalid.Add(1)
 		return nil
 	}
@@ -364,7 +406,9 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		}
 		return a.Asset < b.Asset
 	})
-	key := unpricedKey(p.Unpriced, p.UnpricedTruncated, at)
+	missing := append([]string(nil), p.MissingAccounts...)
+	sort.Strings(missing)
+	key := coverageKey(unpricedKey(p.Unpriced, p.UnpricedTruncated, at), missing)
 
 	loc, fromFunc := s.resolveZone()
 	date := at.In(loc).Format(dateLayout)
@@ -383,13 +427,18 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedOutOfOrder.Add(1)
 		return nil
 	}
-	// A complete snapshot proves every account could be read.
-	s.recoverSource(d, at, PortfolioSource, nil, trust)
+	// A snapshot proves every account it does not name as missing could be read.
+	if len(missing) == 0 {
+		s.recoverSource(d, at, PortfolioSource, nil, trust)
+	} else {
+		s.coverSource(d, at, PortfolioSource, missing, p.MissingClasses, trust)
+	}
 	cur := &portfolioState{
 		At: at, SnapshotID: p.SnapshotID, TotalUSD: p.TotalValueUSD, ByClass: byClass,
 		Positions: positions, Truncated: truncated,
 		Key: key, UnpricedN: len(p.Unpriced), UnpricedTruncated: p.UnpricedTruncated,
-		Trust: trust, Src: sourceTag(ev.Source.Name),
+		Trust: trust, Src: sourceTag(ev.Source.Name), Missing: missing,
+		MissingClasses: knownClasses(p.MissingClasses, missing), Read: readRefs(p.ReadAccounts),
 	}
 
 	comparable := prev != nil && prev.Key == key
@@ -404,6 +453,11 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 			s.c.snapshotsRebased.Add(1)
 			if prev.UnpricedN != cur.UnpricedN {
 				s.record(d, at, Change{Subject: "portfolio", Key: "unpriced_assets", Old: prev.UnpricedN, New: cur.UnpricedN, Trust: ct})
+			}
+			if !slices.Equal(prev.Missing, cur.Missing) {
+				// Recorded even when the count is the same (another account is missing), so
+				// this Diff says it; SinceMark drops it then, as it ends where it started.
+				s.record(d, at, Change{Subject: "portfolio", Key: "missing_accounts", Old: len(prev.Missing), New: len(cur.Missing), Trust: ct})
 			}
 		}
 	}
@@ -484,6 +538,21 @@ func unpricedKey(list []string, truncated bool, at time.Time) string {
 		_, _ = h.Write([]byte{'\n'})
 	}
 	return strconv.FormatUint(h.Sum64(), 16)
+}
+
+// coverageKey adds the missing accounts to the key of a snapshot, so that an
+// account leaving or returning re-bases every baseline. With none missing the key
+// is the unpriced one unchanged.
+func coverageKey(unpriced string, missing []string) string {
+	if len(missing) == 0 {
+		return unpriced
+	}
+	h := fnv.New64a()
+	for _, e := range missing {
+		_, _ = h.Write([]byte(e))
+		_, _ = h.Write([]byte{0})
+	}
+	return unpriced + "|missing:" + strconv.FormatUint(h.Sum64(), 16)
 }
 
 func (s *Store) portfolioChanges(d *Diff, at time.Time, prev, cur *portfolioState, trust proactive.Trust) {
@@ -587,7 +656,11 @@ func (s *Store) applyFutures(ev events.Event, at time.Time, d *Diff) error {
 	if err != nil {
 		return err
 	}
-	if !validToken(p.Provider, MaxTokenLen) || !validToken(p.Account, MaxTokenLen) {
+	if !perception.ValidAccountName(p.Account, MaxTokenLen) {
+		s.refuseAccount(p.Account)
+		return nil
+	}
+	if !validToken(p.Provider, MaxTokenLen) {
 		s.c.droppedBadName.Add(1)
 		return nil
 	}
@@ -861,9 +934,9 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	}
 	var failed []string
 	for _, n := range h.FailedAccounts {
-		if !validSymbol(n, MaxSymbolLen) {
-			s.c.droppedBadName.Add(1)
-			return nil
+		if !validAccountRef(n, MaxSymbolLen) {
+			s.refuseAccount(n)
+			continue // the rest of the report still stands
 		}
 		failed = append(failed, n)
 	}
@@ -887,8 +960,18 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noteSourceAs(ev.Source.Name, at, healthy)
-	st := s.noteSourceAs(h.Source, at, healthy)
+	covered := !healthy && h.Healthy == nil && s.coveredLocked(h.Source, h.FailedAccounts)
+	// A collection discarded although it read some account: it is not the source
+	// working, and by itself not the source being unreadable either. It leaves the
+	// source's clock alone, so that snapshots that really stop are still noticed.
+	discarded := !healthy && h.Healthy == nil && h.SomeRead && !covered && h.Source == PortfolioSource
+	var st *sourceState
+	if discarded {
+		st = s.sourceLocked(h.Source)
+	} else {
+		s.noteSourceAs(ev.Source.Name, at, healthy)
+		st = s.noteSourceAs(h.Source, at, healthy)
+	}
 	if st == nil {
 		s.c.factsEvicted.Add(1)
 		return nil
@@ -898,19 +981,33 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	case healthy && h.Healthy != nil:
 		delete(st.failed, h.Provider)
 	case healthy:
-		st.whole, st.failed = false, nil
+		st.whole, st.unnamed, st.failed = false, false, nil
 	case h.Healthy != nil:
-		st.addFailed(h.Provider)
+		st.addFailed(h.Provider, "")
+	case len(failed) == 0 && len(h.FailedAccounts) > 0 && !covered:
+		st.unnamed = true
 	case len(failed) > 0:
 		for _, n := range failed {
-			st.addFailed(n)
+			st.addFailed(n, knownClass(h.FailureClasses[n]))
 		}
-	default:
+	case len(h.FailedAccounts) == 0:
 		st.whole = true
 	}
 	if !healthy {
 		st.reason, st.lastErr = reason, at
-		st.consecutive++
+		// A report about accounts the snapshot already leaves out is not a step
+		// towards "unreadable": the source is being read.
+		if !covered {
+			st.someRead = discarded
+		}
+		switch {
+		// Accounts that are shut with their market are not a step towards
+		// "unreadable" either, and leave nothing for a later failure to build on.
+		case discarded, allClosed(failed, h.FailureClasses):
+			st.consecutive = 0
+		case !covered:
+			st.consecutive++
+		}
 	} else if !st.degraded() {
 		st.consecutive = 0
 	}
@@ -920,13 +1017,91 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 	return nil
 }
 
-func (st *sourceState) addFailed(name string) {
+// readRefs keeps the usable account keys of a snapshot's read list, at most
+// MaxFailedNames.
+func readRefs(in []string) []string {
+	var out []string
+	for _, a := range in {
+		if len(out) < MaxFailedNames && validAccountRef(a, MaxSymbolLen) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// coveredLocked reports whether every account a failure report names is one the
+// current portfolio snapshot already leaves out. The caller holds the lock.
+func (s *Store) coveredLocked(source string, failed []string) bool {
+	return source == PortfolioSource && s.pf != nil && len(failed) > 0 &&
+		!slices.ContainsFunc(failed, func(a string) bool { return !slices.Contains(s.pf.Missing, a) })
+}
+
+// coverSource applies a partial snapshot to the source's health: the accounts it
+// names stay unreadable, everything else is readable. The caller holds the write
+// lock.
+func (s *Store) coverSource(
+	d *Diff, at time.Time, source string, missing []string, classes map[string]perception.FailureClass,
+	trust proactive.Trust,
+) {
+	st := s.sources[source]
+	if st == nil {
+		return
+	}
+	was := st.degraded()
+	st.whole, st.unnamed, st.failed, st.consecutive, st.someRead = false, false, nil, 0, false
+	for _, a := range missing {
+		if validAccountRef(a, MaxSymbolLen) {
+			st.addFailed(a, knownClass(classes[a]))
+		}
+	}
+	if now := st.degraded(); now != was {
+		s.record(d, at, stateChange(source, was, now, trust))
+	}
+}
+
+// addFailed marks an account or provider as unreadable. The latest class stands; a
+// report without one keeps what is known.
+func (st *sourceState) addFailed(name string, class perception.FailureClass) {
 	if st.failed == nil {
-		st.failed = map[string]struct{}{}
+		st.failed = map[string]perception.FailureClass{}
 	}
-	if len(st.failed) < MaxFailedNames {
-		st.failed[name] = struct{}{}
+	old, had := st.failed[name]
+	if class == "" {
+		class = old
 	}
+	if had || len(st.failed) < MaxFailedNames {
+		st.failed[name] = class
+	}
+}
+
+// allClosed reports whether every one of the accounts failed because its market is
+// closed.
+func allClosed(accounts []string, classes map[string]perception.FailureClass) bool {
+	return len(accounts) > 0 && !slices.ContainsFunc(accounts, func(a string) bool {
+		return classes[a] != perception.FailMarketClosed
+	})
+}
+
+// knownClass is c when it is one of the closed set, else "".
+func knownClass(c perception.FailureClass) perception.FailureClass {
+	if c.Known() {
+		return c
+	}
+	return ""
+}
+
+// knownClasses keeps the known classes of the listed accounts.
+func knownClasses(in map[string]perception.FailureClass, accounts []string) map[string]perception.FailureClass {
+	var out map[string]perception.FailureClass
+	for _, a := range accounts {
+		if c := knownClass(in[a]); c != "" {
+			if out == nil {
+				out = map[string]perception.FailureClass{}
+			}
+			out[a] = c
+		}
+	}
+	return out
 }
 
 func stateChange(source string, was, now bool, trust proactive.Trust) Change {
@@ -946,6 +1121,9 @@ func (s *Store) recoverSource(d *Diff, at time.Time, source string, accounts []s
 	if st == nil || !st.degraded() {
 		return
 	}
+	// A read that worked ends a failure that named nobody; the next failed one
+	// reports it again.
+	st.unnamed = false
 	if len(accounts) == 0 {
 		st.whole, st.failed = false, nil
 	} else {
@@ -994,7 +1172,15 @@ func (s *Store) applyFill(ev events.Event, at time.Time, d *Diff) error {
 		s.c.droppedPaper.Add(1)
 		return nil
 	}
-	if !validToken(o.Provider, MaxTokenLen) || !validToken(o.Account, MaxTokenLen) || !validSymbol(o.Symbol, MaxSymbolLen) ||
+	if o.Account == "" {
+		s.c.droppedBadName.Add(1) // an order placed without naming the account
+		return nil
+	}
+	if !perception.ValidAccountName(o.Account, MaxTokenLen) {
+		s.refuseAccount(o.Account)
+		return nil
+	}
+	if !validToken(o.Provider, MaxTokenLen) || !validSymbol(o.Symbol, MaxSymbolLen) ||
 		!validToken(o.Side, 16) || (o.AmountUnit != "" && !validToken(o.AmountUnit, 24)) {
 		s.c.droppedBadName.Add(1)
 		return nil

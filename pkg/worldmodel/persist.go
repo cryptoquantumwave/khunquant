@@ -295,7 +295,7 @@ func (s *Store) restoreFact(f storedFact) {
 	case strings.HasPrefix(f.subject, "futures:"):
 		acct := strings.TrimPrefix(f.subject, "futures:")
 		var vs []FuturesView
-		if validSymbol(acct, 2*MaxTokenLen+1) && len(s.futures) < MaxFuturesAccounts && json.Unmarshal([]byte(f.value), &vs) == nil && len(vs) <= MaxFuturesPositions {
+		if validAccountRef(acct, 2*MaxTokenLen+1) && len(s.futures) < MaxFuturesAccounts && json.Unmarshal([]byte(f.value), &vs) == nil && len(vs) <= MaxFuturesPositions {
 			fa := &futuresAccount{at: at, trust: trust, src: f.source, positions: map[string]FuturesView{}}
 			for _, v := range vs {
 				if validSymbol(v.Symbol, MaxSymbolLen) && nonNegative(v.Contracts) && v.Contracts > 0 {
@@ -318,7 +318,7 @@ func (s *Store) restoreFact(f storedFact) {
 	case strings.HasPrefix(f.subject, "fill:"):
 		acct, sym, found := strings.Cut(strings.TrimPrefix(f.subject, "fill:"), ":")
 		var v FillView
-		if found && validSymbol(acct, 2*MaxTokenLen+1) && validSymbol(sym, MaxSymbolLen) && len(s.fills) < MaxFills && json.Unmarshal([]byte(f.value), &v) == nil {
+		if found && validAccountRef(acct, 2*MaxTokenLen+1) && validSymbol(sym, MaxSymbolLen) && len(s.fills) < MaxFills && json.Unmarshal([]byte(f.value), &v) == nil {
 			v.At, v.Trust = at, trust
 			s.fills[fillKey{acct, sym}] = &fillState{view: v, desc: fillText(v), src: f.source}
 			ok = true
@@ -337,7 +337,8 @@ func (s *Store) restoreFact(f storedFact) {
 
 func validPortfolio(p *portfolioState) bool {
 	if !nonNegative(p.TotalUSD) || !nonNegative(p.DayStartUSD) || len(p.ByClass) > MaxClasses ||
-		len(p.Positions) > MaxPortfolioPositions || len(p.Peaks) > 31 {
+		len(p.Positions) > MaxPortfolioPositions || len(p.Peaks) > 31 || len(p.Missing) > MaxFailedNames ||
+		len(p.MissingClasses) > MaxFailedNames || len(p.Read) > MaxFailedNames {
 		return false
 	}
 	for _, v := range p.ByClass {

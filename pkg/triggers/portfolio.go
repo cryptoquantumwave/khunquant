@@ -145,7 +145,7 @@ func (s *PortfolioStats) Snapshot() map[string]uint64 {
 		"drawdown_no_baseline":   s.DrawdownNoBaseline.Load(), "drawdown_inconsistent": s.DrawdownInconsistent.Load(),
 		"drawdown_source_degraded": s.DrawdownSourceDegraded.Load(), "drawdown_fired": s.DrawdownFired.Load(),
 		"drawdown_rebased": s.DrawdownRebased.Load(), "rebase_notices": s.RebaseNotices.Load(),
-		"drift_no_targets": s.DriftNoTargets.Load(), "drift_bad_targets": s.DriftBadTargets.Load(),
+		"drift_partial": s.DriftPartial.Load(), "drift_no_targets": s.DriftNoTargets.Load(), "drift_bad_targets": s.DriftBadTargets.Load(),
 		"drift_fired": s.DriftFired.Load(),
 		"liq_stale":   s.LiqStale.Load(), "liq_degraded": s.LiqDegraded.Load(), "liq_untrusted": s.LiqUntrusted.Load(),
 		"liq_no_side": s.LiqNoSide.Load(), "liq_no_mark": s.LiqNoMark.Load(), "liq_no_liq_price": s.LiqNoLiqPrice.Load(),
@@ -165,7 +165,7 @@ type PortfolioStats struct {
 	// drawdown.
 	DrawdownNoBaseline, DrawdownInconsistent, DrawdownSourceDegraded, DrawdownFired, DrawdownRebased, RebaseNotices atomic.Uint64
 	// allocation_drift.
-	DriftNoTargets, DriftBadTargets, DriftFired atomic.Uint64
+	DriftPartial, DriftNoTargets, DriftBadTargets, DriftFired atomic.Uint64
 	// liquidation_distance.
 	LiqStale, LiqDegraded, LiqUntrusted, LiqNoSide, LiqNoMark, LiqNoLiqPrice, LiqBadMargin, LiqEvaluated, LiqFired atomic.Uint64
 	// data_stale.

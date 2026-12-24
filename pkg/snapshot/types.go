@@ -67,6 +67,18 @@ type Summary struct {
 	PrevChangePct float64
 	Quote         string
 	Groups        []GroupSummary
+
+	// The fields below are filled for automatic snapshots, which may leave out
+	// accounts that could not be read (MissingFromNote). Partial counts those, and
+	// Missing names every account any of them leaves out. MixedCoverage says the
+	// snapshots do not all cover the same accounts; ChangeMixed and PrevMixed say
+	// it of the two ends of Change and PrevChange, which then measure no gain or
+	// loss.
+	Partial       int
+	Missing       []string
+	MixedCoverage bool
+	ChangeMixed   bool
+	PrevMixed     bool
 }
 
 // GroupSummary is a single group in a Summary result.

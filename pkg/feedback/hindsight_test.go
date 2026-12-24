@@ -443,6 +443,11 @@ func TestHindsight_PortfolioTolerance(t *testing.T) {
 	if r := run(late...); r.port.Valid {
 		t.Fatalf("a snapshot 3h before delivery gave %+v, want NULL", r.port)
 	}
+	// An account left out at one end only is not a loss.
+	partial := []Valuation{ok[0], {Total: 600, Quote: "USDT", At: ok[1].At, Coverage: "okx/OKX Main"}}
+	if r := run(partial...); r.port.Valid {
+		t.Fatalf("totals over different accounts gave %+v, want NULL", r.port)
+	}
 	stale := []Valuation{{Total: 1000, Quote: "USDT", At: d0.Add(-90 * time.Minute)}} // within 2h of delivery, 2.5h before the +1h end
 	if r := run(stale...); r.port.Valid {
 		t.Fatalf("no snapshot near the +1h end gave %+v, want NULL", r.port)

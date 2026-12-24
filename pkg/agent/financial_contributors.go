@@ -102,6 +102,7 @@ const (
 	maxPortfolioAssetRunes   = 64
 	maxPortfolioAccountRunes = 64
 	maxPortfolioQuoteRunes   = 16
+	maxPortfolioMissing      = 8
 )
 
 type portfolioContributor struct {
@@ -117,9 +118,11 @@ func (p *portfolioContributor) Name() string { return "portfolio" }
 // after it. An own snapshot renders as it always has. An automatic one says in
 // the header that it is automatic and how old it was when this context was built
 // (the section is cached for the collector's TTL, so the age is that of the
-// build), and, when some assets could not be priced, that it is partial and how
-// many assets the figures leave out. The section stays one header line plus at
-// most maxAssets rows either way.
+// build), and, when some assets could not be priced or some accounts could not be
+// read, that it is partial and what the figures leave out. An automatic one that
+// leaves out an account the owner's latest covers does not replace it: the owner's
+// renders, with one line naming the accounts that cannot be read. The section
+// stays one header line, that line when it applies, and at most maxAssets rows.
 func (p *portfolioContributor) Section(ctx context.Context) (string, error) {
 	snapshots, err := p.store.QuerySnapshots(ctx, snapshot.QueryFilter{Limit: 1})
 	if err != nil {
@@ -140,12 +143,24 @@ func (p *portfolioContributor) Section(ctx context.Context) (string, error) {
 	}
 
 	var snap *snapshot.Snapshot
-	if useAuto {
-		snap = auto
-	} else {
+	if len(snapshots) > 0 {
 		snap, err = p.store.GetSnapshot(ctx, snapshots[0].ID)
 		if err != nil {
-			return "", fmt.Errorf("get snapshot: %w", err)
+			if auto == nil {
+				return "", fmt.Errorf("get snapshot: %w", err)
+			}
+			// An automatic snapshot, even an older one, is better than no section.
+			logger.DebugCF("agent", "financial context: owner snapshot read failed",
+				map[string]any{"error": err.Error()})
+			snap, useAuto = nil, true
+		}
+	}
+	var unread []string // accounts the newer automatic snapshot lacks and snap has
+	if useAuto {
+		if missing := snapshot.MissingFromNote(auto.Note); snap != nil && coversAny(snap, missing) {
+			useAuto, unread = false, missing
+		} else {
+			snap = auto
 		}
 	}
 
@@ -157,6 +172,10 @@ func (p *portfolioContributor) Section(ctx context.Context) (string, error) {
 	} else {
 		fmt.Fprintf(&sb, "Portfolio (%s, as of %s): %.2f\n",
 			quote, snap.TakenAt.Format("2006-01-02 15:04"), snap.TotalValue)
+	}
+	if len(unread) > 0 {
+		fmt.Fprintf(&sb, "Cannot be read now (checked %s UTC): %s\n",
+			auto.TakenAt.UTC().Format("2006-01-02 15:04"), accountList(unread))
 	}
 
 	// Sort positions by Value descending, take top N.
@@ -179,8 +198,39 @@ func (p *portfolioContributor) Section(ctx context.Context) (string, error) {
 	return strings.TrimRight(sb.String(), "\n"), nil
 }
 
+// coversAny reports whether the snapshot holds a position of one of the missing
+// accounts. A name that could not be written down ("okx/?"), or a position with no
+// account, matches by the exchange alone.
+func coversAny(snap *snapshot.Snapshot, missing []string) bool {
+	for _, m := range missing {
+		exchange, account, _ := strings.Cut(m, "/")
+		for _, pos := range snap.Positions {
+			if strings.EqualFold(pos.Source, exchange) &&
+				(account == "?" || pos.Account == "" || strings.EqualFold(pos.Account, account)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// accountList prints account keys for the prompt, at most maxPortfolioMissing.
+func accountList(accounts []string) string {
+	shown := accounts[:min(len(accounts), maxPortfolioMissing)]
+	out := make([]string, len(shown))
+	for i, a := range shown {
+		out[i] = sanitizeInline(a, maxPortfolioAccountRunes)
+	}
+	list := strings.Join(out, ", ")
+	if n := len(accounts) - len(shown); n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return list
+}
+
 // autoNote is the header phrase for an automatic snapshot: its kind, its age at
-// this moment, and the partial marker when the note records unpriced assets.
+// this moment, and the partial marker when the note records unpriced assets or
+// accounts that could not be read.
 func (p *portfolioContributor) autoNote(snap *snapshot.Snapshot) string {
 	now := time.Now
 	if p.now != nil {
@@ -192,6 +242,9 @@ func (p *portfolioContributor) autoNote(snap *snapshot.Snapshot) string {
 		note += ", PARTIAL: 1 asset could not be priced and is left out of these figures"
 	case n > 1:
 		note += fmt.Sprintf(", PARTIAL: %d assets could not be priced and are left out of these figures", n)
+	}
+	if missing := snapshot.MissingFromNote(snap.Note); len(missing) > 0 {
+		note += ", PARTIAL: accounts that could not be read are left out of these figures: " + accountList(missing)
 	}
 	return note
 }

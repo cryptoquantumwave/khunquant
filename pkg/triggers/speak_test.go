@@ -262,14 +262,14 @@ func TestSpeak_DataStaleGolden(t *testing.T) {
 
 func TestSpeak_DrawdownRebaseNoticeGolden(t *testing.T) {
 	pf := worldmodel.PortfolioView{DayDate: "2026-03-10", UnpricedCount: 3}
-	c := mustDrawdown(t, PortfolioConfig{}).rebaseNotice(pf, 5, noon)
+	c := mustDrawdown(t, PortfolioConfig{}).rebaseNotice(pf, 5, 0, noon)
 	if want := "I can't judge portfolio changes reliably today: 3 assets can't be priced consistently."; c.Title != want {
 		t.Errorf("title %q, want %q", c.Title, want)
 	}
 	if want := "The valuation baseline was reset 5 times today, and drawdown alerts need a steady baseline."; c.Detail != want {
 		t.Errorf("detail %q, want %q", c.Detail, want)
 	}
-	c = mustDrawdown(t, thaiCfg()).rebaseNotice(pf, 5, noon)
+	c = mustDrawdown(t, thaiCfg()).rebaseNotice(pf, 5, 0, noon)
 	if want := "วันนี้ผมยังตัดสินการเปลี่ยนแปลงของพอร์ตได้ไม่แน่นอนครับ เพราะ 3 สินทรัพย์ตีราคาได้ไม่สม่ำเสมอ"; c.Title != want {
 		t.Errorf("thai title %q, want %q", c.Title, want)
 	}

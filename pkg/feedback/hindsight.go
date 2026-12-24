@@ -104,6 +104,9 @@ type Valuation struct {
 	Total float64
 	Quote string
 	At    time.Time
+	// Coverage names the accounts the total leaves out, "" for none. Totals are
+	// comparable only when it is the same.
+	Coverage string
 }
 
 // PortfolioSource finds the latest automatic snapshot taken in [at-within, at]. It only
@@ -489,8 +492,9 @@ func (h *Hindsight) portfolioChange(ctx context.Context, delivered time.Time, d 
 		logger.InfoCF("feedback", "Hindsight could not read the snapshots", nil)
 		return sql.NullFloat64{}
 	}
-	// The same snapshot at both ends measures nothing; totals in two quotes cannot be compared.
-	if !okA || !okB || a.At.Equal(b.At) || a.Quote != b.Quote || !finitePositive(a.Total) || !finitePositive(b.Total) {
+	// The same snapshot at both ends measures nothing; totals in two quotes, or over
+	// different accounts, cannot be compared.
+	if !okA || !okB || a.At.Equal(b.At) || a.Quote != b.Quote || a.Coverage != b.Coverage || !finitePositive(a.Total) || !finitePositive(b.Total) {
 		return sql.NullFloat64{}
 	}
 	pct, _ := percent(a.Total, b.Total)

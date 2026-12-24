@@ -331,6 +331,8 @@ func TestSweepTopicSubject_RealKeyFormatsOfAllTenKinds(t *testing.T) {
 		triggers.KindAllocationDrift:      {triggers.DriftKey("crypto", "over"), "", "", ""},
 		triggers.KindDataStale:            {triggers.StaleKey("portfolio", 1), "", "", ""},
 		triggers.KindDataStale + "/ok":    {triggers.StaleClearKey("futures", 1), "", "", ""},
+		triggers.KindDataStale + "/out":   {triggers.StaleAccountsKey(1), "", "", ""},
+		triggers.KindDataStale + "/back":  {triggers.StaleAccountsBackKey(2), "", "", ""},
 		triggers.KindLiquidationDistance:  {triggers.LiquidationKey("okx/main", "ETH/USDT:USDT", "long", "critical"), "ETH", "ETH", ""},
 		triggers.KindLiquidationDistance + "/key": {
 			triggers.LiquidationKey("okx/main", "BTC/USDT:USDT", "short", "warning"), "", "BTC", ""},

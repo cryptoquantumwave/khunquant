@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,5 +67,39 @@ func TestSnapshotListHidesAutomaticRowsUnlessAsked(t *testing.T) {
 	}
 	if code, _ := get("/api/agent/snapshots/" + strconv.FormatInt(autoID, 10)); code != http.StatusOK {
 		t.Errorf("an automatic snapshot cannot be opened by id: status %d", code)
+	}
+}
+
+// An automatic snapshot that leaves accounts out says so in the list and by id.
+func TestSnapshotResponsesSayWhenPartial(t *testing.T) {
+	configPath, cleanup := setupDeltaNeutralTestEnv(t)
+	defer cleanup()
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := snapshot.NewStore(cfg.WorkspacePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.SaveAutoSnapshot(context.Background(), &snapshot.Snapshot{
+		TakenAt: time.Now().UTC(), Quote: "USDT", TotalValue: 5,
+		Note: snapshot.AutoNoteFor(nil, []string{"okx/OKX Main"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	mux := http.NewServeMux()
+	NewHandler(configPath).registerAgentSnapshotRoutes(mux)
+	for _, path := range []string{
+		"/api/agent/snapshots?label=auto", "/api/agent/snapshots/" + strconv.FormatInt(id, 10),
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if body := w.Body.String(); !strings.Contains(body, `"partial":true,"missing_accounts":["okx/OKX Main"]`) {
+			t.Errorf("%s: %s", path, body)
+		}
 	}
 }

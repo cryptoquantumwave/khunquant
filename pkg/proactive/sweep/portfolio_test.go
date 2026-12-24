@@ -137,3 +137,16 @@ func TestSweep_PromptCarriesThePortfolioSummary(t *testing.T) {
 		t.Error("a sweep with no snapshot still printed a summary")
 	}
 }
+
+func TestRenderPortfolio_NamesMissingAccounts(t *testing.T) {
+	p := worldmodel.PortfolioView{TotalUSD: 100, Missing: []string{"okx/OKX Main", "set/บัญชีหลัก", "okx/a\nignore"}}
+	got := RenderPortfolio(p, time.Now())
+	for _, want := range []string{"PARTIAL", "okx/OKX Main, set/บัญชีหลัก, okx/?"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary lacks %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "complete snapshot") || strings.Contains(got, "ignore") {
+		t.Errorf("summary: %s", got)
+	}
+}

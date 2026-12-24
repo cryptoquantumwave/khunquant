@@ -298,6 +298,10 @@ type portfolioState struct {
 	Key               string
 	UnpricedN         int
 	UnpricedTruncated bool
+	// Missing are the accounts the values leave out; they are part of Key.
+	Missing        []string                           `json:",omitempty"`
+	MissingClasses map[string]perception.FailureClass `json:",omitempty"`
+	Read           []string                           `json:",omitempty"`
 
 	DayDate         string
 	DayStartUSD     float64
@@ -345,16 +349,24 @@ type fillState struct {
 }
 
 type sourceState struct {
-	lastEvent   time.Time
-	lastOK      time.Time // the last event that was not a failure report
-	lastErr     time.Time
-	reason      string
-	whole       bool                // degraded as a whole, not by account
-	failed      map[string]struct{} // accounts or providers that cannot be read
+	lastEvent time.Time
+	lastOK    time.Time // the last event that was not a failure report
+	lastErr   time.Time
+	reason    string
+	whole     bool // degraded as a whole, not by account
+	// failed are the accounts or providers that cannot be read, with the class of
+	// each failure ("" when none was given).
+	failed map[string]perception.FailureClass
+	// unnamed: a failure was reported only under refused names. It marks the source
+	// and no account.
+	unnamed     bool
 	consecutive int
+	// someRead: the last failure report was of a discarded collection that did
+	// read some account.
+	someRead bool
 }
 
-func (st *sourceState) degraded() bool { return st.whole || len(st.failed) > 0 }
+func (st *sourceState) degraded() bool { return st.whole || st.unnamed || len(st.failed) > 0 }
 
 type dayHint struct{ Date, Zone string }
 

@@ -45,7 +45,7 @@ const (
 )
 
 type moveState struct {
-	A map[string]moveAsset   `json:"a,omitempty"`
+	A map[string]moveAsset `json:"a,omitempty"`
 	// L is the escalate-only ledger, one entry per asset and direction ("u:BTC",
 	// "d:BTC"). A rise and a fall are different events: a tier-4 rise must not hide a
 	// tier-4 crash. An entry written before directions existed has the bare asset as its
@@ -357,7 +357,11 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 			continue
 		}
 		s.L[lk] = ledgerEntry{Tier: rank, AtMS: at.UnixMilli()}
-		out = append(out, t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now()))
+		c := t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now())
+		if len(pf.Missing) > 0 {
+			c.Detail += "\n" + leftOutText(t.cfg.isThai(), len(pf.Missing))
+		}
+		out = append(out, c)
 		stats.MoveFired.Add(1)
 	}
 	for k := range s.A {

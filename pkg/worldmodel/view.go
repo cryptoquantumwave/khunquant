@@ -1,6 +1,8 @@
 package worldmodel
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -63,7 +65,10 @@ func (v view) Portfolio() (PortfolioView, bool) {
 		Positions:          append([]PositionView(nil), p.Positions...),
 		PositionsTruncated: p.Truncated,
 		UnpricedCount:      p.UnpricedN, UnpricedTruncated: p.UnpricedTruncated,
-		DayStartUSD: p.DayStartUSD, DayStartAt: p.DayStartAt, DayDate: p.DayDate, DayStartRebased: p.DayStartRebased,
+		Missing:        append([]string(nil), p.Missing...),
+		MissingClasses: maps.Clone(p.MissingClasses),
+		Read:           append([]string(nil), p.Read...),
+		DayStartUSD:    p.DayStartUSD, DayStartAt: p.DayStartAt, DayDate: p.DayDate, DayStartRebased: p.DayStartRebased,
 		Trust: p.Trust,
 	}
 	for k, x := range p.ByClass {
@@ -207,13 +212,22 @@ func (v view) SourceState(name string) (SourceView, bool) {
 		return SourceView{}, false
 	}
 	out := SourceView{
-		Name: name, Degraded: st.degraded(), Reason: st.reason,
+		Name: name, Degraded: st.degraded(), Reason: st.reason, SomeRead: st.someRead,
 		LastEventAt: st.lastEvent, LastOKAt: st.lastOK, LastErrorAt: st.lastErr, ConsecutiveDegraded: st.consecutive,
 	}
-	for n := range st.failed {
+	for n, class := range st.failed {
 		out.Failed = append(out.Failed, n)
+		if class != "" {
+			if out.FailedClasses == nil {
+				out.FailedClasses = map[string]perception.FailureClass{}
+			}
+			out.FailedClasses[n] = class
+		}
 	}
 	sort.Strings(out.Failed)
+	if name == PortfolioSource && out.Degraded && !st.whole && !st.unnamed && v.s.pf != nil && len(v.s.pf.Missing) > 0 {
+		out.Partial = !slices.ContainsFunc(out.Failed, func(a string) bool { return !slices.Contains(v.s.pf.Missing, a) })
+	}
 	return out, true
 }
 

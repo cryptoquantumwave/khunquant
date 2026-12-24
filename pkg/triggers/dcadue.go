@@ -193,8 +193,8 @@ func (p DCADueParams) Validate() error {
 		return fmt.Errorf("plan_id must be a positive number")
 	case !validAlertToken(p.Provider, false):
 		return fmt.Errorf("provider must be 1-%d letters, digits, '_', '-', '.' or '@'", maxAlertTokenLen)
-	case !validAlertToken(p.Account, true):
-		return fmt.Errorf("account must be at most %d letters, digits, '_', '-', '.' or '@'", maxAlertTokenLen)
+	case !validAlertAccount(p.Account):
+		return errAlertAccount
 	case !validAlertSymbol(p.Symbol):
 		return fmt.Errorf("symbol must be 1-%d letters, digits or '/', ':', '_', '-', '.'", maxAlertTokenLen)
 	case p.Side != "buy" && p.Side != "sell":
@@ -651,11 +651,11 @@ func dcaLine(thai bool, where, side, amount, unit string) string {
 func dcaDueLine(thai bool, due string, lateMin int) string {
 	switch {
 	case thai && lateMin > 0:
-		return "กำหนด " + due + " (ช้า " + strconv.Itoa(lateMin) + " นาที)"
+		return "กำหนด " + due + " (ช้า " + durationText(true, time.Duration(lateMin)*time.Minute) + ")"
 	case thai:
 		return "กำหนด " + due
 	case lateMin > 0:
-		return "due " + due + " (late " + strconv.Itoa(lateMin) + " min)"
+		return "due " + due + " (late " + durationText(false, time.Duration(lateMin)*time.Minute) + ")"
 	}
 	return "due " + due
 }

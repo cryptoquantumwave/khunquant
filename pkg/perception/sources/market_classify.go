@@ -99,6 +99,10 @@ func errLabel(err error) string {
 	return s
 }
 
+// TimeframeDuration is how long one bar of a ccxt timeframe lasts, for a caller
+// that needs the pace of an OHLCV demand.
+func TimeframeDuration(tf string) (time.Duration, bool) { return timeframeDuration(tf) }
+
 // timeframeDuration parses a ccxt timeframe such as "1m", "15m", "4h", "1d", "1w"
 // ("1M" is a month, taken as 30 days). It reports false for anything else.
 func timeframeDuration(tf string) (time.Duration, bool) {

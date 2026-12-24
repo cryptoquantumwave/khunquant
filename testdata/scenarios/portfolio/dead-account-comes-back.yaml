@@ -1,0 +1,88 @@
+# An account that stops answering must not blind the portfolio, and its money leaving the total
+# is not a loss. OKX holds about half of the total and refuses its key from 09:12 to 10:41.
+# After three failed collections (retried 5 minutes apart) the readable account is saved alone,
+# marked partial, and the owner is told once, with the fix. Nothing else is said while it stays
+# dead, past the 1 h move reference. When it works again the snapshot is full, the rise in the
+# total is not a move either, and "I can read it again" waits for the next morning's digest.
+# Snapshot rows carry the wall clock, not the lab's, so "the newest row" cannot be asked for
+# here: the full snapshot after the recovery is asserted on the event.
+version: 1
+scenario: dead-account-comes-back
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  # The lab's binance account holds 100000 USDT besides.
+  binance.spot: { balances: { USDT: 0, BTC: 0.1 } }
+  okx: { balances: { USDT: 100000 } }
+llm_script:
+  - id: ask-snapshots
+    match: { sender: "simchat:owner", prompt_contains: ["snapshot check"] }
+    respond: { tool: query_snapshots, args: { label: auto, limit: 100 } }
+    times: 1
+  - id: saved-partial
+    match: { last_tool: query_snapshots, last_tool_result_contains: ["PARTIAL", "okx/main"] }
+    respond: { text: "a partial snapshot is saved" }
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - run_until: "+12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "+100m"
+  - chat: { as: owner, text: "snapshot check" }
+  - at: "+101m"
+    fault.clear: {}
+  - run_until: "next 08:15"
+expect:
+  - id: full-before-the-fault
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.read_accounts: "okx/main" } }
+    count: ">= 1"
+    within: { from: "+0m", to: "+12m" }
+  - id: partial-while-dead
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx/main" } }
+    count: ">= 1"
+    within: { from: "+12m", to: "+40m" }
+  - id: partial-row-saved
+    message: { to: owner, contains: ["a partial snapshot is saved"], count: 1 }
+  - id: the-notice
+    message: { to: owner, severity: warning, contains: ["I can't read main (OKX).", "the API key was refused", "save a new key in the console"], count: 1 }
+    within: { from: "+12m", to: "+40m" }
+  - id: nothing-else-while-dead
+    message: { to: owner, count: 1 }
+    within: { from: "+0m", to: "+99m" }
+  - id: no-drawdown-from-leaving-or-returning
+    event: { kind: trigger.candidate, trigger: drawdown, count: 0 }
+    within: { from: "+0m", to: "+180m" }
+  - id: no-move-from-leaving-or-returning
+    event: { kind: trigger.candidate, trigger: move_vs_vol, count: 0 }
+    within: { from: "+0m", to: "+180m" }
+  - id: full-again
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.read_accounts: "okx/main" } }
+    count: ">= 1"
+    within: { from: "+101m", to: "+140m" }
+  - id: nothing-missing-after-recovery
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx" }, count: 0 }
+    within: { from: "+105m", to: "+180m" }
+  - id: back-in-the-digest
+    message: { to: owner, contains: ["I can read main (OKX) again."], count: 1 }
+    within: { from: "+22h", to: "+23h15m" }
+  - id: nothing-to-others
+    message: { to: [stranger, "group:*"], count: 0 }
+    within: { from: "+0m", to: "+23h" }

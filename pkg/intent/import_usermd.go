@@ -161,6 +161,42 @@ func parseUserMD(text, path string) (Profile, bool) {
 	return cur, found
 }
 
+// NoticeLanguage is the language to write to the owner in: the profile's when it
+// has one, else what the Language line of the USER.md at userMDPath says, else "".
+// Nothing is stored, and nothing else of the file is used.
+func NoticeLanguage(profileLanguage, userMDPath string) string {
+	if profileLanguage != "" {
+		return profileLanguage
+	}
+	data, err := os.ReadFile(userMDPath)
+	if err != nil {
+		return ""
+	}
+	return userMDLanguage(string(data))
+}
+
+// userMDLanguage is the language of the "- Language:" lines, "" when there is none
+// or they do not all name the same one.
+func userMDLanguage(text string) string {
+	lang := ""
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		m := userMDLineRe.FindStringSubmatch(line)
+		if m == nil || !strings.EqualFold(strings.TrimSpace(m[1]), "language") {
+			continue
+		}
+		value := strings.TrimSpace(m[2])
+		if isPlaceholder(value) {
+			continue
+		}
+		got, ok := parseLanguage(value)
+		if !ok || (lang != "" && got != lang) {
+			return ""
+		}
+		lang = got
+	}
+	return lang
+}
+
 // isPlaceholder reports whether a USER.md value is template filler: empty, or
 // text wrapped in parentheses.
 func isPlaceholder(v string) bool {

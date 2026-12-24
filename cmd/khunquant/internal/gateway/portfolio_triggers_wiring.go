@@ -70,13 +70,13 @@ func portfolioConfig(d assemblyDeps) triggers.PortfolioConfig {
 	cfg.StaleSources = func() []triggers.StaleSource {
 		// The market source reads for any price alert or watch whether or not an account is
 		// named here, so it is listed on its own: the demands decide whether it matters.
-		// It speaks once per poll (a price alert never asks for less than
-		// PriceCrossPollInterval) and is Active only while a crypto price is demanded. It
+		// It speaks as often as the shortest demand asks (see marketExpectedEvery) and is
+		// Active only while a crypto price is demanded. It
 		// also reads equity venues; their market hours are not crypto's and the world model
 		// keeps one health record for the whole source, so only crypto demands make it
 		// Active.
 		out := []triggers.StaleSource{{
-			Name: "market", ExpectedEvery: marketExpectedEvery(d.Cfg), Market: calendar.Crypto,
+			Name: "market", ExpectedEvery: marketExpectedEvery(d.Cfg, demandsOf(d)), Market: calendar.Crypto,
 			Active: triggers.AnyCryptoMarketDemand(demandsOf(d)),
 			// The source reports a provider degraded once, after sources.HealthAfterFailures
 			// failed polls, then backs off and says nothing more until the provider
@@ -98,15 +98,44 @@ func portfolioConfig(d assemblyDeps) triggers.PortfolioConfig {
 	return cfg
 }
 
-// marketExpectedEvery is how often the market source normally speaks for a price alert: its
-// poll interval, or the interval the alerts ask for when that is longer (the source never
-// reads a series more often than either).
-func marketExpectedEvery(cfg *config.Config) time.Duration {
+// marketExpectedEvery is how often the market source normally speaks for what is
+// demanded now: the shortest, over the crypto demands (the ones that make it Active),
+// of the poll, the interval the demand asks for and, for candles, the bar (a closed
+// candle is emitted once per bar). With nothing demanded it is the price alert's pace.
+func marketExpectedEvery(cfg *config.Config, demands perception.DemandSource) time.Duration {
 	poll := time.Duration(cfg.Proactive.Perception.MarketPollSeconds) * time.Second
 	if poll <= 0 {
 		poll = sources.DefaultMarketPoll
 	}
-	return max(poll, triggers.PriceCrossPollInterval)
+	floor := max(poll, triggers.PriceCrossPollInterval)
+	if demands == nil {
+		return floor
+	}
+	var shortest time.Duration
+	for _, d := range demands.Demands() {
+		if perception.ClassifyPosition(d.Provider, "", "") != perception.ClassCrypto {
+			continue
+		}
+		every := max(floor, d.MinInterval)
+		switch d.Kind {
+		case perception.DemandTicker:
+		case perception.DemandOHLCV:
+			bar, ok := sources.TimeframeDuration(d.Timeframe)
+			if !ok {
+				continue
+			}
+			every = max(every, bar)
+		default:
+			continue
+		}
+		if shortest == 0 || every < shortest {
+			shortest = every
+		}
+	}
+	if shortest == 0 {
+		return floor
+	}
+	return shortest
 }
 
 // lateDemands is the demand source of the triggers registry, handed out before the

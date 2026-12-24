@@ -17,6 +17,10 @@ func TestDigestKindPrefixesMatchTriggers(t *testing.T) {
 		kindPrefixNews != triggers.KindNewsRelevant+":" {
 		t.Fatalf("prefixes %q %q %q", kindPrefixStale, kindPrefixExternal, kindPrefixNews)
 	}
+	if !strings.HasPrefix(triggers.StaleAccountsKey(3), kindPrefixAccountsOut) ||
+		!strings.HasPrefix(triggers.StaleAccountsBackKey(3), kindPrefixAccountsBack) {
+		t.Fatalf("account prefixes %q %q", kindPrefixAccountsOut, kindPrefixAccountsBack)
+	}
 	for key, want := range map[string]string{
 		triggers.StaleKey("portfolio", 3):      "portfolio",
 		triggers.StaleClearKey("portfolio", 3): "portfolio",

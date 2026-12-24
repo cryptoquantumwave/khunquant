@@ -225,14 +225,15 @@ func (f *fakeSettle) Settle(context.Context) error { f.calls++; return f.err }
 
 // rig is a Runner over fakes.
 type rig struct {
-	world   *fakeWorld
-	topics  *fakeTopics
-	turn    *fakeTurn
-	deliver *fakeDeliver
-	recon   *fakeRecon
-	settle  *fakeSettle
-	state   *State
-	run     *Runner
+	world     *fakeWorld
+	topics    *fakeTopics
+	turn      *fakeTurn
+	deliver   *fakeDeliver
+	recon     *fakeRecon
+	settle    *fakeSettle
+	state     *State
+	portfolio func() (worldmodel.PortfolioView, bool)
+	run       *Runner
 }
 
 func newRig(diff worldmodel.Diff) *rig {
@@ -248,7 +249,7 @@ func (r *rig) build() {
 	r.run = New(Config{
 		Reconciler: r.recon, Settler: r.settle, World: r.world, Topics: r.topics,
 		Turn: r.turn.run, Deliver: r.deliver.deliver, Now: func() time.Time { return t0.Add(time.Hour) },
-		State: r.state,
+		State: r.state, Portfolio: r.portfolio,
 	})
 }
 

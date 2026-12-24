@@ -224,6 +224,11 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 
 	rep := r.reconcile(ctx)
 	r.settle(ctx)
+	defer func() {
+		if res.Err == nil && res.Summary != "" {
+			res.Summary += r.unseen(rep)
+		}
+	}()
 	if ctx.Err() != nil {
 		return Result{Outcome: ResultInterrupted, Summary: "interrupted before the changes were read"}
 	}
@@ -345,6 +350,41 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 	r.advance(ctx, cursor, readAt)
 	r.resetFailures()
 	return Result{Outcome: ResultCompleted, Summary: summary}
+}
+
+// maxUnseenNames bounds each list of names in a summary.
+const maxUnseenNames = 8
+
+// unseen says, for the heartbeat log, what the sweep could not see: the sources that
+// failed or did not finish, and the accounts the portfolio leaves out. Names and
+// counts only; a source's error text stays in its own log line.
+func (r *Runner) unseen(rep perception.ReconcileReport) string {
+	var out strings.Builder
+	list := func(label string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		out.WriteString("; " + label + ": " + strings.Join(names[:min(len(names), maxUnseenNames)], ", "))
+		if n := len(names) - maxUnseenNames; n > 0 {
+			fmt.Fprintf(&out, " and %d more", n)
+		}
+	}
+	failed := make([]string, len(rep.Failed))
+	for i, f := range rep.Failed {
+		failed[i] = f.Source
+	}
+	list("sources failed", failed)
+	list("sources unfinished", append(append([]string(nil), rep.Unfinished...), rep.Busy...))
+	if r.cfg.Portfolio != nil {
+		if pv, ok := r.cfg.Portfolio(); ok {
+			accounts := make([]string, len(pv.Missing))
+			for i, a := range pv.Missing {
+				accounts[i] = perception.DisplayAccountKey(a)
+			}
+			list("accounts left out", accounts)
+		}
+	}
+	return out.String()
 }
 
 // reconcile asks the sources to re-read their state, within the budget.

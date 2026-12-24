@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/orderfeed"
 )
 
@@ -43,15 +44,19 @@ type PortfolioPositionPayload struct {
 
 // PortfolioPayload mirrors sources.PortfolioSnapshotPayload.
 type PortfolioPayload struct {
-	SnapshotID        int64                      `json:"snapshot_id,omitempty"`
-	TakenAt           time.Time                  `json:"taken_at"`
-	Quote             string                     `json:"quote"`
-	TotalValueUSD     float64                    `json:"total_value_usd"`
-	ByClass           map[string]float64         `json:"by_class"`
-	Positions         []PortfolioPositionPayload `json:"positions"`
-	Truncated         bool                       `json:"truncated,omitempty"`
-	Unpriced          []string                   `json:"unpriced,omitempty"`
-	UnpricedTruncated bool                       `json:"unpriced_truncated,omitempty"`
+	MissingAccounts []string `json:"missing_accounts,omitempty"`
+	ReadAccounts    []string `json:"read_accounts,omitempty"`
+	// MissingClasses and FailureClasses take only the known classes.
+	MissingClasses    map[string]perception.FailureClass `json:"missing_classes,omitempty"`
+	SnapshotID        int64                              `json:"snapshot_id,omitempty"`
+	TakenAt           time.Time                          `json:"taken_at"`
+	Quote             string                             `json:"quote"`
+	TotalValueUSD     float64                            `json:"total_value_usd"`
+	ByClass           map[string]float64                 `json:"by_class"`
+	Positions         []PortfolioPositionPayload         `json:"positions"`
+	Truncated         bool                               `json:"truncated,omitempty"`
+	Unpriced          []string                           `json:"unpriced,omitempty"`
+	UnpricedTruncated bool                               `json:"unpriced_truncated,omitempty"`
 }
 
 // FuturesPositionPayload mirrors sources.FuturesPosition.
@@ -85,14 +90,16 @@ type FuturesPayload struct {
 // sources.MarketHealth, the two payloads of a perception.source.health event.
 // Healthy is set (non-nil) only by the market source.
 type HealthPayload struct {
-	Source         string    `json:"source"`
-	State          string    `json:"state"`
-	Reason         string    `json:"reason"`
-	FailedAccounts []string  `json:"failed_accounts,omitempty"`
-	Provider       string    `json:"provider"`
-	Healthy        *bool     `json:"healthy"`
-	Failures       int       `json:"failures"`
-	At             time.Time `json:"at"`
+	Source         string                             `json:"source"`
+	State          string                             `json:"state"`
+	Reason         string                             `json:"reason"`
+	FailedAccounts []string                           `json:"failed_accounts,omitempty"`
+	SomeRead       bool                               `json:"some_read,omitempty"`
+	FailureClasses map[string]perception.FailureClass `json:"failure_classes,omitempty"`
+	Provider       string                             `json:"provider"`
+	Healthy        *bool                              `json:"healthy"`
+	Failures       int                                `json:"failures"`
+	At             time.Time                          `json:"at"`
 }
 
 // DayStartPayload mirrors sources.ClockDayStartPayload.

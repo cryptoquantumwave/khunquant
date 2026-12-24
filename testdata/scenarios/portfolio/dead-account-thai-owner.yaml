@@ -1,0 +1,43 @@
+# The same as loss-with-dead-account for an owner whose USER.md says Thai: the dead account
+# notice and the drawdown alert are both in Thai.
+version: 1
+scenario: dead-account-thai-owner
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    exchanges:
+      okx: { enabled: true, accounts: [ { name: "OKX Main" } ] }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+  workspace:
+    USER.md: |
+      # User
+      - Language: Thai
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+timeline:
+  - run_until: "+25m"
+  - market.path: { symbol: BTC/USDT, to: 86240, over: 5m, shape: linear }
+  - run_until: "+50m"
+expect:
+  - id: dead-account-named-in-thai
+    message: { to: owner, contains: ["ผมอ่านบัญชี OKX Main (OKX) ไม่ได้ครับ", "API key ใช้ไม่ได้", "ใส่ key ใหม่ในคอนโซล"], count: 1 }
+    within: { from: "+0m", to: "+25m" }
+  - id: drawdown-in-thai-says-one-account-is-left-out
+    message: { to: owner, contains: ["พอร์ตของคุณลดลง 5.9% จากต้นวันครับ", "ตัวเลขนี้ไม่รวม 1 บัญชีที่อ่านไม่ได้ครับ"], count: 1 }
+    within: { from: "+25m", to: "+50m" }
+  - id: nothing-else
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+50m" }

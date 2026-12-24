@@ -3,6 +3,7 @@ package sweep
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -467,5 +468,36 @@ func TestSweep_BudgetSkipIsNotAFailure(t *testing.T) {
 	}
 	if res := r.run.Run(context.Background(), "p"); res.Outcome != ResultCompleted || len(r.world.sets) != 1 {
 		t.Fatalf("sweep once the budget is back = %+v, moves %v", res, r.world.sets)
+	}
+}
+
+// The summary names what the sweep could not see, for the heartbeat log: names and
+// counts, never a source's error text.
+func TestSweep_SummaryNamesWhatFailed(t *testing.T) {
+	r := newRig(worldmodel.Diff{})
+	r.recon.rep = perception.ReconcileReport{
+		Failed:     []perception.SourceFailure{{Source: "portfolio", Err: "SECRET exchange text"}},
+		Unfinished: []string{"market"},
+		Busy:       []string{"dnplans"},
+	}
+	missing := []string{"okx/OKX Main"}
+	for i := range 10 {
+		missing = append(missing, "settrade/a"+strconv.Itoa(i))
+	}
+	r.portfolio = func() (worldmodel.PortfolioView, bool) {
+		return worldmodel.PortfolioView{Missing: missing}, true
+	}
+	r.build()
+	res := r.run.Run(context.Background(), "p")
+	want := "no changes; sources failed: portfolio; sources unfinished: market, dnplans; accounts left out: " +
+		"okx/OKX Main, settrade/a0, settrade/a1, settrade/a2, settrade/a3, settrade/a4, settrade/a5, settrade/a6 and 3 more"
+	if res.Summary != want {
+		t.Fatalf("summary %q\n   want %q", res.Summary, want)
+	}
+
+	// With nothing wrong the summary is as before.
+	r = newRig(worldmodel.Diff{})
+	if res = r.run.Run(context.Background(), "p"); res.Summary != "no changes" {
+		t.Fatalf("summary %q", res.Summary)
 	}
 }

@@ -19,6 +19,30 @@ import (
 type activeSince struct {
 	mu sync.Mutex
 	at map[string]time.Time
+	// every is each source's expected period at the last evaluation, and cut when it
+	// last became shorter.
+	every map[string]time.Duration
+	cut   map[string]time.Time
+}
+
+// shrunk records a source's expected period and returns when it last became
+// shorter: the zero time if it never did, or the source is not watched by demand.
+func (a *activeSince) shrunk(name string, watched bool, every time.Duration, now time.Time) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !watched {
+		delete(a.every, name)
+		delete(a.cut, name)
+		return time.Time{}
+	}
+	if a.every == nil {
+		a.every, a.cut = map[string]time.Duration{}, map[string]time.Time{}
+	}
+	if prev, ok := a.every[name]; ok && every < prev {
+		a.cut[name] = now
+	}
+	a.every[name] = every
+	return a.cut[name]
 }
 
 // note records the source's state at now and returns when it became active: the zero

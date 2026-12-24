@@ -344,3 +344,49 @@ func TestPortfolioSource_StopsPromptly(t *testing.T) {
 	waitFor(t, "first snapshot", func() bool { return len(r.out.events()) == 1 })
 	r.stop() // fails the test if it takes more than 5s
 }
+
+// An account with one failed wallet is left out whole, unpriced assets included,
+// and the total is that of the rows that stay.
+func TestPortfolioSource_LeftOutAccountIsLeftOutEntirely(t *testing.T) {
+	res := func() (*snapshot.CollectResult, error) {
+		r := completeResult()
+		r.Errors = []string{"binance/main: funding wallet: SECRET", "bitkub/1: could not price: DUST"}
+		r.WalletErrorsByAccount = map[string]string{"binance/main": "funding wallet: SECRET"}
+		r.ErrorsByAccount = map[string]string{"bitkub/1": "could not price: DUST"}
+		r.UnpricedByAccount = map[string][]string{"bitkub/1": {"DUST"}, "binance/main": {"ZZZ"}}
+		r.Errors = append(r.Errors, "binance/main: could not price: ZZZ")
+		r.ErrorsByAccount["binance/main"] = "could not price: ZZZ"
+		return r, nil
+	}
+	r := newPortfolioRig(t, res)
+	waitFor(t, "first report", func() bool { return len(r.out.events()) == 1 })
+	r.next(t, time.Hour)
+	waitFor(t, "second report", func() bool { return len(r.out.events()) == 2 })
+	r.next(t, time.Hour)
+	waitFor(t, "snapshot and report", func() bool { return len(r.out.events()) == 4 })
+
+	p, ok := r.out.events()[2].Payload.(sources.PortfolioSnapshotPayload)
+	if !ok {
+		t.Fatalf("the snapshot is not before the report: %T", r.out.events()[2].Payload)
+	}
+	if len(p.MissingAccounts) != 1 || p.MissingAccounts[0] != "binance/main" || p.TotalValueUSD != 36 {
+		t.Fatalf("payload = %+v", p)
+	}
+	for _, row := range p.Positions {
+		if row.Source == "binance" {
+			t.Fatalf("a row of the left out account: %+v", row)
+		}
+	}
+	if len(p.Unpriced) != 1 || p.Unpriced[0] != "bitkub/1:DUST" {
+		t.Fatalf("unpriced = %v", p.Unpriced)
+	}
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	note := r.store.saved[0].Note
+	if note != snapshot.AutoNote+"; missing=binance/main; unpriced=bitkub/1:DUST" || r.store.saved[0].TotalValue != 36 {
+		t.Fatalf("saved %v %q", r.store.saved[0].TotalValue, note)
+	}
+	if h := r.src.Health(); h.ConsecutiveErrors != 0 {
+		t.Fatalf("health = %+v", h)
+	}
+}

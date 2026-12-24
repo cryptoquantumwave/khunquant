@@ -129,11 +129,12 @@ type PositionView struct {
 	Qty   float64
 }
 
-// PortfolioView is the last complete portfolio snapshot. Its values exclude the
-// assets that could not be priced (UnpricedCount of them), and DayStartUSD and
-// Peak30dUSD are always on the same footing as TotalUSD: when the set of unpriced
-// assets changes, both are re-based on the newer snapshot, and DayStartRebased
-// says the day-start baseline was moved during the day for that reason.
+// PortfolioView is the last portfolio snapshot, partial when Missing is set. Its
+// values exclude the assets that could not be priced (UnpricedCount of them) and
+// the Missing accounts, and DayStartUSD and Peak30dUSD are always on the same
+// footing as TotalUSD: when either set changes, both are re-based on the newer
+// snapshot, and DayStartRebased says the day-start baseline was moved during the
+// day for that reason.
 type PortfolioView struct {
 	At         time.Time
 	SnapshotID int64
@@ -145,6 +146,14 @@ type PortfolioView struct {
 
 	UnpricedCount     int
 	UnpricedTruncated bool
+	// Missing are the accounts ("provider/account", as configured) that could not be
+	// read: nothing of theirs is in any figure here. Not safe to print as they are
+	// (perception.DisplayAccountKey).
+	Missing []string
+	// MissingClasses says why, for the accounts of Missing where that is known.
+	MissingClasses map[string]perception.FailureClass
+	// Read are the accounts the snapshot did read, as far as it says.
+	Read []string
 
 	// DayStartUSD is the total of the first complete snapshot of the owner's local
 	// day DayDate (YYYY-MM-DD), taken at DayStartAt.
@@ -219,10 +228,18 @@ type SeriesView struct {
 
 // SourceView is what the model knows about a source beyond perception.SourceHealth.
 type SourceView struct {
-	Name        string
-	Degraded    bool
-	Reason      string
-	Failed      []string // accounts or providers the source cannot read, sorted
+	Name     string
+	Degraded bool
+	Reason   string
+	Failed   []string // accounts or providers the source cannot read, sorted
+	// FailedClasses says why, for those of Failed where that is known.
+	FailedClasses map[string]perception.FailureClass
+	// Partial: the portfolio source is degraded only for accounts that its current
+	// snapshot already leaves out and names. The rest is being read.
+	Partial bool
+	// SomeRead: the last failure report was of a collection that read some account
+	// all the same.
+	SomeRead    bool
 	LastEventAt time.Time
 	// LastOKAt is when the source last spoke without reporting a failure (a read that
 	// worked, or a report that it recovered). LastEventAt also moves on a failure
@@ -263,7 +280,7 @@ type Stats struct {
 	FactsEvicted     uint64 // plans, fills, futures accounts, sources evicted at their bound
 	ChangesLogged    uint64
 	ChangesDropped   uint64 // oldest log entries dropped at the memory bound
-	SnapshotsRebased uint64 // portfolio snapshots not compared because the unpriced set changed
+	SnapshotsRebased uint64 // portfolio snapshots not compared because the unpriced or missing set changed
 
 	Checkpoints        uint64
 	CheckpointFailures uint64

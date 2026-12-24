@@ -216,7 +216,7 @@ func profileLocale(d assemblyDeps, db *sql.DB) func(ctx context.Context) approva
 		mu.Unlock()
 		if st != nil {
 			if p, err := st.Profile(ctx); err == nil {
-				if p.Language == intent.LanguageThai {
+				if noticeLanguage(d, p) == intent.LanguageThai {
 					loc.Lang = "th"
 				}
 				if p.Timezone != "" {

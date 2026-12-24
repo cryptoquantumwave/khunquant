@@ -88,15 +88,28 @@ func (t *SnapshotSummaryTool) Execute(ctx context.Context, args map[string]any) 
 	sb.WriteString(fmt.Sprintf("Period:       %s → %s\n",
 		summary.Earliest.Format("2006-01-02 15:04"), summary.Latest.Format("2006-01-02 15:04")))
 	sb.WriteString(fmt.Sprintf("Quote:        %s\n\n", summary.Quote))
+	if summary.Partial > 0 {
+		sb.WriteString(fmt.Sprintf("PARTIAL: %d of %d snapshots leave out accounts that could not be read: %s\n",
+			summary.Partial, summary.Count, strings.Join(summary.Missing, ", ")))
+		if summary.MixedCoverage {
+			sb.WriteString("The min, max, average and group figures mix snapshots that cover different accounts.\n")
+		}
+		sb.WriteString("\n")
+	}
 
 	sb.WriteString(fmt.Sprintf("Latest value: %14.2f %s\n", summary.LatestValue, summary.Quote))
 	sb.WriteString(fmt.Sprintf("Min value:    %14.2f %s\n", summary.MinValue, summary.Quote))
 	sb.WriteString(fmt.Sprintf("Max value:    %14.2f %s\n", summary.MaxValue, summary.Quote))
 	sb.WriteString(fmt.Sprintf("Avg value:    %14.2f %s\n", summary.AvgValue, summary.Quote))
-	sb.WriteString(fmt.Sprintf("Change from start:    %+.2f %s (%+.2f%%)\n",
-		summary.Change, summary.Quote, summary.ChangePct))
-	sb.WriteString(fmt.Sprintf("Change from previous: %+.2f %s (%+.2f%%)\n",
-		summary.PrevChange, summary.Quote, summary.PrevChangePct))
+	writeChange := func(label string, mixed bool, change, pct float64) {
+		if mixed {
+			sb.WriteString(label + "not comparable (the two snapshots cover different accounts)\n")
+			return
+		}
+		sb.WriteString(fmt.Sprintf("%s%+.2f %s (%+.2f%%)\n", label, change, summary.Quote, pct))
+	}
+	writeChange("Change from start:    ", summary.ChangeMixed, summary.Change, summary.ChangePct)
+	writeChange("Change from previous: ", summary.PrevMixed, summary.PrevChange, summary.PrevChangePct)
 
 	if len(summary.Groups) > 0 {
 		sb.WriteString(fmt.Sprintf("\nGrouped by %s:\n\n", f.GroupBy))

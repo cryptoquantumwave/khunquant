@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/agent"
@@ -94,7 +95,10 @@ func (v snapshotValuations) AutoValuation(ctx context.Context, at time.Time, wit
 	}
 	for _, s := range snaps { // newest first
 		if snapshot.IsAuto(s.Label, s.Note) && !s.TakenAt.After(at) {
-			return feedback.Valuation{Total: s.TotalValue, Quote: s.Quote, At: s.TakenAt}, true, nil
+			return feedback.Valuation{
+				Total: s.TotalValue, Quote: s.Quote, At: s.TakenAt,
+				Coverage: strings.Join(snapshot.MissingFromNote(s.Note), ","),
+			}, true, nil
 		}
 	}
 	return feedback.Valuation{}, false, nil

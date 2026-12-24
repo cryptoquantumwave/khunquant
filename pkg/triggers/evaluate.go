@@ -28,6 +28,8 @@ type pending struct {
 	// mode was live. It takes effect when the candidates are decided, like disable,
 	// but is no failure: the error count is left alone.
 	turnOff bool
+	// unheard is the state to keep instead when nobody was told (State.Unheard).
+	unheard json.RawMessage
 	// fires are the live candidates of the evaluation that belong to an intent (see
 	// Firing). They are reported once the evaluation is committed, never before.
 	fires []Firing
@@ -117,6 +119,9 @@ func (r *Registry) evaluateOne(ctx context.Context, e *entry, g int, v worldmode
 		p.state, p.stateDirty = st.Raw, true
 	}
 	p.turnOff = st.TurnOff && eff == 2
+	if spec.Mode == ModeLive {
+		p.unheard = st.Unheard
+	}
 	out := make([]proactive.Candidate, 0, len(cands))
 	ownerAlert := OwnerAlertSpec(spec.Kind, spec.Origin)
 	for _, c := range cands {
@@ -128,6 +133,9 @@ func (r *Registry) evaluateOne(ctx context.Context, e *entry, g int, v worldmode
 			r.c.ownerMarkCleared.Add(1)
 			r.warn("mark:"+spec.ID, "A trigger returned a candidate marked as the owner's own alert, but its spec is not one; the mark was removed",
 				map[string]any{"trigger_id": e.tid, "kind": safeLabel(spec.Kind)})
+		}
+		if c.OwnerRequested {
+			c.AskedAt = spec.CreatedAt
 		}
 		c.ID = r.newID()
 		c.TriggerID = e.tid
@@ -215,6 +223,10 @@ func (r *Registry) checkAll(kind string, cands []proactive.Candidate, st *State,
 			r.c.invalidState.Add(1)
 			return fmt.Errorf("state is not valid JSON")
 		}
+	}
+	if len(st.Unheard) > 0 && (len(st.Unheard) > MaxStateBytes || !json.Valid(st.Unheard)) {
+		r.c.invalidState.Add(1)
+		return fmt.Errorf("the state for an unheard notice is not usable")
 	}
 	return nil
 }
@@ -305,6 +317,10 @@ func (r *Registry) rollback(p *pending) {
 // is saved, and a switch-off takes effect. A trigger one of whose candidates is
 // missing from ids keeps its old state and is re-evaluated from it.
 //
+// unheard are those among ids that attention dropped or only logged and that the owner has
+// not been told of. A trigger that gave a state for that (State.Unheard) gets it, and is
+// neither switched off nor counted as a firing.
+//
 // The save is an UPDATE of the trigger's own row, after the decision, and never part
 // of attention's transaction: the two writes are ordered and keyed by candidate ID.
 // A failed save is counted and logged; the state stays adopted in memory (so the
@@ -312,7 +328,7 @@ func (r *Registry) rollback(p *pending) {
 //
 // Committed runs on the pipeline goroutine, right after the decisions, with a local
 // database write bounded by a timeout.
-func (r *Registry) Committed(ctx context.Context, ids []string) {
+func (r *Registry) Committed(ctx context.Context, ids []string, unheard ...string) {
 	pend := r.takePending()
 	if len(pend) == 0 {
 		return
@@ -322,6 +338,9 @@ func (r *Registry) Committed(ctx context.Context, ids []string) {
 			r.c.discarded.Add(1)
 			r.rollback(p)
 			continue
+		}
+		if p.unheard != nil && slices.ContainsFunc(p.ids, func(id string) bool { return slices.Contains(unheard, id) }) {
+			p.state, p.stateDirty, p.turnOff, p.fires = p.unheard, true, false, nil
 		}
 		r.apply(ctx, p)
 		r.observe(p.fires)
@@ -347,8 +366,9 @@ func (r *Registry) AutoDisabled(id string) bool {
 // OneShotFired reports whether the committed state of a one-shot spec says it has
 // already fired: a price_cross or indicator_cross whose line was crossed once
 // (state.done), or a time_at that has fired at least once. The state is the one
-// adopted when attention recorded the decision, so a true answer means the owner was
-// told, whatever became of the count in the intent ledger. It is false for a spec it
+// adopted when attention recorded the decision, and one that attention dropped unheard does
+// not count (State.Unheard), so a true answer means the owner was told or has it queued,
+// whatever became of the count in the intent ledger. It is false for a spec it
 // cannot read, for a recurring crossing and for any other kind. It reads the state
 // row when the trigger has not been evaluated since the start; it never blocks the
 // pipeline (it takes only the entry's own mutex, briefly).

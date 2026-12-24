@@ -159,7 +159,7 @@ func (t *priceCross) Evaluate(_ context.Context, v worldmodel.View, d worldmodel
 	cs := loadCross(st)
 	how := crossed{already: t.line.before(cs)}
 	fired := t.line.step(&cs, price, v.Now())
-	saveCross(st, cs, fired, t.p.Recurring)
+	saveCross(st, cs, fired, t.p.Recurring, v.Now())
 	if !fired {
 		return nil, nil
 	}

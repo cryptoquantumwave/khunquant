@@ -250,7 +250,8 @@ type facts struct {
 // own choice), dropped as a repeat (the owner was already told, or has it queued),
 // only logged in shadow, or held for the digest as Info. So the only way an owner
 // alert is dropped in live mode is that the owner already has it, or asked not to
-// hear it: TestOwnerAlert_DropsOnlyWhenOwnerHasIt.
+// hear it: TestOwnerAlert_DropsOnlyWhenOwnerHasIt. A one-shot alert is spent by the
+// former and not by the latter (Decision.Unheard).
 //
 // Rules 7b and 7c are the only place learning changes a disposition, and they can
 // only move a learnable candidate (see learnable: a Notice that is neither protective
@@ -267,6 +268,9 @@ type facts struct {
 //     its prefix equals the candidate's full DedupKey or full TriggerID. A broad
 //     "dn:" snooze must not hide a liquidation warning. The store applies this
 //     before setting facts.Muted.
+//   - For an alert the owner set, rules 3 and 3b look only at what was decided or sent
+//     since they set it (Candidate.AskedAt): set again after its notice, it is a new
+//     request.
 //   - Rule 3 also counts in-flight decisions (notify/escalate not yet marked
 //     delivered or failed, decided within the last 10 minutes), so two
 //     concurrent decisions for one situation cannot both pass. They report the

@@ -62,7 +62,7 @@ set_indicator_alert: BTC/USDT SMA period=200 (1d) below 60000 → trend break
 
 ## Notes
 - Alerts are persisted in the cron scheduler and survive agent restarts.
-- One-shot alerts (recurring=false) auto-cancel after firing.
+- One-shot alerts (recurring=false) auto-cancel once the user has been told. One that fires while the user has it muted stays on, and speaks after the mute if the condition still holds.
 - An alert the user set comes in quiet hours too, and does not count towards their daily budget of notices.
 - A recurring alert is held to its `cooldown_minutes` (default 60) and to 24 messages a day. The 24th says so, and the daily digest mentions it if the alert goes off again.
 - An alert whose condition already holds when it is set fires at once and says that it already does. Tell the user so when you set one like that.

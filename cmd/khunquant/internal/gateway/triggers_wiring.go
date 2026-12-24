@@ -116,8 +116,9 @@ func (s triggerStage) Evaluate(ctx context.Context, v engine.View, d engine.Diff
 	return s.r.Evaluate(ctx, wv, wd)
 }
 
-// Committed forwards the engine's report of the candidates attention has decided.
-func (s triggerStage) Committed(ctx context.Context, ids []string) { s.r.Committed(ctx, ids) }
+// Committed forwards the engine's report of the candidates attention has decided, and of those
+// the owner hears nothing of.
+func (s triggerStage) Committed(ctx context.Context, ids, unheard []string) { s.r.Committed(ctx, ids, unheard...) }
 
 var (
 	_ engine.Evaluator = triggerStage{}

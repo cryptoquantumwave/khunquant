@@ -104,13 +104,15 @@ type Dispatcher interface {
 // triggers' state this way). After the candidates of an event have been through
 // Attention, the engine calls Committed with the IDs of those whose Decide returned
 // without an error or a panic. A candidate missing from ids was not decided, and the
-// evaluator must behave as if it had never produced it. Committed is called for
+// evaluator must behave as if it had never produced it. unheard are those among ids whose
+// decision leaves the owner knowing nothing (attention.Decision.Unheard), so that an
+// evaluator does not take a dropped notice for a delivered one. Committed is called for
 // every event whose Evaluate succeeded, with an empty ids when nothing was decided
 // (also when there is no Attention stage: nothing records a decision then), so that
 // an evaluation that returned no candidate can still settle. It is not called when
 // Evaluate failed. It runs on the pipeline goroutine and must be quick and local.
 type Committer interface {
-	Committed(ctx context.Context, ids []string)
+	Committed(ctx context.Context, ids, unheard []string)
 }
 
 // Housekeeper is optionally implemented by a stage that wants a call every
@@ -448,7 +450,7 @@ func (e *Engine) process(ctx context.Context, ev events.Event) {
 	// event whose source did not say counts as untrusted.
 	evTrust := ev.TrustLevel()
 	var decisions []attention.Decision
-	var decided []string
+	var decided, unheard []string
 	for _, c := range cands {
 		c.Trust = proactive.MinTrust(c.Trust, evTrust)
 		e.c.candidates.Add(1)
@@ -466,12 +468,15 @@ func (e *Engine) process(ctx context.Context, ev events.Event) {
 		decisions = append(decisions, d)
 		if c.ID != "" {
 			decided = append(decided, c.ID)
+			if d.Unheard() {
+				unheard = append(unheard, c.ID)
+			}
 		}
 	}
 	if cm, ok := e.ev.(Committer); ok {
 		// Before the hand-over: the decisions are recorded, whatever becomes of the
 		// delivery.
-		e.stage("evaluator", func() { cm.Committed(ctx, decided) })
+		e.stage("evaluator", func() { cm.Committed(ctx, decided, unheard) })
 	}
 	if len(decisions) == 0 || e.disp == nil {
 		return

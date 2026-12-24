@@ -33,7 +33,7 @@ type trigStage struct{ r *triggers.Registry }
 func (t trigStage) Evaluate(ctx context.Context, v View, d Diff) ([]proactive.Candidate, error) {
 	return t.r.Evaluate(ctx, v.(worldmodel.View), d.(worldmodel.Diff))
 }
-func (t trigStage) Committed(ctx context.Context, ids []string) { t.r.Committed(ctx, ids) }
+func (t trigStage) Committed(ctx context.Context, ids, unheard []string) { t.r.Committed(ctx, ids, unheard...) }
 
 const (
 	secretMessage = "SECRET-BACKUP-MESSAGE-7731"

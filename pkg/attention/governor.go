@@ -80,6 +80,18 @@ type Decision struct {
 	At       time.Time
 }
 
+// Unheard reports whether the decision leaves the owner knowing nothing: it was dropped or
+// only logged, and not because they have been told of it or have it queued.
+func (d Decision) Unheard() bool {
+	switch d.Disposition {
+	case proactive.DispLog:
+		return true
+	case proactive.DispDrop:
+		return d.Reason != ReasonDedupSame && d.Reason != ReasonDedupQueued
+	}
+	return false
+}
+
 // Delivery is the outcome of an attempt to put a Decision in front of the
 // owner. It is local to this package so attention need not import pkg/notify.
 type Delivery struct {
@@ -362,22 +374,27 @@ func (g *Governor) gather(ctx context.Context, tx *sql.Tx, c proactive.Candidate
 
 	window := g.dedupWindow(c)
 	leaseStart := now.Add(-pendingLease).UnixMilli()
+	windowStart := now.Add(-window).UnixMilli()
+	asked := int64(0) // what the owner heard before they set the alert is no answer to it
+	if c.OwnerRequested && !c.AskedAt.IsZero() {
+		asked = c.AskedAt.UnixMilli()
+	}
 	st, err := readState(ctx, tx, c.DedupKey)
 	if err != nil {
 		return nil, err
 	}
-	if st.exists && st.lastSeverity >= c.Severity && nowMs-st.lastSentMs < window.Milliseconds() {
+	if st.exists && st.lastSeverity >= c.Severity && st.lastSentMs > windowStart && st.lastSentMs >= asked {
 		f.DedupHit = true
 	}
 	// A protective Critical is not held back by an in-flight decision: if its
 	// caller crashed before reporting, the lease would silence the one alert that
 	// must not wait. A duplicate liquidation warning costs less than a missed one.
 	if !f.DedupHit && !isProtectiveCritical(c) {
-		if f.DedupHit, err = inFlight(ctx, tx, c.DedupKey, c.Severity, leaseStart); err != nil {
+		if f.DedupHit, err = inFlight(ctx, tx, c.DedupKey, c.Severity, max(leaseStart, asked-1)); err != nil {
 			return nil, err
 		}
 	}
-	if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, now.Add(-window).UnixMilli()); err != nil {
+	if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, max(windowStart, asked-1)); err != nil {
 		return nil, err
 	}
 	if f.SendsToday, f.JoinsPending, err = sendsToday(ctx, tx, pf.dayStartMs, pf.dayEndMs, leaseStart, g.groupWindow().Milliseconds(), nowMs); err != nil {

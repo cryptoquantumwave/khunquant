@@ -279,7 +279,7 @@ func (t *indicatorCross) Evaluate(_ context.Context, v worldmodel.View, d worldm
 
 	cs := loadCross(st)
 	hit := t.judge(&cs, c, latest, v.Now())
-	saveCross(st, cs, hit != nil, t.p.Recurring)
+	saveCross(st, cs, hit != nil, t.p.Recurring, v.Now())
 	switch {
 	case hit == nil:
 		return nil, nil

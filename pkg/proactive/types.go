@@ -380,6 +380,9 @@ type Candidate struct {
 	// no model decision can set it, and the trigger registry clears it from any
 	// candidate whose spec is not one of those alerts (see triggers.OwnerAlertSpec).
 	OwnerRequested bool
+	// AskedAt is when the owner set the alert, with OwnerRequested. A notice from before it
+	// is no answer to the alert, so attention does not take the firing for a repeat of one.
+	AskedAt time.Time `json:"AskedAt,omitzero"`
 	// ForcedSkills are skills the turn that composes this candidate's message
 	// should carry in full (names only, a handful at most; the consumer caps the
 	// list and the length of each name). Empty for most triggers.

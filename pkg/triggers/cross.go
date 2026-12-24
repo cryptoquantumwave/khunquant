@@ -51,6 +51,11 @@ const (
 	maxCooldownMin        = 7 * 24 * 60
 	maxAlertTokenLen      = 64
 	maxAlertPeriod        = 499
+
+	// unheardRetry is how long a one-shot alert that fired and was not heard (muted, say)
+	// waits before it fires again on a value still over the line. Each try is a decision
+	// on record, and a mute can last for days.
+	unheardRetry = 10 * time.Minute
 )
 
 // CrossConfig is what the crossing kinds are given by the gateway.
@@ -112,12 +117,17 @@ func (c CrossConfig) withStats() CrossConfig {
 // the target side again when the cooldown ends fires then, once. A threshold or
 // direction edit changes the spec's parameters, so the registry clears the state
 // and the next fresh observation is a first one.
+//
+// A one-shot alert whose notice the owner never got (State.Unheard) stays armed on the target
+// side. It fires again when unheardRetry has passed, and says "already"; or, once the value
+// has been back on the far side, at the next crossing.
 type crossState struct {
 	Side        string `json:"side,omitempty"` // "above" | "below"; empty is unknown
 	Armed       bool   `json:"armed,omitempty"`
 	LastFiredMS int64  `json:"last_fired_ms,omitempty"`
 	Retreated   bool   `json:"retreated,omitempty"`
 	Done        bool   `json:"done,omitempty"`
+	WaitMS      int64  `json:"wait_ms,omitempty"` // unheard: no fire before this while on the target side
 }
 
 // line is the geometry of one crossing.
@@ -170,6 +180,10 @@ func (l line) step(st *crossState, v float64, now time.Time) (fire bool) {
 	}
 	first := st.Side == ""
 	st.Side = side
+	if target && now.UnixMilli() < st.WaitMS {
+		return false
+	}
+	st.WaitMS = 0
 	switch {
 	case first && target:
 		fire = l.fireIfAlready
@@ -210,9 +224,9 @@ func loadCross(st *State) crossState {
 	return cs
 }
 
-// save stores cs into st when it differs from what st holds, and asks to be
-// switched off when a one-shot alert is done.
-func saveCross(st *State, cs crossState, fired, recurring bool) {
+// save stores cs into st when it differs from what st holds. A one-shot alert that has
+// fired asks to be switched off, or, if nobody hears of it, to go on as if armed.
+func saveCross(st *State, cs crossState, fired, recurring bool, now time.Time) {
 	raw, err := json.Marshal(cs)
 	if err != nil {
 		return
@@ -222,6 +236,7 @@ func saveCross(st *State, cs crossState, fired, recurring bool) {
 	}
 	if fired && !recurring {
 		st.TurnOff = true
+		st.Unheard, _ = json.Marshal(crossState{Side: cs.Side, Armed: true, WaitMS: now.Add(unheardRetry).UnixMilli()})
 	}
 }
 

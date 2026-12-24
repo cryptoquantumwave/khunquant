@@ -114,7 +114,26 @@ type AttentionConfig struct {
 	// first message and is not repeated on every tick either. 0 keeps each candidate's
 	// own window.
 	CriticalRepeatMinutes int `json:"critical_repeat_minutes" env:"KHUNQUANT_PROACTIVE_ATTENTION_CRITICAL_REPEAT_MINUTES"`
+	// Voice says who words the messages attention delivers now: AttentionVoiceAgent (the
+	// default, also when the field is absent or empty) has the agent write each one in the
+	// character of SOUL.md, with one line of facts per item under its words, for about
+	// VoiceTokensPerNotice tokens a message; AttentionVoiceTemplate sends the message the
+	// code wrote and calls no model. Either way a protective Critical and the digest are
+	// written by code, and the agent's words fall back to the template whenever the model
+	// cannot be asked in time (cognition off, its budget spent, a failure, a refused text).
+	Voice string `json:"voice" env:"KHUNQUANT_PROACTIVE_ATTENTION_VOICE"` // agent | template
 }
+
+// Values of proactive.attention.voice.
+const (
+	AttentionVoiceAgent    = "agent"
+	AttentionVoiceTemplate = "template"
+)
+
+// VoiceTokensPerNotice is about what one message in the agent's voice costs: one model call
+// that carries SOUL.md, USER.md, the task and the facts, on the default workspace. A test in
+// pkg/agent holds it to the measured size of that call.
+const VoiceTokensPerNotice = 2000
 
 // MaxCriticalRepeatMinutes is the longest protective repeat interval accepted: a
 // day. A longer one would silence a persisting liquidation warning for as long as a
@@ -273,6 +292,7 @@ func defaultProactiveConfig() ProactiveConfig {
 			Digest:             true,
 
 			CriticalRepeatMinutes: 30,
+			Voice:                 AttentionVoiceAgent,
 		},
 		Perception: PerceptionConfig{
 			Enabled:             false,
@@ -321,6 +341,7 @@ func heartbeatTierOrDefault(raw string) proactive.ModelTier {
 var (
 	heartbeatModes = []string{HeartbeatModeLegacy, HeartbeatModeGoverned, HeartbeatModeSweep}
 	heartbeatTiers = []string{string(proactive.ModelTierPrimary), string(proactive.ModelTierLight)}
+	voices         = []string{AttentionVoiceAgent, AttentionVoiceTemplate}
 	tieredModes    = []string{ProactiveModeOff, ProactiveModeShadow, ProactiveModeLive}
 )
 
@@ -390,6 +411,7 @@ func ValidateProactive(c ProactiveConfig) error {
 	checkMode("proactive.heartbeat.mode", c.Heartbeat.Mode, heartbeatModes)
 	checkMode("proactive.heartbeat.model", c.Heartbeat.Model, heartbeatTiers)
 	checkMode("proactive.attention.mode", c.Attention.Mode, tieredModes)
+	checkMode("proactive.attention.voice", c.Attention.Voice, voices)
 	checkMode("proactive.triggers.mode", c.Triggers.Mode, tieredModes)
 	checkMode("proactive.policy.mode", c.Policy.Mode, tieredModes)
 
@@ -539,6 +561,9 @@ type EffectiveModes struct {
 	TriggersMode  string // off | shadow | live
 	PolicyMode    string // off | shadow | live
 
+	// AttentionVoice is who words the messages delivered now: agent | template.
+	AttentionVoice string
+
 	// HeartbeatModel is the tier a governed heartbeat's turn runs on. An empty or
 	// unknown value is primary, never light.
 	HeartbeatModel proactive.ModelTier
@@ -631,6 +656,7 @@ func (c ProactiveConfig) Effective() EffectiveModes {
 	e.HeartbeatModel = heartbeatTierOrDefault(c.Heartbeat.Model)
 	e.HeartbeatTools, _ = cleanToolNames(c.Heartbeat.Tools)
 	e.AttentionMode, _ = modeOrDefault(c.Attention.Mode, ProactiveModeShadow, tieredModes...)
+	e.AttentionVoice, _ = modeOrDefault(c.Attention.Voice, AttentionVoiceAgent, voices...)
 	e.TriggersMode, _ = modeOrDefault(c.Triggers.Mode, ProactiveModeOff, tieredModes...)
 	e.PolicyMode, _ = modeOrDefault(c.Policy.Mode, ProactiveModeOff, tieredModes...)
 

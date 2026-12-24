@@ -37,6 +37,11 @@ const (
 	// to the digest instead.
 	ReasonDeferred = "deferred_to_digest"
 
+	// ReasonEndedBeforeDigest closes a digest item that was not told: the digest
+	// held nothing but outages that the owner was never told of and that had ended,
+	// and their recoveries.
+	ReasonEndedBeforeDigest = "ended_before_digest"
+
 	// ReasonInhibitedPrefix starts the reason of an inhibited candidate; the
 	// dedup key of the inhibitor follows it ("inhibited_by:dn:12:margin").
 	ReasonInhibitedPrefix = "inhibited_by:"

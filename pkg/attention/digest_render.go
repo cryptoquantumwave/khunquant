@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,9 +29,12 @@ import (
 // quote of anything that was delivered on its own.
 
 const (
-	kindPrefixStale    = "data_stale:"
-	kindPrefixExternal = "external:"
-	kindPrefixNews     = "news_relevant:"
+	kindPrefixStale = "data_stale:"
+	// The notices about single accounts; see pkg/triggers/keys.go.
+	kindPrefixAccountsOut  = "data_stale:accounts:out"
+	kindPrefixAccountsBack = "data_stale:accounts:back"
+	kindPrefixExternal     = "external:"
+	kindPrefixNews         = "news_relevant:"
 
 	maxMergedOutages = 3
 )
@@ -72,9 +76,12 @@ type staleEvent struct {
 	at         time.Time
 	bad        bool
 	unreadable bool
+	// back and still are the sentences a recovery carries about single accounts:
+	// those that returned with the source, and those it still cannot read.
+	back, still string
 }
 
-func renderOthers(items []Decision, thai bool) string {
+func renderOthers(items []Decision, thai bool, now time.Time) string {
 	n := len(items)
 	if n == 0 {
 		return ""
@@ -97,7 +104,7 @@ func renderOthers(items []Decision, thai bool) string {
 			l.decisions++
 			continue
 		}
-		group, heading, text := ordinaryLine(d, thai)
+		group, heading, text := ordinaryLine(d, thai, now)
 		key := group + "\x00" + text
 		if l := byText[key]; l != nil {
 			l.decisions++
@@ -109,7 +116,7 @@ func renderOthers(items []Decision, thai bool) string {
 	}
 	for _, l := range lines {
 		if l.stale != nil {
-			l.text = staleText(l.stale, thai)
+			l.text = staleText(l.stale, thai, now)
 		} else if l.decisions > 1 {
 			l.text += " (×" + strconv.Itoa(l.decisions) + ")"
 		}
@@ -127,6 +134,12 @@ func renderOthers(items []Decision, thai bool) string {
 			headings[l.group] = l.heading
 		}
 		byGroup[l.group] = append(byGroup[l.group], "• "+l.text)
+		if l.stale != nil {
+			// Part of the source's line, not items of their own.
+			for _, extra := range staleExtras(l.stale) {
+				byGroup[l.group] = append(byGroup[l.group], "• "+extra)
+			}
+		}
 	}
 
 	var b strings.Builder
@@ -146,9 +159,24 @@ func renderOthers(items []Decision, thai bool) string {
 }
 
 // ordinaryLine is the group, heading and text of an item that is not merged.
-func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
+func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text string) {
 	c := d.Candidate
 	switch {
+	// Single accounts that cannot be read, or can again. They go under the data
+	// sources, but are not merged into a source's outage.
+	case strings.HasPrefix(c.DedupKey, kindPrefixAccountsOut):
+		at := c.At
+		if at.IsZero() {
+			at = d.At
+		}
+		since := ", since "
+		if thai {
+			since = " ตั้งแต่ "
+		}
+		text = strings.TrimSuffix(titleLine(c), ".") + since + dayStamp(at.In(d.At.Location()), now, thai)
+		return "\x00stale", staleHeading(thai), text + heldNote(d.Reason, thai)
+	case strings.HasPrefix(c.DedupKey, kindPrefixAccountsBack):
+		return "\x00stale", staleHeading(thai), titleLine(c) + heldNote(d.Reason, thai)
 	case strings.HasPrefix(c.DedupKey, kindPrefixExternal):
 		// The name is the candidate's Subject (the validated name of the request). An item
 		// queued by an older build has the name as its Title and no Subject.
@@ -266,6 +294,11 @@ func staleItem(d Decision) (name string, ev staleEvent, ok bool) {
 	}
 	reason, _ := d.Candidate.Evidence["reason"].(string)
 	ev.unreadable = ev.bad && reason == "unreadable"
+	if !ev.bad {
+		back, _ := d.Candidate.Evidence["back_line"].(string)
+		still, _ := d.Candidate.Evidence["still_line"].(string)
+		ev.back, ev.still = oneLine(back, maxDigestLineRune), oneLine(still, maxDigestLineRune)
+	}
 	ev.at = d.Candidate.At
 	if ev.at.IsZero() {
 		ev.at = d.At
@@ -324,6 +357,24 @@ func sourceLabel(name string, thai bool) string {
 	return "Data source " + name
 }
 
+// staleExtras is what a source's recoveries say about single accounts: every one
+// that returned, and what is still unreadable if the source's last news is a
+// recovery.
+func staleExtras(a *staleAcc) []string {
+	ev := append([]staleEvent(nil), a.events...)
+	sort.SliceStable(ev, func(i, j int) bool { return ev[i].at.Before(ev[j].at) })
+	var out []string
+	for _, e := range ev {
+		if e.back != "" && !slices.Contains(out, e.back) {
+			out = append(out, e.back)
+		}
+	}
+	if n := len(ev); n > 0 && ev[n-1].still != "" {
+		out = append(out, ev[n-1].still)
+	}
+	return out
+}
+
 // staleSegment is one stretch of a source's history in the digest.
 type staleSegment struct {
 	from, to   time.Time // to is zero while the source is still down
@@ -333,7 +384,7 @@ type staleSegment struct {
 
 // staleText is the one line of a data source: its outages as stretches with local times
 // and the state it ended in. The events are in rank order; they are put in time order here.
-func staleText(a *staleAcc, thai bool) string {
+func staleText(a *staleAcc, thai bool, now time.Time) string {
 	ev := append([]staleEvent(nil), a.events...)
 	sort.SliceStable(ev, func(i, j int) bool { return ev[i].at.Before(ev[j].at) })
 
@@ -363,7 +414,7 @@ func staleText(a *staleAcc, thai bool) string {
 	}
 	parts := make([]string, 0, len(segs))
 	for _, s := range segs {
-		parts = append(parts, segmentText(s, thai))
+		parts = append(parts, segmentText(s, thai, now))
 	}
 	out := sourceLabel(a.name, thai) + ": " + strings.Join(parts, "; ")
 	if more > 0 {
@@ -376,14 +427,35 @@ func staleText(a *staleAcc, thai bool) string {
 	return out
 }
 
-func segmentText(s staleSegment, thai bool) string {
+// dayStamp is the hour of t, with its date before it when that is not the date of
+// now (or when now is zero, never).
+func dayStamp(t, now time.Time, thai bool) string {
+	if now.IsZero() || t.Format("2006-01-02") == now.In(t.Location()).Format("2006-01-02") {
+		return t.Format("15:04")
+	}
+	return dateStamp(t, thai)
+}
+
+var thaiMonths = [...]string{
+	"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
+}
+
+// dateStamp is t with its date: "23 Dec 04:59", "23 ธ.ค. 04:59".
+func dateStamp(t time.Time, thai bool) string {
+	if thai {
+		return strconv.Itoa(t.Day()) + " " + thaiMonths[t.Month()-1] + " " + t.Format("15:04")
+	}
+	return t.Format("2 Jan 15:04")
+}
+
+func segmentText(s staleSegment, thai bool, now time.Time) string {
 	const dash = "–"
 	clock := func(t time.Time) string { return t.Format("15:04") }
 	switch {
 	case s.backOnly && thai:
-		return "กลับมาปกติตอน " + clock(s.from)
+		return "กลับมาปกติตอน " + dayStamp(s.from, now, thai)
 	case s.backOnly:
-		return "back to normal at " + clock(s.from)
+		return "back to normal at " + dayStamp(s.from, now, thai)
 	}
 	state := "paused"
 	if thai {
@@ -395,9 +467,9 @@ func segmentText(s staleSegment, thai bool) string {
 			state = "อ่านไม่ได้"
 		}
 	}
-	from := clock(s.from)
+	from := dayStamp(s.from, now, thai)
 	if !s.to.IsZero() && s.to.Format("2006-01-02") != s.from.Format("2006-01-02") {
-		from = s.from.Format("2 Jan ") + from
+		from = dateStamp(s.from, thai)
 	}
 	switch {
 	case s.to.IsZero() && thai:

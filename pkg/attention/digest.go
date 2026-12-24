@@ -35,6 +35,11 @@ import (
 // the active hours. An item queued after a day's digest waits for the next one.
 // An empty queue sends nothing and still marks the day done.
 //
+// Neither does a queue that holds only outages nobody was told of that have ended
+// since, and their recoveries (see digest_ended.go). Those items are closed as
+// dropped, not as delivered, and the day is marked done. The recovery of an outage
+// the owner was told of is sent.
+//
 // A digest handed out is not handed out again for digestRetry, whether or not
 // its send succeeded: that is both the retry spacing after a failed send and
 // the lease that keeps two callers from sending it twice. The time of the last
@@ -64,6 +69,9 @@ type Digest struct {
 	// (headings, merged lines, the title) are Thai then. It is the language the triggers
 	// are given, so a digest does not mix the two.
 	Thai bool
+	// Now is when the digest was made, in the owner's zone: a time on another day
+	// is written with its date.
+	Now time.Time
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It
@@ -117,6 +125,19 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		}
 		return nil, commit(tx)
 	}
+	over, err := onlyEnded(ctx, tx, items)
+	if err != nil {
+		return nil, err
+	}
+	if over {
+		if err := closeEnded(ctx, tx, items, now); err != nil {
+			return nil, err
+		}
+		if err := setMeta(ctx, tx, metaDigestDay, day); err != nil {
+			return nil, err
+		}
+		return nil, commit(tx)
+	}
 	if err := setMeta(ctx, tx, metaDigestAttempt, strconv.FormatInt(now.UnixMilli(), 10)); err != nil {
 		return nil, err
 	}
@@ -128,7 +149,7 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	for i := range items {
 		items[i].At = items[i].At.In(loc)
 	}
-	return &Digest{Day: day, Items: items, Thai: prof.Language == intent.LanguageThai}, nil
+	return &Digest{Day: day, Items: items, Thai: prof.Language == intent.LanguageThai, Now: now.In(loc)}, nil
 }
 
 // CompleteDigest reports how sending dg went. With Delivered=true every item is
@@ -362,6 +383,12 @@ func RenderDigest(items []Decision) (title, body string) {
 // in the chat and is not kept in the session a model reads (SessionWithheld stands in
 // for it), so that a fact nobody approved is in no prompt.
 func renderDigest(items []Decision, thai bool) (title, body, sessionBody string) {
+	return renderDigestAt(items, thai, time.Time{})
+}
+
+// renderDigestAt is renderDigest for a digest made at now; with a zero now no time
+// is taken to be old.
+func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, sessionBody string) {
 	n := len(items)
 	if n == 0 {
 		return "", "", ""
@@ -377,7 +404,7 @@ func renderDigest(items []Decision, thai bool) (title, body, sessionBody string)
 			others = append(others, d)
 		}
 	}
-	body = renderOthers(others, thai)
+	body = renderOthers(others, thai, now)
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary
 		// items and never the end of a fact or a change the owner is about to approve.

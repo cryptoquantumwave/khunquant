@@ -125,7 +125,7 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 		return nil, nil
 	}
 	acfg := d.Cfg.Proactive.Attention
-	gov, err := attention.New(db, profiles, acfg, eff.AttentionMode, d.nowFn())
+	gov, err := attention.New(db, noticeProfiles{d: d, store: profiles}, acfg, eff.AttentionMode, d.nowFn())
 	if err != nil {
 		logger.ErrorCF("attention", "Attention disabled: cannot build the governor",
 			map[string]any{"error": err.Error()})

@@ -193,6 +193,7 @@ func (t *dnHealth) candidate(code string, h planhealth.Health, trust proactive.T
 		Subject:     t.subject(plan),
 		Title:       dnTitle(thai, plan, t.p.Symbol, code, h),
 		Detail:      dnDetail(thai, h, code),
+		Facts:       factsLine(say(thai, "delta-neutral plan ", "แผน delta-neutral ")+plan, t.p.Symbol, dnFinding(thai, code)),
 		Quote:       CleanAlertMessage(t.p.Name),
 		Evidence:    t.evidence(plan, code, h),
 		Trust:       trust,

@@ -321,6 +321,9 @@ const (
 	MaxQuoteLines = 6
 )
 
+// MaxFactsRunes bounds Candidate.Facts.
+const MaxFactsRunes = 200
+
 // Candidate is "something might deserve attention", produced by triggers (or,
 // in Phase 1, by a heartbeat turn's respond_proactive call).
 type Candidate struct {
@@ -336,6 +339,15 @@ type Candidate struct {
 	// Attention puts it under the title (see attention.renderGroup); the trigger
 	// registry refuses more than MaxDetailRunes characters or MaxDetailLines lines.
 	Detail string
+	// Facts is the candidate as one compact line of figures ("SUI/THB · RSI(14) 15m 70.38 ·
+	// line 70 · Bitkub"). It stands in place of the Title when the message opens in the
+	// agent's own words, and it is given to the model that writes them. So it is built by
+	// code from numbers, closed words and validated names only, never from text of outside.
+	// The Detail follows it, unless FactsWhole says that the line covers the Detail too.
+	// Empty means the Title is shown under the agent's words. At most MaxFactsRunes
+	// characters.
+	Facts      string
+	FactsWhole bool
 	// Quote is text that did not originate in this process (an external trigger's
 	// message, the note of an alert), already cleaned by the trigger to plain lines.
 	// It is shown to the owner under Detail as quoted lines; it is NEVER written into

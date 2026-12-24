@@ -253,6 +253,7 @@ func (t *dataStale) accountsOutCandidate(
 		DedupKey: StaleAccountsKey(n),
 		Severity: proactive.SeverityWarning, Salience: 0.6, Subject: "source:" + worldmodel.PortfolioSource,
 		Title: clipTitle(title), Detail: strings.Join(append(lines, footer), "\n"),
+		Facts:    factsLine(say(thai, "Accounts I can't read: ", "บัญชีที่อ่านไม่ได้: ") + count),
 		Evidence: map[string]any{"source": worldmodel.PortfolioSource, "accounts_out": accounts},
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleWindow, At: at,
 	}
@@ -283,6 +284,7 @@ func (t *dataStale) accountsBackCandidate(accounts []string, n int, at time.Time
 		DedupKey: StaleAccountsBackKey(n),
 		Severity: proactive.SeverityInfo, Salience: 0.2, Subject: "source:" + worldmodel.PortfolioSource,
 		Title: clipTitle(title), Detail: detail,
+		Facts:    factsLine(say(t.cfg.isThai(), "Readable again: ", "กลับมาอ่านได้: ") + accountNames(t.cfg.isThai(), accounts, maxTitleAccounts)),
 		Evidence: map[string]any{"source": worldmodel.PortfolioSource, "accounts_back": accounts},
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleRecoveredWindow, At: at,
 	}

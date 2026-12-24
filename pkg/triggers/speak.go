@@ -14,7 +14,8 @@ import (
 // writes or restates one. The text is meant to read as the assistant talking to the owner:
 // whole sentences, numbers as a person writes them (thousands separators, decimals that
 // suit the size, the currency once), and no internal vocabulary (no tier, no "line 10.0%",
-// no "·" chains). A tier may choose a word ("a sharp drop" against "a drop"); it is never
+// no "·" chains: those are for the facts line under the agent's own words, see factsLine).
+// A tier may choose a word ("a sharp drop" against "a drop"); it is never
 // shown as a number.
 //
 // Thai sentences end with the polite particle ครับ, as the assistant does in chat.

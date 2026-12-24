@@ -180,6 +180,9 @@ func (t *allocDrift) candidate(class string, weight, target, gap float64, pf wor
 		DedupKey: DriftKey(label, dir),
 		Severity: proactive.SeverityInfo, Salience: clamp01(math.Abs(gap) / 50), Subject: "portfolio",
 		Title: title, Detail: detail,
+		Facts: factsLine(label, pctText(weight)+say(thai, " of your portfolio", " ของพอร์ต"), say(thai, "target ", "เป้า ")+pctText(target),
+			fmtMoney(pf.ByClass[class])+say(thai, " of ", " จาก ")+moneyUSD(pf.TotalUSD)),
+		FactsWhole: pf.UnpricedCount == 0,
 		Evidence: map[string]any{
 			"class": class, "weight_pct": weight, "target_pct": target, "gap_pp": gap, "total_usd": pf.TotalUSD,
 			"class_usd": pf.ByClass[class], "unpriced_count": pf.UnpricedCount,

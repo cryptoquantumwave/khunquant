@@ -417,6 +417,14 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 		"Alerts that rely on it aren't being checked until it's back.",
 		"การแจ้งเตือนที่ใช้ข้อมูลนี้จะยังไม่ถูกตรวจจนกว่าจะกลับมาครับ"))
 	detail := strings.Join(lines, "\n")
+	state := say(thai, "nothing for ", "เงียบไป ") + silentFor
+	switch {
+	case unreadable && justNow:
+		state = say(thai, "can't be read", "อ่านไม่ได้")
+	case unreadable:
+		state = say(thai, "can't be read, ", "อ่านไม่ได้ ") + state
+	}
+	facts := factsLine(who, state, say(thai, "normally every ", "ปกติทุก ")+every)
 	ev := map[string]any{
 		"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
 		"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
@@ -433,7 +441,7 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 	return proactive.Candidate{
 		DedupKey: StaleKey(src.Name, n),
 		Severity: proactive.SeverityWarning, Salience: 0.6, Subject: "source:" + cleanKeyToken(src.Name),
-		Title: title, Detail: detail,
+		Title: title, Detail: detail, Facts: facts,
 		Evidence: ev,
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleWindow, At: at,
 	}
@@ -520,6 +528,7 @@ func (t *dataStale) recoveredCandidate(src StaleSource, n int, at time.Time) pro
 		DedupKey: StaleClearKey(src.Name, n),
 		Severity: proactive.SeverityInfo, Salience: 0.2, Subject: "source:" + cleanKeyToken(src.Name),
 		Title:    title,
+		Facts:    factsLine(sourceNoun(thai, src.Name), say(thai, "back", "กลับมาแล้ว")),
 		Evidence: map[string]any{"source": src.Name, "outage": n},
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleRecoveredWindow, At: at,
 	}

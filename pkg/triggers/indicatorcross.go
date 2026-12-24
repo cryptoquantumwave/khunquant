@@ -301,6 +301,19 @@ func (t *indicatorCross) shown(value float64) (threshold, now string) {
 	return threshold, now
 }
 
+// facts is the alert as one compact line: the pair, the indicator and its value now, the
+// level, and, for an older crossing, when it crossed.
+func (t *indicatorCross) facts(thai bool, value float64, when string) string {
+	thr, now := t.shown(value)
+	if t.p.Indicator == IndRSI {
+		now = fmtFixed(value, 2) // the scale is 0 to 100
+	}
+	if when != "" {
+		when = say(thai, "crossed ", "ข้ามเมื่อ ") + when
+	}
+	return factsLine(t.p.Symbol, t.p.label()+" "+now, lineText(thai, thr), when, providerName(t.p.Provider))
+}
+
 // candidate is what the alert says when it fires on the newest bar. value is the
 // indicator there.
 func (t *indicatorCross) candidate(value float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
@@ -331,6 +344,7 @@ func (t *indicatorCross) candidateSince(value float64, when string, trust proact
 	}
 	c := crossCandidate(key, t.p.Symbol, title, "", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
+	c.Facts = t.facts(thai, value, when)
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindIndicatorCross, t.p.Symbol, thai, c)
 	return c

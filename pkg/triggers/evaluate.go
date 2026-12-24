@@ -255,6 +255,7 @@ func (r *Registry) disabledNotice(e *entry, spec Spec, eff int, v worldmodel.Vie
 		Subject:   e.tid,
 		Title: fmt.Sprintf("Trigger %s (%s) was switched off after %d errors in a row",
 			spec.ID, spec.Kind, MaxConsecutiveErrors),
+		Facts: factsLine("Trigger "+spec.ID+" ("+spec.Kind+")", "switched off", fmt.Sprintf("%d errors in a row", MaxConsecutiveErrors)),
 		Evidence: map[string]any{
 			"trigger_kind": spec.Kind, "trigger_id": spec.ID, "consecutive_errors": MaxConsecutiveErrors,
 		},

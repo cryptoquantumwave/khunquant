@@ -445,6 +445,8 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 		{"bad heartbeat mode", `{"heartbeat_mode":"turbo"}`, "heartbeat.mode"},
 		{"bad attention mode", `{"attention_mode":"loud"}`, "attention.mode"},
 		{"empty mode", `{"attention_mode":""}`, "must not be empty"},
+		{"bad voice", `{"attention_voice":"llm"}`, "attention.voice"},
+		{"empty voice", `{"attention_voice":" "}`, "must not be empty"},
 		{"negative budget", `{"daily_budget":-1}`, "daily_budget"},
 		{"wrong type", `{"daily_budget":"three"}`, "invalid request body"},
 		{"fractional budget", `{"daily_budget":1.5}`, "invalid request body"},
@@ -494,6 +496,41 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 	}
 	if !e.loadCfg(t).Proactive.Enabled {
 		t.Error("a CSRF-rejected modes request changed the config")
+	}
+}
+
+// Who words the notices: a config without the field reports the agent, the page is told that
+// the template is what applies while cognition is off, and a saved choice changes nothing else.
+func TestProactiveModesPut_AttentionVoice(t *testing.T) {
+	e := newProactiveEnv(t)
+	voices := func(rec *httptest.ResponseRecorder) (configured, effective string) {
+		t.Helper()
+		var st proactiveStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.VoiceTokensPerNotice != config.VoiceTokensPerNotice {
+			t.Errorf("voice_tokens_per_notice = %d", st.VoiceTokensPerNotice)
+		}
+		return st.Configured.AttentionVoice, st.Effective.AttentionVoice
+	}
+	if c, eff := voices(e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK)); c != "agent" || eff != "template" {
+		t.Errorf("fresh install, cognition off: configured %q, effective %q", c, eff)
+	}
+	cfg := e.loadCfg(t)
+	cfg.Proactive.Enabled, cfg.Proactive.Cognition.Enabled = true, true
+	if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := e.loadCfg(t).Proactive
+	for _, v := range []string{"template", "agent"} {
+		if c, eff := voices(e.mustDo(t, http.MethodPut, "/api/agent/proactive/modes", `{"attention_voice":"`+v+`"}`, http.StatusOK)); c != v || eff != v {
+			t.Errorf("saved %q: configured %q, effective %q", v, c, eff)
+		}
+		want.Attention.Voice = v
+		if got := e.loadCfg(t).Proactive; !reflect.DeepEqual(got, want) {
+			t.Errorf("saved %q: the section is %+v", v, got)
+		}
 	}
 }
 

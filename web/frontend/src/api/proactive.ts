@@ -17,6 +17,8 @@ export interface ProactiveStatus {
     attention_mode: string
     triggers_mode: string
     policy_mode: string
+    // "template" when the agent's voice is chosen but cognition is off.
+    attention_voice: string
     can_deliver: boolean
   }
   configured: {
@@ -24,8 +26,11 @@ export interface ProactiveStatus {
     attention_mode: string
     daily_budget: number
     digest: boolean
+    attention_voice: string
   }
   downgrades: string[]
+  // About what one notice in the agent's voice costs, in tokens.
+  voice_tokens_per_notice: number
   validation_error: string
   subsystems: Subsystems
   // trading_risk.paper_trading_mode, read-only here; it is set on the Config page.
@@ -102,6 +107,7 @@ export interface ModesInput {
   attention_mode?: string
   daily_budget?: number
   digest?: boolean
+  attention_voice?: string
 }
 
 export interface ProfileHours {

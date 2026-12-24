@@ -154,13 +154,17 @@ func alertTriggerFactories(d assemblyDeps) map[string]triggers.Factory {
 }
 
 // noticeLanguage is the language code writes to the owner in, for this profile: the
-// profile's, else the one the workspace USER.md names. Everything that words a
-// message asks here, so that one message does not mix languages.
+// profile's, else the one the workspace USER.md names, else the one the owner writes to
+// the bot in, else "" (English). Everything that words a message asks here, so that one
+// message does not mix languages.
 func noticeLanguage(d assemblyDeps, p intent.Profile) string {
 	if d.Cfg == nil {
 		return p.Language
 	}
-	return intent.NoticeLanguage(p.Language, filepath.Join(agent.DefaultAgentWorkspace(d.Cfg), "USER.md"))
+	if lang := intent.NoticeLanguage(p.Language, filepath.Join(agent.DefaultAgentWorkspace(d.Cfg), "USER.md")); lang != "" {
+		return lang
+	}
+	return ownerChatLanguage(d)
 }
 
 // noticeProfiles is a profile store as the governor reads it: the language is the one

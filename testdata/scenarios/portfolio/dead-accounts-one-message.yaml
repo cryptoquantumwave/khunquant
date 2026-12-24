@@ -1,0 +1,105 @@
+# What the owner got on 2026-12-24: three accounts stopped answering and the message was cut. It
+# opened with a fixed English line, showed the reason of one account of three, and carried the
+# heartbeat sweep's own paragraph about the same outage, cut in the middle. The owner writes
+# Thai to the bot but never set a language.
+#
+# Here three accounts are refused while a price alert crosses, and a sweep runs afterwards with a
+# model that would tell the owner about the accounts again. The owner gets one message, in Thai:
+# the agent's own words first, then every account with its reason and what to do, and the alert
+# as one line of facts. The sentences the code would have used are not there as well. The sweep
+# does not ask its model about the accounts, since the alert has told the owner.
+version: 1
+scenario: dead-accounts-one-message
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx, settrade, webull]
+  config:
+    # The lab names a direct chat dm:<name>; a real channel names it by the person, as the
+    # owner's session does.
+    session: { identity_links: { owner: ["simchat:dm:owner"] } }
+    heartbeat: { enabled: true, interval: 30 }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live, group_window_seconds: 300 }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+      heartbeat: { mode: sweep }
+  workspace:
+    HEARTBEAT.md: |
+      # Heartbeat tasks
+      - Tell the owner what matters about the portfolio.
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+  settrade: { balances: { THB: 35000 } }
+  webull: { balances: { USD: 1000 } }
+llm_script:
+  - id: words
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "เช้านี้มีเรื่องบัญชีที่อยากให้ช่วยดูหน่อยครับ แล้วก็มีข่าวจากราคาที่ตั้งไว้ด้วย" } }
+  - id: sweep-repeats-the-accounts
+    match: { turn: heartbeat_legacy }
+    respond: { tool: respond_proactive, args: { decision: notify, severity: warning, dedup_key: "portfolio:coverage", text: "SWEEP-REPEAT การติดตามพอร์ตตอนนี้ครอบคลุมได้เพียงบางบัญชี" } }
+  - id: reply
+    match: { sender: "simchat:owner" }
+    respond: { text: "รับทราบครับ" }
+setup:
+  - chat: { as: owner, text: "สวัสดีครับ พอร์ตวันนี้เป็นยังไงบ้าง" }
+  - chat: { as: owner, text: "ช่วยดูแลให้หน่อยนะ" }
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
+timeline:
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - fault.add:
+      match: { venue: settrade }
+      effect: { status: 403, body: { code: "OA-LOGIN-003", message: "user not allowed" } }
+  - fault.add:
+      match: { venue: webull }
+      effect: { status: 401, body: { error_code: "UNAUTHORIZED", message: "token expired" } }
+  - run_until: "+12m"
+  - market.set: { symbol: BTC/USDT, price: 98600 }
+  - run_until: "+130m"
+expect:
+  - id: the-accounts-were-missing
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx/main" } }
+    count: ">= 1"
+  - id: one-message-with-everything-in-it
+    message:
+      to: owner
+      severity: warning
+      contains:
+        - "เช้านี้มีเรื่องบัญชีที่อยากให้ช่วยดูหน่อยครับ"
+        - "• บัญชีที่อ่านไม่ได้: 3"
+        - "main (OKX): API key ใช้ไม่ได้"
+        - "main (Settrade): ผู้ใช้นี้ไม่ได้รับอนุญาต"
+        - "main (Webull): API key ใช้ไม่ได้"
+        - "บัญชีอื่นผมยังดูให้อยู่ครับ ยอดพอร์ตจะไม่รวมบัญชีเหล่านี้"
+        - "• BTC/USDT · 98,600 · เส้น 98,500 · Binance"
+      count: 1
+  - id: nothing-else-is-sent
+    message: { to: owner, count: 1 }
+    within: { from: "+1m", to: "+130m" }
+  - id: one-model-call-for-the-words
+    llm: {}
+    count: 1
+    within: { from: "+1m", to: "+130m" }
+  - id: no-fixed-opening
+    message: { to: owner, contains: ["มีความเคลื่อนไหวหลายเรื่อง"], count: 0 }
+  - id: the-template-sentences-are-not-there-as-well
+    message: { to: owner, contains: ["ผมอ่าน 3 บัญชีไม่ได้"], count: 0 }
+  - id: nothing-is-cut
+    message: { to: owner, contains: ["…"], count: 0 }

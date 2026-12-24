@@ -30,7 +30,7 @@ func TestProactiveDefaults(t *testing.T) {
 		Heartbeat: ProactiveHeartbeatConfig{Mode: "legacy", Model: "primary"},
 		Attention: AttentionConfig{
 			Mode: "shadow", DailyBudget: 3, DedupWindowHours: 24, GroupWindowSeconds: 60, Digest: true,
-			CriticalRepeatMinutes: 30,
+			CriticalRepeatMinutes: 30, Voice: "agent",
 		},
 		Perception: PerceptionConfig{MarketPollSeconds: 60, ReadsPerMinuteLimit: 30, SnapshotMinutes: 15},
 		Triggers:   TriggersConfig{Mode: "off"},

@@ -196,7 +196,7 @@ func New(
 		queue:    make(chan writeBack, writeBackQueueSize),
 	}
 	if route, ok := svc.OwnerRoute(); ok {
-		svc.ownerKey = ownerSessionKey(cfg, route, defaultAgentID)
+		svc.ownerKey = OwnerSessionKey(cfg, route, defaultAgentID)
 	}
 	svc.runCtx, svc.runStop = context.WithCancel(context.Background())
 	svc.workerWG.Add(1)
@@ -233,12 +233,12 @@ func (s *Service) OwnerSessionKey() string {
 	return s.ownerKey
 }
 
-// ownerSessionKey derives the session key an inbound direct message from the
+// OwnerSessionKey derives the session key an inbound direct message from the
 // owner gets. It runs the real route resolver with the same inputs the agent
 // loop gives it for a direct message (channel, a direct peer whose ID is the
 // sender's platform ID, no account), so bindings, the DM scope and identity
 // links all apply exactly as they do to the owner's own messages.
-func ownerSessionKey(cfg *config.Config, route proactive.OwnerRoute, defaultAgentID string) string {
+func OwnerSessionKey(cfg *config.Config, route proactive.OwnerRoute, defaultAgentID string) string {
 	resolved := routing.NewRouteResolver(cfg).ResolveRoute(routing.RouteInput{
 		Channel: route.Channel,
 		Peer:    &routing.RoutePeer{Kind: "direct", ID: route.PeerID},

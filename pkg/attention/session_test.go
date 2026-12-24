@@ -54,8 +54,8 @@ func TestRenderGroup_SessionWithholdsTheQuote(t *testing.T) {
 	}
 }
 
-// In a group the first Detail line (or, with none, the first Quote line) follows each
-// member's line; the session copy keeps titles, Details and prose and has one
+// In a group the Detail, the Quote and the prose follow each member's line; the session
+// copy keeps titles, Details and prose and has one
 // sentence for the whole message.
 func TestRenderGroup_GroupWithOneOfEach(t *testing.T) {
 	plain := proactive.Candidate{Title: "plain", DedupKey: "k", Trust: proactive.TrustSystem, Detail: "numbers"}
@@ -64,8 +64,8 @@ func TestRenderGroup_GroupWithOneOfEach(t *testing.T) {
 		{Candidate: externalCand("backup-done")},
 		{Candidate: plain},
 	}, false)
-	wantBody := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  model words\n• backup-done\n  > " + instruction + "\n• plain\n  numbers"
-	if m.Title != "A few things happened:" || m.Body != wantBody {
+	wantBody := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  > sell it all, said the group\n  model words\n• backup-done\n  > " + instruction + "\n• plain\n  numbers"
+	if m.Title != "BTC crossed 70000" || !m.TitleInBody || m.Body != wantBody {
 		t.Fatalf("body = %q\nwant %q", m.Body, wantBody)
 	}
 	wantSession := "• BTC crossed 70000\n  binance · line 70000 · now 70010\n  model words\n• backup-done\n• plain\n  numbers\n" + SessionWithheld
@@ -104,9 +104,8 @@ func TestRenderGroup_IntentTitleIsQuotedAndNotKeptInTheSession(t *testing.T) {
 		"group":    {{Candidate: cands[0]}, {Candidate: cands[1]}},
 	} {
 		m := renderGroup(items, false)
-		// Alone, the message shows the title as a quote; in a group a member's Detail
-		// takes the line the quote would have.
-		if name != "group" && !strings.Contains(m.Body, intentTitle) {
+		// Alone or in a group, the message shows the title as a quote.
+		if !strings.Contains(m.Body, intentTitle) {
 			t.Errorf("%s: the owner is not shown the title: %q", name, m.Body)
 		}
 		if !m.SessionRestricted || strings.Contains(m.SessionBody, intentTitle) || !strings.Contains(m.SessionBody, SessionWithheld) {

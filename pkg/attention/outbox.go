@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -62,19 +63,24 @@ const (
 	// exceed it flushes the buffered group first.
 	maxBuffered = 64
 
-	maxLineRunes  = 200
-	maxProseRunes = 300
-	// maxDetailLineRunes is longer than a title line: a detail line may quote an
-	// alert's own message, which a trigger caps at 300 characters.
-	maxDetailLineRunes = 320
+	maxLineRunes = 200
+	// maxDetailLineRunes is what a trigger may put in a whole Detail or Quote, so that no
+	// line of one is cut here.
+	maxDetailLineRunes = max(proactive.MaxDetailRunes, proactive.MaxQuoteRunes)
 )
 
 // Item is a candidate to put in front of the owner, with optional model text.
 type Item struct {
 	Candidate proactive.Candidate
+	// TitleRest is what follows Candidate.Title on its line, leading space included, when
+	// the line was too long to be a title (see SplitTitle). It is not trusted either.
+	TitleRest string
 	// Prose is optional model text shown under the title. It is not trusted:
 	// the deliverer cleans it.
 	Prose string
+	// AgentWritten says the item's text is already the agent's own words (a heartbeat's
+	// message), so a message of such items alone is not written a second time.
+	AgentWritten bool
 }
 
 // Message is what the deliverer sends. It carries no actions and no footer: the
@@ -85,10 +91,14 @@ type Message struct {
 	InterventionID string
 	// Severity is the highest in the group; Info for a digest.
 	Severity proactive.Severity
-	// Title is the headline sentence, written by code. It is empty when the model leads
-	// the message (see LeadWithNote): the headline then follows the note, in Body.
+	// Title is the headline sentence of the message, or of its highest-ranked item: never
+	// the model's note.
 	Title string
-	Body  string
+	// TitleInBody says that Body already has Title where it belongs: in the list of a
+	// message of several items, or under the model's note (LeadWithNote). A Deliverer then
+	// sends Body alone.
+	TitleInBody bool
+	Body        string
 	// Note is the model's note, with its label, that a Composer asks to be put first. A
 	// Composer sets it and leaves Title and Body as the template had them; the outbox
 	// lays the message out (LeadWithNote) and clears it, so a Deliverer never sees one.
@@ -141,19 +151,27 @@ type Gate interface {
 
 var _ Gate = (*Governor)(nil)
 
-// Composer is the extension point where Phase 2 plugs in the LLM composer for
-// groups that contain an escalate decision. Phase 1 has none: the field is nil
-// and escalate decisions are delivered with the template rendering, which is
-// also what happens when a Composer returns an error.
+// Composer is the extension point for the LLM composer: it writes, in the agent's voice, the
+// words a message opens with (Message.Note). With no Composer (a nil field: the owner chose
+// the template voice, or there is no model), or when it returns an error, the message is
+// delivered with the template rendering.
+//
+// Its words on a message with an escalate decision are worth waiting for: attention asked for
+// an explanation. On any other message they are only the better wording of a message that is
+// complete without them, so they give way to everything else: they are not asked for while
+// another message waits behind this one or the outbox is stopping, they are cut short when
+// it stops, and they get proactive.VoiceTotal in all. A message whose every item the agent
+// wrote itself (Item.AgentWritten) is not written again.
 //
 // Compose receives the template message m and the items in the order of
 // m.Decisions, and returns the message to send in its place. The outbox keeps
 // the intervention ID and the decisions of m whatever the result says.
 //
 // A Composer that has words of its own to add sets Message.Note and leaves the rest as
-// m had it: the outbox then checks the note (CheckNote; one that could pass for system text
-// or a card is dropped and the message goes out as the code wrote it), puts it first with
-// the code's sentences under it (LeadWithNote), and marks it as the model's in the session copy.
+// m had it: the outbox then checks the note (CheckVoice; one that could pass for system text
+// or a card, or that says what the facts do not, is dropped and the message goes out as the
+// code wrote it), puts it first with one line of facts per item under it (withVoice), and
+// marks it as the model's in the session copy.
 // A Composer that returns anything else in Body replaces the body; the session copy then
 // stays the template's.
 //
@@ -173,11 +191,11 @@ type buffered struct {
 
 // Outbox buffers, groups and delivers. It is safe for concurrent use.
 type Outbox struct {
-	// Composer is the optional LLM composer for escalate groups; see Composer.
-	// Set it before Run and Submit are first used.
+	// Composer is the optional LLM composer; see Composer. Set it before Run and Submit
+	// are first used.
 	Composer Composer
-	// Thai, when set, says whether the owner's profile asks for Thai: the words code
-	// writes around a group of items (its lead line) are Thai then. The triggers word
+	// Thai, when set, says whether the owner is written to in Thai: the words code writes
+	// around a group of items (how many are not listed) are Thai then. The triggers word
 	// their own titles. Nil means English. It must be cheap and do no I/O. Set it before
 	// Run and Submit are first used.
 	Thai func() bool
@@ -206,6 +224,11 @@ type Outbox struct {
 	ordSlots  int
 	hand      *handoffState
 
+	// closing ends when Run stops: words in progress that nobody asked an explanation of are
+	// given up then, so that the final flush can still deliver their message.
+	closing    context.Context
+	closingNow context.CancelFunc
+
 	// obs reports each finished message to the Observer (see observer.go).
 	obs *observerState
 }
@@ -219,10 +242,12 @@ func NewOutbox(g Gate, d Deliverer, groupWindow time.Duration, clock func() time
 		//simclock:wall the default when no clock is injected
 		clock = time.Now
 	}
-	return &Outbox{
+	o := &Outbox{
 		g: g, d: d, window: groupWindow, clock: clock, lastDigestMin: -1,
 		tickEvery: tickEvery, ordSlots: ordinaryLaneSlots, hand: newHandoffState(), obs: newObserverState(),
 	}
+	o.closing, o.closingNow = context.WithCancel(context.Background())
+	return o
 }
 
 // Submit asks the governor to decide it and, for a notify or escalate decision,
@@ -264,11 +289,14 @@ func (o *Outbox) Submit(ctx context.Context, it Item) (Decision, error) {
 	}
 	o.mu.Unlock()
 
-	for _, group := range [][]buffered{expired, out} {
+	// out first: it holds the protective Critical, which must not wait on the other
+	// group's delivery or model call.
+	for _, group := range [][]buffered{out, expired} {
 		if group == nil {
 			continue
 		}
-		if err := o.flush(ctx, group); err != nil {
+		// Submit's caller is made to wait on a model for an explanation only.
+		if err := o.flushWith(ctx, group, onlyExplanation); err != nil {
 			logger.WarnCF("attention", "immediate flush failed", map[string]any{"error": err.Error()})
 		}
 	}
@@ -407,9 +435,9 @@ func (o *Outbox) deliver(ctx context.Context, m Message) (ok bool, err error) {
 	return ok, nil
 }
 
-// compose calls the Composer under composeTimeout. A composer that panics is an
-// error like any other, so the template message goes out.
-func (o *Outbox) compose(ctx context.Context, m Message, items []Item) (out Message, err error) {
+// compose calls the Composer under limit. A composer that panics is an error like any
+// other, so the template message goes out.
+func (o *Outbox) compose(ctx context.Context, m Message, items []Item, limit time.Duration) (out Message, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			o.notePanic("composer", r)
@@ -418,7 +446,7 @@ func (o *Outbox) compose(ctx context.Context, m Message, items []Item) (out Mess
 	}()
 	// Bounded here, whatever the Composer does: a queued message must still be
 	// inside its lease when it is delivered (see maxQueueAge).
-	cctx, cancel := context.WithTimeout(ctx, composeTimeout)
+	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return o.Composer.Compose(cctx, m, items)
 }
@@ -426,35 +454,61 @@ func (o *Outbox) compose(ctx context.Context, m Message, items []Item) (out Mess
 // flush renders group as one message, delivers it and reports the outcome for
 // every member, whatever it was.
 func (o *Outbox) flush(ctx context.Context, group []buffered) error {
-	return o.flushWith(ctx, group, true)
+	return o.flushWith(ctx, group, always)
 }
 
-// flushWith is flush; compose says whether the Composer may be consulted. The
-// protective lane passes false: a model turn must never stand between a
-// protective Critical and the owner.
-func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) error {
+// composing says what the Composer may be asked for.
+type composing int
+
+const (
+	// neverCompose is the protective lane's: a model turn must never stand between a
+	// protective Critical and the owner.
+	neverCompose    composing = iota
+	onlyExplanation           // a message with an escalate decision
+	always                    // and every other message, when it can wait
+)
+
+// flushWith is flush; may says what the Composer may be consulted for.
+func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing) error {
 	sort.SliceStable(group, func(i, j int) bool { return ranksBefore(group[i].dec, group[j].dec) })
 
 	items := make([]Item, len(group))
 	decs := make([]Decision, len(group))
-	escalate, composedOK := false, false
+	escalate, composedOK, written := false, false, true
 	for i, b := range group {
 		items[i], decs[i] = b.item, b.dec
 		escalate = escalate || b.dec.Disposition == proactive.DispEscalate
+		written = written && b.item.AgentWritten
 		// A message with a protective Critical in it is never held for the
 		// composer, whichever path flushes it: attention's rule 4 turns a protective
 		// Critical that asks for composition into an escalate, and a liquidation-class
 		// alert must not wait on a model call. It goes out as the template, once.
-		compose = compose && !isProtectiveCritical(b.dec.Candidate)
+		if isProtectiveCritical(b.dec.Candidate) {
+			may = neverCompose
+		}
+	}
+	ask := may != neverCompose
+	if !escalate {
+		ask = may == always && !written && o.voiceFits()
 	}
 	m := renderGroup(items, o.thai())
 	m.InterventionID = proactive.NewID()
 	m.Decisions = decs
 
-	if escalate && compose && o.Composer != nil {
-		composed, err := o.compose(ctx, m, items)
+	if ask && o.Composer != nil {
+		cctx, done, limit := ctx, func() {}, composeTimeout
+		if !escalate {
+			cctx, done = o.untilClosing(ctx)
+			limit = proactive.VoiceTotal
+		}
+		composed, err := o.compose(cctx, m, items, limit)
+		done()
 		if err != nil {
-			logger.WarnCF("attention", "composer failed; delivering the template message", map[string]any{"error": err.Error()})
+			log := logger.WarnCF
+			if errors.Is(err, proactive.ErrTurnSkipped) {
+				log = logger.InfoCF // no budget for it: the plain message was the plan
+			}
+			log("attention", "no words from the model; delivering the template message", map[string]any{"error": err.Error()})
 		} else {
 			composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
 			composed.Digest = false
@@ -464,17 +518,18 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) 
 			// template alone.
 			composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
 			note := strings.TrimSpace(composed.Note)
-			if err := CheckNote(note); err != nil {
-				// A note that could pass for system text or a card never reaches the owner,
-				// whatever the composer was: the message goes out as the code wrote it.
+			if err := CheckVoice(note, items); err != nil {
+				// A note that could pass for system text or a card, or that says what the
+				// facts do not, never reaches the owner, whatever the composer was: the
+				// message goes out as the code wrote it.
 				logger.WarnCF("attention", "composer note refused; delivering the template message",
 					map[string]any{"intervention_id": m.InterventionID, "reason": err.Error()})
 				composed, note = m, ""
 			}
 			if note != "" {
-				// The note leads and the code's sentences follow it: the facts are the
-				// template's, whatever else the composer did to the message.
-				composed = LeadWithNote(m, note)
+				// The note leads and the facts follow it, written by code whatever else the
+				// composer did to the message.
+				composed = withVoice(m, items, note, o.thai())
 			}
 			composed.Note = ""
 			m = composed
@@ -488,6 +543,50 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, compose bool) 
 		return o.deliveryFailed(ctx, m, composedOK, 1, time.Time{}, derr)
 	}
 	return o.delivered(ctx, m, composedOK)
+}
+
+// withVoice is the template message m of items as it goes out in the agent's words: the note
+// first, then the items by their facts. m.Title stays the template's.
+func withVoice(m Message, items []Item, note string, thai bool) Message {
+	facts := make([]Item, len(items))
+	for i, it := range items {
+		facts[i] = factsItem(it)
+	}
+	title := m.Title
+	r := renderGroup(facts, thai)
+	m.Title, m.TitleInBody, m.Body, m.SessionBody = r.Title, r.TitleInBody, r.Body, r.SessionBody
+	m = LeadWithNote(m, note)
+	m.Title = title
+	return m
+}
+
+// factsItem is it with its Facts line in place of the title, and without the Detail when the
+// line covers it. An item with no Facts is shown as it is.
+func factsItem(it Item) Item {
+	line := oneLine(it.Candidate.Facts, proactive.MaxFactsRunes)
+	if line == "" {
+		return it
+	}
+	it.Candidate.Title, it.TitleRest = line, ""
+	if it.Candidate.FactsWhole {
+		it.Candidate.Detail = ""
+	}
+	return it
+}
+
+// voiceFits reports whether a message may wait for the agent's words now: nothing is queued
+// behind it on the ordinary lane, and the outbox is not stopping.
+func (o *Outbox) voiceFits() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return !o.closed && len(o.hand.ord) == 0
+}
+
+// untilClosing is ctx, ended early when the outbox starts to stop.
+func (o *Outbox) untilClosing(ctx context.Context) (context.Context, func()) {
+	cctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(o.closing, cancel)
+	return cctx, func() { stop(); cancel() }
 }
 
 // delivered records that the deliverer took m: every member is marked delivered
@@ -583,12 +682,10 @@ func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
 }
 
 // renderGroup renders ranked items as one message. One item keeps its own
-// title, Detail, Quote (as "> " lines) and prose; several get a lead line
-// ("A few things happened:", in the owner's language) and one line per item (its first
-// Detail line, or when it has none the first line of its Quote, and a prose, when
-// present, follow its line, indented). Severity is the highest in the group. Every title
-// is reduced to a single clean line here, so a newline in one cannot pass for another
-// item.
+// title, Detail, Quote (as "> " lines) and prose; several are listed by groupBody, with
+// nothing before them, under the title of the first (TitleInBody). Severity is the highest
+// in the group. Every title is reduced to a single clean line here, so a newline in one
+// cannot pass for another item.
 //
 // An item's own Prose is text that continues its title (the heartbeat's model message is
 // its first line as the title and the rest as the prose), so it stays after them. The
@@ -609,58 +706,31 @@ func renderGroup(items []Item, thai bool) Message {
 		return m
 	}
 	m.DedupKey = items[0].Candidate.DedupKey
+	m.Title = itemTitle(items[0].Candidate)
 
 	if len(items) == 1 {
 		c := items[0].Candidate
-		prose := strings.TrimSpace(items[0].Prose)
-		m.Title = itemTitle(c)
-		m.Body = joinBlocks(detailBlock(c), quoteBlock(c), prose)
+		rest, prose := strings.TrimSpace(titleRest(items[0])), strings.TrimSpace(items[0].Prose)
+		m.Body = joinBlocks(rest, detailBlock(c), quoteBlock(c), prose)
 		if m.SessionRestricted {
-			m.SessionBody = joinBlocks(detailBlock(c), SessionWithheld, prose)
+			m.SessionBody = joinBlocks(rest, detailBlock(c), SessionWithheld, prose)
 		}
 		return m
 	}
-	m.Title = groupLead(thai)
-	var b, sb strings.Builder
-	for i, it := range items {
-		if i > 0 {
-			b.WriteString("\n")
-			sb.WriteString("\n")
-		}
-		head := "• " + itemTitle(it.Candidate)
-		b.WriteString(head)
-		sb.WriteString(head)
-		if l := detailLines(it.Candidate.Detail, 1); len(l) > 0 {
-			b.WriteString("\n  " + l[0])
-			sb.WriteString("\n  " + l[0])
-		} else if l := quoteLines(it.Candidate, 1); len(l) > 0 {
-			b.WriteString("\n  " + l[0])
-		}
-		if p := oneLine(it.Prose, maxProseRunes); p != "" {
-			b.WriteString("\n  " + p)
-			sb.WriteString("\n  " + p)
-		}
-	}
-	m.Body = b.String()
+	m.TitleInBody = true
+	var session string
+	m.Body, session = groupBody(items, thai)
 	if m.SessionRestricted {
-		m.SessionBody = sb.String() + "\n" + SessionWithheld
+		m.SessionBody = session + "\n" + SessionWithheld
 	}
 	return m
 }
 
-// groupLead is the line that opens a message of several items.
-func groupLead(thai bool) string {
-	if thai {
-		return "มีความเคลื่อนไหวหลายเรื่องครับ:"
-	}
-	return "A few things happened:"
-}
-
 // LeadWithNote lays a message out with the model's note first, as plain message text, and
-// the code's sentences (the title, then the rest) under it after a divider line, so that it
-// reads as the assistant writing with the facts attached. The title moves into the body and
-// Title is left empty: a Deliverer writes the title above the body, and the note must come
-// before it. The note carries no label in the owner's chat; CheckNote is what keeps it from
+// the code's part (the title, then the rest) under it after a divider line, so that it
+// reads as the assistant writing with the facts attached. The title moves into the body
+// (TitleInBody): a Deliverer writes a title above the body, and the note must come before
+// it. The note carries no label in the owner's chat; CheckNote is what keeps it from
 // passing for system text, and the divider is made of characters CheckNote refuses in a note.
 //
 // The session copy is set whenever a note leads: it carries the note under SessionNoteMark,
@@ -674,19 +744,23 @@ func LeadWithNote(m Message, note string) Message {
 	if note == "" {
 		return m
 	}
+	title := m.Title
+	if m.TitleInBody {
+		title = "" // it is in m.Body
+	}
 	out := m
 	out.Note = ""
-	out.Body = joinBlocks(note, noteDivider, m.Title, m.Body)
+	out.Body = joinBlocks(note, noteDivider, title, m.Body)
 	session := m.Body
 	if m.SessionRestricted {
 		session = m.SessionBody
 	}
-	out.SessionBody = joinBlocks(SessionNoteMark+note, m.Title, session)
-	out.Title = ""
+	out.SessionBody = joinBlocks(SessionNoteMark+note, title, session)
+	out.TitleInBody = true
 	return out
 }
 
-// thai reports whether the owner's profile asks for Thai.
+// thai reports whether the owner is written to in Thai.
 func (o *Outbox) thai() bool { return o.Thai != nil && o.Thai() }
 
 // quoteLines cleans a candidate's Quote into at most max "> " lines, each cut at
@@ -743,12 +817,24 @@ func joinBlocks(blocks ...string) string {
 	return strings.Join(out, "\n\n")
 }
 
+// itemTitle is the headline of an item: at most maxLineRunes characters of its title, the
+// remainder of which titleRest gives.
 func itemTitle(c proactive.Candidate) string {
-	if t := oneLine(c.Title, maxLineRunes); t != "" {
+	if t, _ := SplitTitle(oneLine(c.Title, math.MaxInt)); t != "" {
 		return t
 	}
 	if t := oneLine(c.DedupKey, maxLineRunes); t != "" {
 		return t
 	}
 	return "(no title)"
+}
+
+// titleRest is what of an item's title line itemTitle does not show, leading space included.
+func titleRest(it Item) string {
+	_, over := SplitTitle(oneLine(it.Candidate.Title, math.MaxInt))
+	rest := oneLine(it.TitleRest, math.MaxInt)
+	if rest != "" && strings.HasPrefix(it.TitleRest, " ") {
+		rest = " " + rest
+	}
+	return over + rest
 }

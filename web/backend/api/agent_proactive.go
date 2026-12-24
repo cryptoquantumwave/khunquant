@@ -347,6 +347,9 @@ type proactiveEffectiveView struct {
 	AttentionMode  string `json:"attention_mode"`
 	TriggersMode   string `json:"triggers_mode"`
 	PolicyMode     string `json:"policy_mode"`
+	// AttentionVoice is who words the notices as far as the settings go: "template" when the
+	// agent's voice is chosen but cognition is off, since its words need a token budget.
+	AttentionVoice string `json:"attention_voice"`
 	CanDeliver     bool   `json:"can_deliver"`
 }
 
@@ -355,6 +358,8 @@ type proactiveConfiguredView struct {
 	AttentionMode string `json:"attention_mode"`
 	DailyBudget   int    `json:"daily_budget"`
 	Digest        bool   `json:"digest"`
+	// AttentionVoice is proactive.attention.voice: agent | template.
+	AttentionVoice string `json:"attention_voice"`
 }
 
 type proactiveStatusResponse struct {
@@ -364,7 +369,9 @@ type proactiveStatusResponse struct {
 	Effective       proactiveEffectiveView  `json:"effective"`
 	Configured      proactiveConfiguredView `json:"configured"`
 	Downgrades      []string                `json:"downgrades"`
-	ValidationError string                  `json:"validation_error"`
+	// VoiceTokensPerNotice is about what one notice in the agent's voice costs.
+	VoiceTokensPerNotice int    `json:"voice_tokens_per_notice"`
+	ValidationError      string `json:"validation_error"`
 	// Subsystems are the perception, triggers, approvals, cognition and news
 	// settings (agent_proactive_subsystems.go).
 	Subsystems proactiveSubsystemsView `json:"subsystems"`
@@ -399,16 +406,23 @@ func buildProactiveStatus(p config.ProactiveConfig) proactiveStatusResponse {
 			AttentionMode:  eff.AttentionMode,
 			TriggersMode:   eff.TriggersMode,
 			PolicyMode:     eff.PolicyMode,
+			AttentionVoice: eff.AttentionVoice,
 			CanDeliver:     eff.CanDeliver(),
 		},
 		Configured: proactiveConfiguredView{
-			HeartbeatMode: modeOr(p.Heartbeat.Mode, config.HeartbeatModeLegacy),
-			AttentionMode: modeOr(p.Attention.Mode, config.ProactiveModeShadow),
-			DailyBudget:   p.Attention.DailyBudget,
-			Digest:        p.Attention.Digest,
+			HeartbeatMode:  modeOr(p.Heartbeat.Mode, config.HeartbeatModeLegacy),
+			AttentionMode:  modeOr(p.Attention.Mode, config.ProactiveModeShadow),
+			DailyBudget:    p.Attention.DailyBudget,
+			Digest:         p.Attention.Digest,
+			AttentionVoice: modeOr(p.Attention.Voice, config.AttentionVoiceAgent),
 		},
 		Downgrades: append([]string{}, eff.Downgrades...),
 		Subsystems: buildSubsystemsView(p),
+
+		VoiceTokensPerNotice: config.VoiceTokensPerNotice,
+	}
+	if !eff.Cognition {
+		resp.Effective.AttentionVoice = config.AttentionVoiceTemplate
 	}
 	if err := config.ValidateProactive(p); err != nil {
 		resp.ValidationError = err.Error()
@@ -485,6 +499,8 @@ type proactiveModesRequest struct {
 	AttentionMode *string `json:"attention_mode"`
 	DailyBudget   *int    `json:"daily_budget"`
 	Digest        *bool   `json:"digest"`
+	// AttentionVoice is agent or template (proactive.attention.voice).
+	AttentionVoice *string `json:"attention_voice"`
 }
 
 func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request) {
@@ -497,15 +513,15 @@ func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if req.Enabled == nil && req.HeartbeatMode == nil && req.AttentionMode == nil &&
-		req.DailyBudget == nil && req.Digest == nil {
+		req.DailyBudget == nil && req.Digest == nil && req.AttentionVoice == nil {
 		writeJSONError(w, http.StatusBadRequest,
-			"nothing to change: send at least one of enabled, heartbeat_mode, attention_mode, daily_budget, digest")
+			"nothing to change: send at least one of enabled, heartbeat_mode, attention_mode, daily_budget, digest, attention_voice")
 		return
 	}
 	for _, f := range []struct {
 		name string
 		v    *string
-	}{{"heartbeat_mode", req.HeartbeatMode}, {"attention_mode", req.AttentionMode}} {
+	}{{"heartbeat_mode", req.HeartbeatMode}, {"attention_mode", req.AttentionMode}, {"attention_voice", req.AttentionVoice}} {
 		if f.v != nil && strings.TrimSpace(*f.v) == "" {
 			writeJSONError(w, http.StatusBadRequest, f.name+" must not be empty")
 			return
@@ -528,6 +544,9 @@ func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request
 		}
 		if req.Digest != nil {
 			merged.Attention.Digest = *req.Digest
+		}
+		if req.AttentionVoice != nil {
+			merged.Attention.Voice = strings.ToLower(strings.TrimSpace(*req.AttentionVoice))
 		}
 		if err := config.ValidateProactive(merged); err != nil {
 			return inputErrorf("settings not saved: %v", err)

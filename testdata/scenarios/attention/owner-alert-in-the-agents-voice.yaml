@@ -1,0 +1,77 @@
+# proactive.attention.voice is "agent" by default: an alert the owner set is told in the agent's
+# own words, with one line of facts under them and without the sentence the code would have
+# written. The second alert shows what the words may not do: the model gives a price that is not
+# in the facts, so its text is refused whole and the code's sentence goes out alone. On the third
+# the model says nothing, which does not silence the alert.
+version: 1
+scenario: owner-alert-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 97000 }
+llm_script:
+  - id: right
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "BTC has just gone past the 98,500 you asked me to watch." } }
+    times: 1
+  - id: invented
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "BTC is already at 101,250, well past your line." } }
+    times: 1
+  - id: silent
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: silent } }
+setup:
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 99500, recurring: false }
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 100500, recurring: false }
+timeline:
+  - run_until: "+5m"
+  - market.set: { symbol: BTC/USDT, price: 98600 }
+  - run_until: "+15m"
+  - market.set: { symbol: BTC/USDT, price: 99600 }
+  - run_until: "+25m"
+  - market.set: { symbol: BTC/USDT, price: 100600 }
+  - run_until: "+35m"
+expect:
+  - id: the-agents-words-and-the-facts
+    message: { to: owner, contains: ["BTC has just gone past the 98,500 you asked me to watch.", "BTC/USDT · 98,600 · line 98,500 · Binance"], count: 1 }
+    within: { from: "+5m", to: "+15m" }
+  - id: an-invented-price-is-refused
+    message: { to: owner, contains: ["BTC/USDT just crossed above your 99,500 line on Binance — it's at 99,600 now."], count: 1 }
+    within: { from: "+15m", to: "+25m" }
+  - id: a-silent-model-does-not-silence-the-alert
+    message: { to: owner, contains: ["BTC/USDT just crossed above your 100,500 line on Binance — it's at 100,600 now."], count: 1 }
+    within: { from: "+25m", to: "+35m" }
+  - id: the-invented-price-reaches-nobody
+    message: { contains: ["101,250"], count: 0 }
+  - id: one-message-an-alert
+    message: { to: owner, count: 3 }
+  - id: one-model-call-a-message
+    llm: {}
+    count: 3
+  - id: the-first-has-no-template-sentence
+    message: { to: owner, contains: ["just crossed above your 98,500 line"], count: 0 }

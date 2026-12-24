@@ -22,30 +22,79 @@ const (
 	maxForcedSkills   = 4
 	maxSkillNameRunes = 64
 
-	// composePrompt is the task of a compose turn. The runtime adds its own
-	// contract before it and the candidate list after it.
-	composePrompt = "The candidates below were judged worth telling the owner about. " +
-		"Their headlines and figures are written by code and are not yours to restate or to change. " +
-		"In at most three plain sentences, say why they matter together and what, if anything, the owner " +
-		"could look at next. Do not invent figures. Answer through respond_proactive."
+	// voicePrompt is the task of every turn that words a message. The runtime adds its own
+	// contract before it and the candidate list after it. The rules about figures and names
+	// are the ones attention.CheckVoice holds the answer to.
+	voicePrompt = "The system is about to send the owner one chat message about the candidates below. That is " +
+		"decided: do not answer silent. You write the message, the way you, with the character SOUL.md gives " +
+		"you, would tell this owner in chat: one to three sentences that say what happened and, when the " +
+		"candidates or the owner's profile show it, why it matters to them. Right under your words the system " +
+		"puts a line of facts for each candidate, so with several do not go through them one by one: say what " +
+		"matters. The figures you may use are those in the title and facts of the candidates, written in " +
+		"digits and rounded if you like. Use no other figure, work none out, and name no asset, pair or " +
+		"exchange the candidates do not name. One plain paragraph: no heading, list, link, bracket or label, " +
+		"and do not ask the owner to approve, confirm or answer anything."
 
-	// composeVoiceTH and composeVoiceEN tell the turn the owner's language and tone, so
-	// that it has no reason to look the profile up: the code read the language and the
-	// voice is the one the code-written headlines use.
-	composeVoiceTH = " Write the note in Thai, in the same polite, plain register as the headlines " +
-		"(a chat message to the owner, with the polite particles they use). The owner's profile is " +
-		"already in your context; you do not need get_profile for the language or tone."
-	composeVoiceEN = " Write the note in English, in a calm, plain, personal tone, like a chat message " +
-		"to the owner. The owner's profile is already in your context; you do not need get_profile " +
-		"for the language or tone."
+	// explainPrompt is what the turn is told besides when attention asked for an explanation.
+	explainPrompt = " At least one of them was judged worth an explanation: say as well why it matters or what " +
+		"the owner could look at next. You may first read what you need for that with the tools you have; what " +
+		"you read is for your judgement, and its figures do not go in the message."
+
+	// voiceInThai and voiceInEnglish tell the turn the owner's language and tone, so that it
+	// has no reason to look the profile up.
+	voiceInThai = " Write it in Thai, as polite and plain as the titles are, with the polite particles they " +
+		"use. The owner's profile is already in your context; you do not need get_profile for the language or tone."
+	voiceInEnglish = " Write it in English, in a calm, plain, personal tone. The owner's profile is already in " +
+		"your context; you do not need get_profile for the language or tone."
+
+	// Titles that stand for a candidate's own when its text may not be given to a model.
+	withheldOutside = "(something from an outside source; its text is shown to the owner and not to you)"
+	withheldOwn     = "(a message you wrote earlier; the owner is shown it as you wrote it)"
 )
 
-// prompt is the task of a compose turn, with the owner's language and tone.
-func (c *Composer) prompt() string {
-	if c.Thai != nil && c.Thai() {
-		return composePrompt + composeVoiceTH
+// prompt is the task of a turn, with the owner's language and tone.
+func (c *Composer) prompt(explain bool) string {
+	p := voicePrompt
+	if explain {
+		p += explainPrompt
 	}
-	return composePrompt + composeVoiceEN
+	if c.Thai != nil && c.Thai() {
+		return p + voiceInThai
+	}
+	return p + voiceInEnglish
+}
+
+// wantsExplanation reports whether attention asked for a model's explanation of something
+// in m: whether any decision behind it is an escalate.
+func wantsExplanation(m attention.Message) bool {
+	for _, d := range m.Decisions {
+		if d.Disposition == proactive.DispEscalate {
+			return true
+		}
+	}
+	return false
+}
+
+// forModel is the items' candidates as the turn is given them. Quoted text did not originate
+// here and is never given to a model. A turn that only words the message is not given the
+// headline of an untrusted candidate either: those come from an outside source or from a
+// turn that may have read one. told is how many candidates still say something.
+func forModel(items []attention.Item, explain bool) (cands []proactive.Candidate, told int) {
+	cands = make([]proactive.Candidate, len(items))
+	for i, it := range items {
+		c := it.Candidate
+		c.Quote = ""
+		if !explain && c.Trust == proactive.TrustUntrusted {
+			c.Subject, c.Facts, c.Title = "", "", withheldOutside
+			if it.AgentWritten {
+				c.Title = withheldOwn
+			}
+		} else {
+			told++
+		}
+		cands[i] = c
+	}
+	return cands, told
 }
 
 // TurnRequest is one request for a proactive model turn. It mirrors what the
@@ -68,6 +117,9 @@ type TurnRequest struct {
 	// never from anything a model said.
 	DeliverNow     bool
 	InterventionID string
+	// Voice asks for the wording of a message and nothing else. The turn is offered
+	// respond_proactive only, and DeliverNow and ForcedSkills are not set with it.
+	Voice bool
 }
 
 // deliveredNow reports whether m is a message attention decided to deliver now:
@@ -100,46 +152,43 @@ type TurnRunner interface {
 
 // ComposerStats counts what the composer did with the groups it was given.
 type ComposerStats struct {
-	Composed uint64 // prose was added to the template
+	Composed uint64 // the message went out in the model's words
 	Silent   uint64 // the model had nothing to add: the template went out as it was
 	Failed   uint64 // the turn failed: the template went out as it was
-	Refused  uint64 // the model's note failed validation: the template went out without it
+	Refused  uint64 // the model's words failed validation: the template went out as it was
+	Skipped  uint64 // no turn was run: no budget, cognition off, or nothing it may be told
 	// Protective counts groups with a protective Critical, handed over without a turn.
 	Protective uint64
 }
 
-// Composer is the attention outbox's Composer for groups that contain an
-// escalate decision. It asks one proactive turn to explain the group and hands the
-// answer back as a note (Message.Note), which the outbox puts first, with the sentences
-// the code rendered under it.
+// Composer is the attention outbox's Composer. It asks one proactive turn to write the
+// message in the agent's voice and hands the answer back as a note (Message.Note), which the
+// outbox puts first, with the facts the code rendered under it. For a message with an
+// escalate decision the turn also explains; for any other it may do nothing but word it
+// (TurnRequest.Voice).
 //
-// What stays with the code: the title, the evidence, the severity, the dedup key,
-// the intervention ID and the decisions of the message. The model's text is a note,
-// nothing else: it leads the message as plain text, with no label, and so it must not be
-// able to pass for system or product text or for an approval card. It is validated by
-// attention.CheckNote (one plain paragraph, capped, no role voice, no instruction to
-// approve or answer, no link, no card code) and refused, not repaired, when it fails;
-// the outbox checks it again before it lays the message out.
+// What stays with the code: the facts, the severity, the dedup key, the intervention ID and
+// the decisions of the message. The model's text leads the message as plain text, with no
+// label, and so it must not be able to pass for system or product text or for an approval
+// card, nor say what the facts do not. It is validated by attention.CheckVoice and refused,
+// not repaired, when it fails; the outbox checks it again before it lays the message out.
 //
 // Every way the turn can fail leaves the template message to be delivered, so
-// nothing is lost: an error, a timeout, a cancelled context, a model that
-// answered in free text and said nothing, and a model that answered "silent".
-// That last one is deliberate. Escalation means the governor has already decided
-// the owner should hear about this; a model that finds nothing to add cannot
-// veto it, it only declines to add prose.
+// nothing is lost: an error, a timeout, a cancelled context, a turn the budget skipped, a
+// model that answered in free text and said nothing, and a model that answered "silent".
+// That last one is deliberate. The governor has already decided that the owner should hear
+// about this; a model that finds nothing to say cannot veto it.
 //
 // A group with a protective Critical in it is never composed: it is delivered with
 // the template at once, and Compose does not call the runner for it (the outbox
 // does not even ask; this is the second lock on the same door). Attention decides
 // a protective Critical that asks for composition "escalate", and a liquidation-
 // class alert must not wait on a model call, nor be followed by a second message.
-// The composer only runs for groups that have an escalate decision and no
-// protective Critical member.
 //
 // One turn runs at a time: a second group waits for the first (and gives up if its
 // context ends first), whichever goroutine of the outbox it comes from.
 type Composer struct {
-	// Thai, when set, says whether the owner's profile asks for Thai, at the time the turn
+	// Thai, when set, says whether the owner is written to in Thai, at the time the turn
 	// is asked for a note: the note is asked for in Thai then. Nil means English. It must
 	// be cheap and do no I/O. Set it before the composer is used.
 	Thai func() bool
@@ -147,7 +196,7 @@ type Composer struct {
 	run TurnRunner
 	sem chan struct{}
 
-	composed, silent, failed, refused, protective atomic.Uint64
+	composed, silent, failed, refused, skipped, protective atomic.Uint64
 }
 
 var _ attention.Composer = (*Composer)(nil)
@@ -159,7 +208,7 @@ func NewComposer(run TurnRunner) *Composer {
 
 // Stats returns the counters.
 func (c *Composer) Stats() ComposerStats {
-	return ComposerStats{Composed: c.composed.Load(), Silent: c.silent.Load(), Failed: c.failed.Load(), Refused: c.refused.Load(), Protective: c.protective.Load()}
+	return ComposerStats{Composed: c.composed.Load(), Silent: c.silent.Load(), Failed: c.failed.Load(), Refused: c.refused.Load(), Skipped: c.skipped.Load(), Protective: c.protective.Load()}
 }
 
 // Compose implements attention.Composer.
@@ -181,33 +230,41 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		return m, fmt.Errorf("compose: waiting for the previous turn: %w", ctx.Err())
 	}
 
-	cands := make([]proactive.Candidate, len(items))
-	for i, it := range items {
-		cands[i] = it.Candidate
-		// Quoted text did not originate here and is never given to a model: the
-		// turn's candidate list carries ids, titles and the like, and the request
-		// does not carry the quote at all.
-		cands[i].Quote = ""
+	explain := wantsExplanation(m)
+	cands, told := forModel(items, explain)
+	if told == 0 {
+		c.skipped.Add(1)
+		return m, nil // there is nothing the model may be told: the template goes out
 	}
-	res, err := c.run.RunProactiveTurn(ctx, TurnRequest{
+	req := TurnRequest{
 		Kind:           proactive.TurnProactive,
-		Prompt:         c.prompt(),
+		Prompt:         c.prompt(explain),
 		Candidates:     cands,
-		ForcedSkills:   forcedSkills(cands),
-		DeliverNow:     deliveredNow(m),
 		InterventionID: m.InterventionID,
-	})
+		Voice:          !explain,
+	}
+	if explain {
+		req.ForcedSkills, req.DeliverNow = forcedSkills(cands), deliveredNow(m)
+	}
+	res, err := c.run.RunProactiveTurn(ctx, req)
 	if err != nil {
-		c.failed.Add(1)
+		if errors.Is(err, proactive.ErrTurnSkipped) {
+			c.skipped.Add(1)
+		} else {
+			c.failed.Add(1)
+		}
 		return m, fmt.Errorf("compose: %w", err)
 	}
 
 	prose, perr := proseOf(res)
+	if perr == nil {
+		perr = attention.CheckVoice(prose, items)
+	}
 	if perr != nil {
 		// Refused, not repaired: what the owner reads is exactly what the model
 		// wrote, or nothing of it. The template goes out as it is.
 		c.refused.Add(1)
-		logger.WarnCF("proactive", "model note refused; delivering the message without it",
+		logger.WarnCF("proactive", "model text refused; delivering the template message",
 			map[string]any{"intervention_id": m.InterventionID, "reason": perr.Error()})
 		return m, nil
 	}

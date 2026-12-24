@@ -282,6 +282,9 @@ func (t *goalDiscrepancy) candidate(falses int, sc *worldmodel.ExprScope, trust 
 	if len(parts) > 0 {
 		detail += " · " + strings.Join(parts, " · ")
 	}
+	facts := append([]string{
+		say(thai, "check failed "+n+" times in a row", "ตรวจไม่ผ่านติดกัน "+n+" ครั้ง"), say(thai, "every ", "ทุก ") + every,
+	}, parts...)
 	var quote []string
 	for _, s := range []string{t.p.Title, t.p.Description} {
 		if c := CleanAlertMessage(s); c != "" {
@@ -291,7 +294,7 @@ func (t *goalDiscrepancy) candidate(falses int, sc *worldmodel.ExprScope, trust 
 	return proactive.Candidate{
 		DedupKey: GoalKey(t.subject),
 		Severity: sev, Salience: 0.3 + 0.2*float64(sev), Subject: "goal",
-		Title: title, Detail: detail, Quote: strings.Join(quote, "\n"),
+		Title: title, Detail: detail, Facts: factsLine(facts...), FactsWhole: true, Quote: strings.Join(quote, "\n"),
 		Evidence: map[string]any{
 			"intent_id": t.subject, "kind": KindGoalDiscrepancy, "consecutive_false": falses,
 			"required": t.p.consecutive(), "vars": vars,

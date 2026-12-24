@@ -129,7 +129,7 @@ func TestHeartbeatGoverned_DecisionsGoThroughAttention(t *testing.T) {
 				Compose: proactive.ComposeTemplate, Title: "SOL is down hard today",
 				Trust: proactive.TrustUntrusted,
 			},
-			Prose: "It is a large share of your crypto book.\nConsider reviewing the stop.",
+			Prose: "It is a large share of your crypto book.\nConsider reviewing the stop.", AgentWritten: true,
 		},
 		{
 			Candidate: proactive.Candidate{
@@ -138,7 +138,7 @@ func TestHeartbeatGoverned_DecisionsGoThroughAttention(t *testing.T) {
 				Trust: proactive.TrustUntrusted,
 			},
 			// The question stands on its own last line.
-			Prose: "Equities are well above plan.\nDo you want a rebalance plan?",
+			Prose: "Equities are well above plan.\nDo you want a rebalance plan?", AgentWritten: true,
 		},
 		{
 			Candidate: proactive.Candidate{
@@ -146,6 +146,7 @@ func TestHeartbeatGoverned_DecisionsGoThroughAttention(t *testing.T) {
 				Compose: proactive.ComposeTemplate, Title: "One-line note",
 				Trust: proactive.TrustUntrusted,
 			},
+			AgentWritten: true,
 		},
 	}
 	gotItems := s.submitted()

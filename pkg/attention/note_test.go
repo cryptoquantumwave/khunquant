@@ -210,7 +210,7 @@ func TestOutbox_CleanNoteLeadsUnlabelled(t *testing.T) {
 		t.Fatalf("%d messages", len(msgs))
 	}
 	m := msgs[0]
-	if want := note + "\n\n" + noteDivider + "\n\nYour portfolio is down 10.4%.\n\nThat leaves out 1 asset."; m.Title != "" || m.Body != want {
+	if want := note + "\n\n" + noteDivider + "\n\nYour portfolio is down 10.4%.\n\nThat leaves out 1 asset."; !m.TitleInBody || m.Body != want {
 		t.Fatalf("body %q, want %q", m.Body, want)
 	}
 	if want := SessionNoteMark + note + "\n\nYour portfolio is down 10.4%.\n\nThat leaves out 1 asset."; m.SessionBody != want {

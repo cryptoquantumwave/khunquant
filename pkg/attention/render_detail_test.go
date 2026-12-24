@@ -40,21 +40,18 @@ func TestRenderGroup_SingleDetailOnly(t *testing.T) {
 	}
 }
 
-func TestRenderGroup_GroupedKeepsTitleAndFirstDetailLineOnly(t *testing.T) {
+func TestRenderGroup_GroupedListsTitleDetailAndProse(t *testing.T) {
 	m := renderGroup([]Item{
 		detailItem("first", "first detail\nsecond detail line", "prose a"),
 		detailItem("second", "", ""),
 		detailItem("third", "third detail", ""),
 	}, false)
-	if m.Title != "A few things happened:" {
+	if m.Title != "first" || !m.TitleInBody {
 		t.Fatalf("title = %q", m.Title)
 	}
-	want := "• first\n  first detail\n  prose a\n• second\n• third\n  third detail"
+	want := "• first\n  first detail\n  second detail line\n  prose a\n• second\n• third\n  third detail"
 	if m.Body != want {
 		t.Fatalf("body = %q, want %q", m.Body, want)
-	}
-	if strings.Contains(m.Body, "second detail line") {
-		t.Fatal("a grouped message must carry only the first line of each detail")
 	}
 }
 

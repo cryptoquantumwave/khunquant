@@ -13,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/sweep"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 )
 
 const (
@@ -122,6 +123,9 @@ func sweepHandler(
 		Topics:     sweepTopicSource{log: s.Attention, now: d.nowFn()},
 		Portfolio:  store.View().Portfolio,
 		Now:        d.nowFn(),
+		AccountsTold: func() bool {
+			return accountsTold(d, rt)
+		},
 		Turn: func(ctx context.Context, prompt string) (sweep.Outcome, error) {
 			req := heartbeatTurnRequest(prompt, deadline, eff.HeartbeatModel, eff.HeartbeatTools)
 			// The prompt carries the changes from the sweep's own mark: the turn must
@@ -145,6 +149,18 @@ func sweepHandler(
 		State:           state,
 	})
 	return sweepContextHandler(runner)
+}
+
+// accountsTold reports whether data_stale tells the owner which accounts of the portfolio
+// cannot be read: it is live now, and the portfolio is among the sources it watches (see
+// portfolioConfig).
+func accountsTold(d assemblyDeps, rt *perceptionRuntime) bool {
+	if d.Cfg == nil || rt.triggers == nil || rt.triggers.GlobalMode() != triggers.ModeLive ||
+		d.Cfg.Proactive.Perception.SnapshotMinutes <= 0 || len(futuresAccountKeys(d.Cfg)) == 0 {
+		return false
+	}
+	specs, err := rt.triggers.List(context.Background(), triggers.ListFilter{Kind: triggers.KindDataStale, Mode: triggers.ModeLive})
+	return err == nil && len(specs) > 0
 }
 
 // sweepStats are the sweep's counters on the stats route: counts only. Sweeps that

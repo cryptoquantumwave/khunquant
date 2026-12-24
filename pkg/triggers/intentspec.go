@@ -49,6 +49,9 @@ func (r intentRef) shape(kind, symbol string, thai bool, c proactive.Candidate) 
 		c.Evidence = ev
 	}
 	if r.order {
+		if c.Facts != "" {
+			c.Facts = factsLine(c.Facts, say(thai, "standing order", "คำสั่งประจำ"))
+		}
 		if thai {
 			c.Title = clipTitle("คำสั่งประจำ: " + c.Title)
 		} else {

@@ -113,6 +113,9 @@ export interface DashboardMetrics {
   critical_recall: Metric<number>
   median_queue_latency_seconds: Metric<number>
   llm_usage_per_day: Metric<{ day: string; wakes: number; tokens: number }[]>
+  // Notices sent from the template, and heartbeats not run, because the budget had
+  // nothing left for them.
+  budget_skips_today: Metric<{ notices: number; heartbeats: number }>
   post_alert_trading: Metric<HarmMetric>
   approval_rates: Metric<ApprovalRate[]>
   learning_per_day: Metric<

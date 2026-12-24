@@ -85,6 +85,11 @@ type Config struct {
 	// there is no snapshot, the prompt has no summary. *worldmodel.Store's
 	// View().Portfolio satisfies it.
 	Portfolio func() (worldmodel.PortfolioView, bool)
+	// AccountsTold says whether, now, a live trigger tells the owner itself which accounts
+	// of the portfolio cannot be read and when they can again. Those changes then do not
+	// call the model, and are listed as handled when another one does. Optional: nil means
+	// no trigger does.
+	AccountsTold func() bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
@@ -251,10 +256,15 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 	}
 	seq, markAt, _ := r.cfg.World.MarkInfo(Mark)
 
+	accountsTold := r.cfg.AccountsTold != nil && r.cfg.AccountsTold()
 	material, noise := Material(diff)
+	told := 0
+	if accountsTold {
+		material, told = withoutAccounts(material)
+	}
 	counts := map[string]any{
 		"changes": len(diff.Changes), "signals": len(diff.Signals), "material": len(material.Changes) + len(material.Signals),
-		"below_noise_floor": noise, "truncated": diff.Truncated,
+		"below_noise_floor": noise, "told_by_a_trigger": told, "truncated": diff.Truncated,
 		"sources_ok": len(rep.OK), "sources_failed": len(rep.Failed),
 		"sources_unfinished": len(rep.Unfinished), "sources_busy": len(rep.Busy),
 	}
@@ -275,7 +285,8 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 		st.noiseOnly.Add(1)
 		logger.InfoCF("heartbeat", "heartbeat: no material changes", counts)
 		// The mark stays: a drift that is small at every look adds up in the diff
-		// until it is not.
+		// until it is not, and the accounts are reported here should their trigger be
+		// switched off.
 		return Result{Outcome: ResultNoise, Summary: "no material changes"}
 	}
 
@@ -291,11 +302,14 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 	if diff.Truncated && !strings.Contains(changes, lostMarker) {
 		changes += "## Changes since your last look\n(" + lostMarker + "; none of the ones that remain is worth listing)\n"
 	}
-	portfolio := ""
+	portfolio, partial := "", false
 	if r.cfg.Portfolio != nil {
 		if pv, ok := r.cfg.Portfolio(); ok {
-			portfolio = RenderPortfolio(pv, r.cfg.Now())
+			portfolio, partial = RenderPortfolio(pv, r.cfg.Now()), len(pv.Missing) > 0
 		}
+	}
+	if accountsTold && (told > 0 || partial) {
+		topics = append([]Topic{accountsTopic}, topics...)
 	}
 	prompt := BuildPrompt(changes, portfolio, topics, heartbeatPrompt)
 	st.modelCalls.Add(1)

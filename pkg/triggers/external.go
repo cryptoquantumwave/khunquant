@@ -102,6 +102,7 @@ func (t externalTrigger) Evaluate(_ context.Context, _ worldmodel.View, d worldm
 		Salience:    externalSalience(sev),
 		Subject:     req.Name,
 		Title:       externalTitle(t.cfg.isThai(), req.Name),
+		Facts:       factsLine(say(t.cfg.isThai(), "Outside alert", "การแจ้งเตือนจากภายนอก"), req.Name),
 		Quote:       externalQuote(msg),
 		Evidence:    externalEvidence(msg, req.Data),
 		Trust:       proactive.TrustUntrusted,

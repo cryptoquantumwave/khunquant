@@ -13,13 +13,13 @@ func TestComposer_PromptCarriesTheOwnersLanguage(t *testing.T) {
 	run := &fakeRunner{res: notifyText("ok")}
 	c := NewComposer(run)
 	c.Thai = func() bool { return thai }
-	for i, want := range []string{"Write the note in English", "Write the note in Thai"} {
+	for i, want := range []string{"Write it in English", "Write it in Thai"} {
 		thai = i == 1
 		if _, err := c.Compose(context.Background(), template(), escalateItems()); err != nil {
 			t.Fatal(err)
 		}
 		p := run.requests()[i].Prompt
-		if !strings.HasPrefix(p, composePrompt) || !strings.Contains(p, want) || !strings.Contains(p, "you do not need get_profile") {
+		if !strings.HasPrefix(p, voicePrompt) || !strings.Contains(p, want) || !strings.Contains(p, "you do not need get_profile") {
 			t.Fatalf("prompt %d = %q, want it to carry %q", i, p, want)
 		}
 	}

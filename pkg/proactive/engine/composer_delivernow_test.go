@@ -21,6 +21,7 @@ func TestComposer_DeliverNowComesFromTheAttentionDecisions(t *testing.T) {
 	}{
 		{"an escalate", []attention.Decision{dec(proactive.DispEscalate)}, false, true},
 		{"a notify and an escalate", []attention.Decision{dec(proactive.DispNotify), dec(proactive.DispEscalate)}, false, true},
+		{"notifies only: an opening", []attention.Decision{dec(proactive.DispNotify), dec(proactive.DispNotify)}, false, false},
 		{"an escalate and a digest decision", []attention.Decision{dec(proactive.DispEscalate), dec(proactive.DispDigest)}, false, false},
 		{"a log", []attention.Decision{dec(proactive.DispLog)}, false, false},
 		{"a drop", []attention.Decision{dec(proactive.DispDrop)}, false, false},

@@ -39,6 +39,9 @@ func (a attentionDeliverer) Deliver(ctx context.Context, m attention.Message) (b
 		InterventionID:      m.InterventionID,
 		DisableNotification: m.Silent,
 	}
+	if m.TitleInBody {
+		n.Title = ""
+	}
 	n.Actions = digestActions(ctx, m) // Save and Discard for the memory suggestions of a digest
 	n.Actions = append(n.Actions, feedbackActions(m, len(n.Actions))...) // the feedback buttons, when learning is on
 	if m.SessionRestricted || m.SessionBody != "" {
@@ -134,16 +137,16 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 	window := time.Duration(max(acfg.GroupWindowSeconds, 0)) * time.Second
 	ob := attention.NewOutbox(gov, attentionDeliverer{svc: svc}, window, d.nowFn())
 	ob.SetTimerClock(d.Shared.simClock()) // nil on the wall clock: the outbox keeps its ticker
-	// The words around a group of items (its lead line) and the label of the model's note
-	// follow the owner's language, asked at send time the way the triggers' own titles ask
-	// ownerLanguage (which is as live as that helper is).
+	// The words around a group of items and the model's note follow the owner's language,
+	// asked at send time the way the triggers' own titles ask ownerLanguage (which is as
+	// live as that helper is).
 	lang := ownerLanguage(d)
 	ownerIsThai := func() bool { return lang() == intent.LanguageThai }
 	ob.Thai = ownerIsThai
-	// The composer for escalated groups exists only when the perception pipeline
-	// does (nothing else produces an escalate), and is set here, before the Run
-	// loop below starts, because the field is read by it.
-	if eff.Perception && d.AgentLoop != nil {
+	// Set here, before the Run loop below starts, because the field is read by it. It does
+	// not need the perception pipeline: a governed heartbeat alone can group messages. With
+	// the template voice there is no composer at all, so nothing can call a model.
+	if d.AgentLoop != nil && eff.AttentionVoice == config.AttentionVoiceAgent {
 		comp := engine.NewComposer(agentTurnRunner{run: d.AgentLoop})
 		comp.Thai = ownerIsThai
 		ob.Composer = comp

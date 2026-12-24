@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
@@ -12,6 +13,12 @@ import (
 
 const taDefaultLimit = 100
 const taLastN = 5 // number of most-recent values to display per indicator
+
+// barLengths is how long a bar of each of validTimeframes lasts.
+var barLengths = map[string]time.Duration{
+	"1m": time.Minute, "5m": 5 * time.Minute, "15m": 15 * time.Minute,
+	"1h": time.Hour, "4h": 4 * time.Hour, "1d": 24 * time.Hour, "1w": 7 * 24 * time.Hour,
+}
 
 // CalculateIndicatorsTool computes technical indicators from live OHLCV data.
 type CalculateIndicatorsTool struct {
@@ -116,52 +123,72 @@ func (t *CalculateIndicatorsTool) Execute(ctx context.Context, args map[string]a
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Technical Indicators: %s on %s (%s, %d bars)\n\n", symbol, providerID, timeframe, len(candles)))
 
+	opened := time.UnixMilli(candles[len(candles)-1].Timestamp).UTC()
+	closesAt := opened.Add(barLengths[timeframe])
+	open := closesAt.After(broker.Now())
+	if open {
+		until := closesAt.Format("15:04")
+		if closesAt.YearDay() != opened.YearDay() {
+			until = closesAt.Format("2006-01-02 15:04")
+		}
+		sb.WriteString(fmt.Sprintf("The last bar opened at %s UTC and is still open until %s UTC: the last value of each line "+
+			"changes until then. For a signal on closed bars use the value given as the last closed bar's.\n\n",
+			opened.Format("2006-01-02 15:04"), until))
+	}
+	row := func(vals []float64) string {
+		s := formatLast(vals, taLastN)
+		if !open || len(vals) == 0 {
+			return s
+		}
+		return s + "  (last closed bar: " + formatLast(vals[:len(vals)-1], 1) + ")"
+	}
+
 	if want("SMA") {
 		sma20 := ta.SMA(closes, 20)
-		sb.WriteString(fmt.Sprintf("SMA(20):  %s\n", formatLast(sma20, taLastN)))
+		sb.WriteString(fmt.Sprintf("SMA(20):  %s\n", row(sma20)))
 		sma50 := ta.SMA(closes, 50)
-		sb.WriteString(fmt.Sprintf("SMA(50):  %s\n", formatLast(sma50, taLastN)))
+		sb.WriteString(fmt.Sprintf("SMA(50):  %s\n", row(sma50)))
 	}
 	if want("EMA") {
 		ema9 := ta.EMA(closes, 9)
-		sb.WriteString(fmt.Sprintf("EMA(9):   %s\n", formatLast(ema9, taLastN)))
+		sb.WriteString(fmt.Sprintf("EMA(9):   %s\n", row(ema9)))
 		ema21 := ta.EMA(closes, 21)
-		sb.WriteString(fmt.Sprintf("EMA(21):  %s\n", formatLast(ema21, taLastN)))
+		sb.WriteString(fmt.Sprintf("EMA(21):  %s\n", row(ema21)))
 	}
 	if want("RSI") {
 		rsi := ta.RSI(closes, 14)
-		sb.WriteString(fmt.Sprintf("RSI(14):  %s\n", formatLast(rsi, taLastN)))
+		sb.WriteString(fmt.Sprintf("RSI(14):  %s\n", row(rsi)))
 	}
 	if want("MACD") {
 		macd := ta.MACD(closes, 12, 26, 9)
 		if macd != nil {
-			sb.WriteString(fmt.Sprintf("MACD:     %s\n", formatLast(macd.MACD, taLastN)))
-			sb.WriteString(fmt.Sprintf("Signal:   %s\n", formatLast(macd.Signal, taLastN)))
-			sb.WriteString(fmt.Sprintf("Hist:     %s\n", formatLast(macd.Histogram, taLastN)))
+			sb.WriteString(fmt.Sprintf("MACD:     %s\n", row(macd.MACD)))
+			sb.WriteString(fmt.Sprintf("Signal:   %s\n", row(macd.Signal)))
+			sb.WriteString(fmt.Sprintf("Hist:     %s\n", row(macd.Histogram)))
 		}
 	}
 	if want("BB") {
 		bb := ta.BollingerBands(closes, 20, 2.0)
 		if bb != nil {
-			sb.WriteString(fmt.Sprintf("BB Upper: %s\n", formatLast(bb.Upper, taLastN)))
-			sb.WriteString(fmt.Sprintf("BB Mid:   %s\n", formatLast(bb.Middle, taLastN)))
-			sb.WriteString(fmt.Sprintf("BB Lower: %s\n", formatLast(bb.Lower, taLastN)))
+			sb.WriteString(fmt.Sprintf("BB Upper: %s\n", row(bb.Upper)))
+			sb.WriteString(fmt.Sprintf("BB Mid:   %s\n", row(bb.Middle)))
+			sb.WriteString(fmt.Sprintf("BB Lower: %s\n", row(bb.Lower)))
 		}
 	}
 	if want("ATR") {
 		atr := ta.ATR(highs, lows, closes, 14)
-		sb.WriteString(fmt.Sprintf("ATR(14):  %s\n", formatLast(atr, taLastN)))
+		sb.WriteString(fmt.Sprintf("ATR(14):  %s\n", row(atr)))
 	}
 	if want("STOCH") {
 		stoch := ta.Stochastic(highs, lows, closes, 14, 3)
 		if stoch != nil {
-			sb.WriteString(fmt.Sprintf("Stoch%%K:  %s\n", formatLast(stoch.K, taLastN)))
-			sb.WriteString(fmt.Sprintf("Stoch%%D:  %s\n", formatLast(stoch.D, taLastN)))
+			sb.WriteString(fmt.Sprintf("Stoch%%K:  %s\n", row(stoch.K)))
+			sb.WriteString(fmt.Sprintf("Stoch%%D:  %s\n", row(stoch.D)))
 		}
 	}
 	if want("VWAP") {
 		vwap := ta.VWAP(highs, lows, closes, volumes)
-		sb.WriteString(fmt.Sprintf("VWAP:     %s\n", formatLast(vwap, taLastN)))
+		sb.WriteString(fmt.Sprintf("VWAP:     %s\n", row(vwap)))
 	}
 
 	return UserResult(sb.String())

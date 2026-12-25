@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // templateMessage is what a message written by code puts in front of the owner and in the
@@ -88,6 +90,18 @@ func TestTemplate_IsWhatItWas(t *testing.T) {
 		if err := os.WriteFile(path, append(got, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The owner's choice of the template gives the same, and asks no model.
+	low := templateMessages(t, func(o *Outbox) {
+		o.Desk = &wording.Desk{By: func(wording.Kind) wording.By { return wording.ByTemplate }}
+		o.Composer = &voiceComposer{fn: func(_ context.Context, m Message) (Message, error) {
+			t.Error("the composer was asked")
+			m.Note = "Hello."
+			return m, nil
+		}}
+	})
+	if b, _ := json.MarshalIndent(low, "", "  "); string(b) != string(got) {
+		t.Errorf("with the template chosen:\n%s", b)
 	}
 	want, err := os.ReadFile(path)
 	if err != nil || len(want) < 1000 {

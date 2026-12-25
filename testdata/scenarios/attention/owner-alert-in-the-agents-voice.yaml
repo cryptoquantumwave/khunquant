@@ -1,4 +1,4 @@
-# proactive.attention.voice is "agent" by default: an alert the owner set is told in the agent's
+# agentic.mode is full by default: an alert the owner set is told in the agent's
 # own words, with one line of facts under them and without the sentence the code would have
 # written. The second alert shows what the words may not do: the model gives a price that is not
 # in the facts, so its text is refused whole; asked once more it does the same, and the code's

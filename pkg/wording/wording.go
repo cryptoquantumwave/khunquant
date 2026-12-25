@@ -79,11 +79,11 @@ var specs = declare(
 	Spec{System, Switchable, "cmd/khunquant/internal/gateway/cron_wiring.go:missedJobMessage", false},
 	Spec{BackgroundCheck, Switchable, "pkg/attention/outbox.go:renderGroup", false},
 
-	Spec{Conversation, AgentOnly, "pkg/agent/cognition.go:AgentLoop.dispatchInbound", true},
+	Spec{Conversation, AgentOnly, "pkg/agent/cognition.go:AgentLoop.inboundSpec", true},
 	Spec{Orders, CodeOnly, "pkg/approval/service.go:Service.deliverCard", true},
 	Spec{Protective, CodeOnly, "pkg/attention/outbox.go:renderGroup", true},
 	Spec{Commands, CodeOnly, "pkg/tools/cron.go:CronTool.ExecuteJob", true},
-	Spec{ModelFailure, CodeOnly, "pkg/agent/cognition.go:AgentLoop.dispatchInbound", true},
+	Spec{ModelFailure, CodeOnly, "pkg/agent/cognition.go:AgentLoop.inboundSpec", true},
 )
 
 // declare refuses, at start, a kind that is not fit to send: one named twice, or one with no

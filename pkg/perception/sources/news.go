@@ -45,7 +45,16 @@ const (
 	newsDefaultAssets       = 8
 	newsMinInterval         = 10 * time.Minute
 	newsStoreTimeout        = 10 * time.Second
+	// newsFailedRuns and newsEmptyRuns are how many runs in a row without one link are
+	// reported as "not working", when the searches failed and when they came back empty.
+	// A refusal is reported at once: it does not pass by itself.
+	newsFailedRuns = 2
+	newsEmptyRuns  = 3
 )
+
+// ErrNewsSearchRefused is the error of a NewsSearcher whose provider refused the search
+// because it was automated.
+var ErrNewsSearchRefused = errors.New("news: " + perception.NewsSearchRefused)
 
 // NewsAsset is an asset the source looks for news about: a symbol (upper-case letters
 // and digits), its share of the portfolio (0 when unknown), whether it is held and
@@ -59,7 +68,8 @@ type NewsAsset struct {
 }
 
 // NewsSearcher returns the URLs of the top results of a web search, best first. It
-// returns links and nothing else: a title or snippet is somebody else's text.
+// returns links and nothing else: a title or snippet is somebody else's text. An error that
+// wraps ErrNewsSearchRefused means that the provider does not take automated searches.
 type NewsSearcher interface {
 	Search(ctx context.Context, query string, count int) ([]string, error)
 }
@@ -150,7 +160,9 @@ type News struct {
 	mu     sync.Mutex // recent
 	recent map[newsGroup][]newsReport
 
-	runMu    sync.Mutex // one run at a time
+	runMu    sync.Mutex // one run at a time; guards linkless and warned
+	linkless int        // runs in a row that asked and got no link
+	warned   map[string]bool
 	inflight perception.InFlight
 
 	runs, searched, searchFailed, seen, fetched, fetchFailed, parsed, discarded atomic.Uint64
@@ -183,7 +195,7 @@ func NewNews(o NewsOptions) *News {
 	if o.Nonce == nil {
 		o.Nonce = newsNonce
 	}
-	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}}
+	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}, warned: map[string]bool{}}
 	n.health.expected = o.Interval
 	return n
 }
@@ -302,7 +314,7 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 	}
 	b.dayLeft = n.o.MaxParsesPerDay - used
 
-	attempted, worked := 0, 0
+	var sum newsSearches
 	for _, a := range n.pickAssets(n.o.Assets(ctx)) {
 		if ctx.Err() != nil {
 			n.runLimited.Add(1)
@@ -315,34 +327,94 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 		if b.parses <= 0 || b.stopped {
 			break
 		}
-		attempted++
-		if n.doAsset(ctx, out, a, &b) {
-			worked++
-		}
+		n.doAsset(ctx, out, a, &b, &sum)
 	}
-	if attempted > 0 && worked == 0 {
-		n.fail(now, "news: searches failed")
-		return
+	if parent.Err() != nil {
+		return // stopped in the middle: the searches were cut off, they did not fail
 	}
-	n.health.ok()
+	n.judge(out, sum)
 }
 
-// doAsset searches for one asset and reads its unseen top results. It reports whether
-// the search itself worked.
-func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, b *runBudget) bool {
+// newsSearches is what the searches of one run came to.
+type newsSearches struct{ asked, answered, refused, links int }
+
+// judge says from the searches of a run whether the source works, in Health and as a
+// perception.source.health event, and logs an outage once per reason. A run that asked
+// nothing proves nothing.
+func (n *News) judge(out perception.Emitter, s newsSearches) {
+	now := n.clock.Now()
+	switch {
+	case s.asked == 0:
+		return
+	case s.links > 0:
+		if len(n.warned) > 0 {
+			logger.InfoCF("perception", "News searches work again", nil)
+			clear(n.warned)
+		}
+		n.linkless = 0
+		n.health.ok()
+		n.emitHealth(out, now, SourceHealthPayload{Source: NewsName, State: "ok"})
+		return
+	}
+	n.linkless++
+	reason, report := perception.NewsSearchEmpty, n.linkless >= newsEmptyRuns
+	switch {
+	case s.refused > 0:
+		reason, report = perception.NewsSearchRefused, true
+	case s.answered == 0:
+		reason, report = perception.NewsSearchFailed, n.linkless >= newsFailedRuns
+	case !report:
+		return // a quiet day so far
+	}
+	n.fail(now, reason)
+	if !n.warned[reason] {
+		n.warned[reason] = true
+		logger.WarnCF("perception", "News source finds nothing to read; logged once until it works again",
+			map[string]any{"reason": reason, "searches": s.asked})
+	}
+	if report {
+		n.emitHealth(out, now, SourceHealthPayload{Source: NewsName, State: "degraded", Reason: reason})
+	}
+}
+
+func (n *News) emitHealth(out perception.Emitter, now time.Time, p SourceHealthPayload) {
+	sev := events.SeverityInfo
+	if p.State != "ok" {
+		sev = events.SeverityWarn
+	}
+	out.Emit(events.Event{
+		Kind:     events.KindPerceptionSourceHealth,
+		Time:     now,
+		Source:   events.Source{Component: "perception", Name: NewsName},
+		Severity: sev,
+		Payload:  p,
+		Attrs:    map[string]any{"subject": "health:" + NewsName},
+		Trust:    events.TrustPtr(proactive.TrustSystem),
+	})
+}
+
+// doAsset searches for one asset, adds what came of it to sum and reads its unseen top
+// results.
+func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, b *runBudget, sum *newsSearches) {
+	sum.asked++
 	urls, err := n.o.Search.Search(ctx, a.Symbol+" news", NewsSearchCount)
 	if err != nil {
 		n.searchFailed.Add(1)
-		return false
+		if errors.Is(err, ErrNewsSearchRefused) {
+			sum.refused++
+		}
+		return
 	}
 	n.searched.Add(1)
+	sum.answered++
+	sum.links += len(urls)
 	if len(urls) > NewsSearchCount {
 		urls = urls[:NewsSearchCount]
 	}
 	fetched := 0
 	for _, raw := range urls {
 		if ctx.Err() != nil || fetched >= NewsFetchPerAsset || b.parses <= 0 || b.dayLeft <= 0 || b.fetches <= 0 {
-			return true
+			return
 		}
 		clean, domain, ok := cleanNewsURL(raw)
 		if !ok {
@@ -353,7 +425,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		seen, err := n.seenURL(ctx, hash)
 		if err != nil {
 			n.storeFailed.Add(1)
-			return true
+			return
 		}
 		if seen {
 			n.seen.Add(1)
@@ -369,10 +441,9 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		n.fetched.Add(1)
 		if !n.read(ctx, out, a, clean, domain, hash, text, b) {
 			b.stopped = true
-			return true
+			return
 		}
 	}
-	return true
 }
 
 // read parses one fetched article. It reports false when the cognition budget is spent

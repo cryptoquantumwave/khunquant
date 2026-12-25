@@ -85,6 +85,14 @@ func portfolioConfig(d assemblyDeps) triggers.PortfolioConfig {
 			// It makes no request before the first demand: its silence counts from then.
 			SilenceFromActive: true,
 		}}
+		if d.Cfg.Proactive.Effective().News {
+			// The source decides itself when its searches count as not working (see
+			// sources.News), so its first report is an outage.
+			out = append(out, triggers.StaleSource{
+				Name: sources.NewsName, ExpectedEvery: time.Duration(d.Cfg.Proactive.News.IntervalMinutes) * time.Minute,
+				UnreadableAfter: 1, FailuresOnly: true,
+			})
+		}
 		if len(accounts) == 0 {
 			return out // no exchange account: neither money source exists
 		}

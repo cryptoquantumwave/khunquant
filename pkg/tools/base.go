@@ -113,9 +113,11 @@ func ToolSender(ctx context.Context) string {
 
 // WithWebAuth marks the turn as one whose message arrived on a pico connection
 // authenticated with the pico token (bus.SenderInfo.WebAuthenticated). Only the
-// agent loop's root-turn tagging calls it, and no sub-turn or follow-up copies it,
-// so a delegated task never inherits it. It is a fact, not a grant: checkOwnerTurn
-// still needs the owner and the launcher's authentication.
+// agent loop's root-turn tagging calls it, and no sub-turn copies it, so a delegated
+// task never inherits it. The follow-up of such a turn does carry it, so that it can
+// read what the turn could; being a sub-turn too (WithFollowUp), it can write no more
+// for it. It is a fact, not a grant: checkOwnerTurn still needs the owner and the
+// launcher's authentication.
 func WithWebAuth(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ctxKeyWebAuth, true)
 }

@@ -22,8 +22,8 @@ const (
 	// ownerAutomated: an internal turn that was not typed at the console (a system
 	// or subagent turn: it can carry text a web page put there).
 	ownerAutomated
-	// ownerSubTurn: a turn spawned by another turn. Only returned when the caller
-	// asked for root turns only.
+	// ownerSubTurn: a turn spawned by another turn, or the follow-up of a background
+	// tool. Only returned when the caller asked for root turns only.
 	ownerSubTurn
 	// ownerNoConfig: a chat turn and no config to look the owner up in.
 	ownerNoConfig
@@ -50,7 +50,8 @@ const (
 //     owner too, and its author is identity.WebOwner ("web"), so the audit says which
 //     surface acted. Every consumer of this function gets it; none checks it itself.
 //
-// rootOnly additionally refuses a sub-turn: a context tagged by WithSubTurn, or a
+// rootOnly additionally refuses a sub-turn: a context tagged by WithSubTurn (a
+// follow-up is, see WithFollowUp), or a
 // remote turn with no channel. A sub-turn (spawn, delegate, subagent) keeps the
 // origin and sender of the turn that started it (see subturn.go), and its task
 // text was written by a model that may have read a web page. Every caller asks
@@ -115,6 +116,9 @@ func refuseNonOwnerChange(ctx context.Context, tool, what string) *ToolResult {
 	if !ownerOnlyApplies(ctx) {
 		return nil
 	}
+	if ownerFollowUp(ctx) {
+		return followUpRefusal(tool, "change "+what)
+	}
 	return policyRefusal(tool, fmt.Sprintf(
 		"this turn may not change %s: an owner is configured, and %s are changed only in the owner's own "+
 			"conversation. Nothing was changed. Tell the person to ask the owner.", what, what))
@@ -134,6 +138,9 @@ func refuseNonOwnerChange(ctx context.Context, tool, what string) *ToolResult {
 func refuseNonOwnerExecution(ctx context.Context, tool, what string) *ToolResult {
 	if !ownerOnlyApplies(ctx) {
 		return nil
+	}
+	if ownerFollowUp(ctx) {
+		return followUpRefusal(tool, what)
 	}
 	return policyRefusal(tool, fmt.Sprintf(
 		"this turn may not %s: an owner is configured, and the owner's plans are executed only in the "+

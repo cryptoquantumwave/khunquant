@@ -221,6 +221,9 @@ func enforceToolPolicy(ctx context.Context, name string, args map[string]any, de
 		if nonOwnerMayNotCall(ctx, name) {
 			return nonOwnerRefusal(name)
 		}
+		if followUpMayNotCall(ctx, name) {
+			return followUpRefusal(name, "use "+name)
+		}
 		if ToolOrigin(ctx) == OriginProactive && ProactiveTurnKind(ctx) == proactive.TurnReflection {
 			return policyRefusal(name, fmt.Sprintf("tool %q is not permitted in a reflection turn. It can read the owner's profile "+
 				"and intents and declare its suggestions with %s; it cannot message, write, trade or change anything.",
@@ -322,8 +325,9 @@ func rowGate(ctx context.Context, name string) (kind rowKind, msg string) {
 //
 // A turn that is not autonomous may call anything here, except that a person who is
 // not the owner is refused every trade, funds and owner-data read tool while an owner
-// is configured (owner_gate.go); its other limits are the per-tool rows, paper mode
-// and approvals. An autonomous turn may call the
+// is configured (owner_gate.go), and so is the follow-up of the owner's own request
+// every trade and funds tool (followup_ctx.go); its other limits are the per-tool rows,
+// paper mode and approvals. An autonomous turn may call the
 // read, notify and local-state classes, plus two exceptions that exist because
 // their jobs need them and that are bound to the job:
 //
@@ -354,7 +358,7 @@ func turnMayCall(ctx context.Context, name string) bool {
 	// accounts while an owner is configured (see nonOwnerMayNotCall). Decided before
 	// the origin shortcuts below, which let a person's turn call anything; the same
 	// answer hides the tool's definition and refuses its call.
-	if nonOwnerMayNotCall(ctx, name) {
+	if nonOwnerMayNotCall(ctx, name) || followUpMayNotCall(ctx, name) {
 		return false
 	}
 	origin := ToolOrigin(ctx)

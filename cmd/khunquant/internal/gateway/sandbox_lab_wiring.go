@@ -384,12 +384,15 @@ func (s simJournal) Record(kind, subject string, payload json.RawMessage) {
 
 // simTurnInfo tells the simulated model what kind of turn a call belongs to, from the
 // context the agent loop tagged. pkg/providers/sim cannot import pkg/tools; this can.
-// A sub-turn comes first (it keeps its parent's origin), then a proactive or reflection
+// The follow-up of a background tool comes first, then a sub-turn (both keep the origin of
+// the turn that started them), then a proactive or reflection
 // turn by its kind, then the legacy wake-ups by origin; a person's message, from a chat
 // or the console, is "user". An untagged context is "unknown", never a guess.
 func simTurnInfo(ctx context.Context) sim.CallInfo {
 	ci := sim.CallInfo{Origin: tools.ToolOrigin(ctx), TurnID: tools.TurnID(ctx), Sender: tools.ToolSender(ctx)}
 	switch kind := tools.ProactiveTurnKind(ctx); {
+	case tools.IsFollowUp(ctx):
+		ci.Turn = string(proactive.TurnApprovalFollowUp)
 	case tools.IsSubTurn(ctx):
 		ci.Turn = string(proactive.TurnSubTurn)
 	case kind != "":

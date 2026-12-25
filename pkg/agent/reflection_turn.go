@@ -142,9 +142,9 @@ type SessionLine struct{ Role, Text string }
 
 // SessionTail returns the last n user and assistant messages of the default agent's
 // session sessionKey, oldest first, and a fingerprint that changes whenever the user
-// says something new (their count and the last one's hash). Tool calls and tool results
-// are left out: they can hold pages fetched from the web, and the reflection reads
-// nothing from outside the process. A session that does not exist gives nothing.
+// says something new (their count and the last one's hash). Tool calls and tool results,
+// a background tool's included, are left out: they can hold pages fetched from the web,
+// and the reflection reads nothing from outside the process. A session that does not exist gives nothing.
 func (al *AgentLoop) SessionTail(sessionKey string, n int) (lines []SessionLine, fingerprint string) {
 	registry := al.GetRegistry()
 	if registry == nil {
@@ -156,7 +156,8 @@ func (al *AgentLoop) SessionTail(sessionKey string, n int) (lines []SessionLine,
 	}
 	users, last := 0, ""
 	for _, m := range agent.Sessions.GetHistory(sessionKey) {
-		if (m.Role != "user" && m.Role != "assistant") || len(m.ToolCalls) > 0 || m.ToolCallID != "" || strings.TrimSpace(m.Content) == "" {
+		if (m.Role != "user" && m.Role != "assistant") || len(m.ToolCalls) > 0 || m.ToolCallID != "" || strings.TrimSpace(m.Content) == "" ||
+			notAPersonsWords(m) {
 			continue
 		}
 		if m.Role == "user" {

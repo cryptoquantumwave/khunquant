@@ -1,5 +1,5 @@
 import { IconLoader2 } from "@tabler/icons-react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -9,7 +9,11 @@ import {
   type ProactiveStatus,
   putProactiveModes,
 } from "@/api/proactive"
-import { getMetrics } from "@/api/proactive-dashboard"
+import { AgenticField } from "@/components/proactive/agentic-field"
+import {
+  type AgenticDraft,
+  agenticFromStatus,
+} from "@/components/proactive/agentic-model"
 import { SwitchCardField } from "@/components/shared-form"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,7 +28,6 @@ import { Label } from "@/components/ui/label"
 
 const HEARTBEAT_MODES = ["legacy", "governed", "sweep"] as const
 const ATTENTION_MODES = ["off", "shadow", "live"] as const
-const VOICES = ["agent", "template"] as const
 
 const SELECT_CLASS =
   "border-input bg-background h-9 w-full rounded-md border px-3 py-2 text-sm"
@@ -35,7 +38,7 @@ interface Draft {
   attentionMode: string
   dailyBudget: string
   digest: boolean
-  voice: string
+  agentic: AgenticDraft
 }
 
 function fromStatus(s: ProactiveStatus): Draft {
@@ -45,7 +48,7 @@ function fromStatus(s: ProactiveStatus): Draft {
     attentionMode: s.configured.attention_mode,
     dailyBudget: String(s.configured.daily_budget),
     digest: s.configured.digest,
-    voice: s.configured.attention_voice,
+    agentic: agenticFromStatus(s),
   }
 }
 
@@ -67,30 +70,12 @@ function diff(saved: ProactiveStatus, d: Draft): ModesInput {
     out.daily_budget = budget
   }
   if (d.digest !== base.digest) out.digest = d.digest
-  if (d.voice !== base.voice) out.attention_voice = d.voice
-  return out
-}
-
-// BudgetSkips says how many of today's notices came from the template for want of budget. It
-// shows nothing when there are none, or when the gateway is not there to ask.
-function BudgetSkips() {
-  const { t } = useTranslation()
-  const query = useQuery({
-    queryKey: ["proactive", "metrics", 1],
-    queryFn: () => getMetrics(1),
-    refetchInterval: 60_000,
-    retry: false,
-  })
-  const skips = query.data?.metrics?.budget_skips_today.value
-  if (!skips || skips.notices === 0) return null
-  return (
-    <p className="text-xs text-amber-600 dark:text-amber-400">
-      {t("pages.agent.proactive.modes.voice_budget_skips", {
-        notices: skips.notices,
-        heartbeats: skips.heartbeats,
-      })}
-    </p>
+  if (d.agentic.mode !== base.agentic.mode) out.agentic_mode = d.agentic.mode
+  const custom = Object.entries(d.agentic.custom).filter(
+    ([f, writer]) => writer !== base.agentic.custom[f],
   )
+  if (custom.length > 0) out.agentic_custom = Object.fromEntries(custom)
+  return out
 }
 
 export function ModesSection({ status }: { status: ProactiveStatus }) {
@@ -187,45 +172,11 @@ export function ModesSection({ status }: { status: ProactiveStatus }) {
           </div>
         </div>
 
-        <fieldset className="space-y-1.5">
-          <legend className="text-sm font-medium">
-            {t("pages.agent.proactive.modes.voice")}
-          </legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {VOICES.map((v) => (
-              <label
-                key={v}
-                className="border-border/60 has-checked:border-primary flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm"
-              >
-                <input
-                  type="radio"
-                  name="proactive-voice"
-                  className="accent-primary mt-0.5"
-                  value={v}
-                  checked={current.voice === v}
-                  onChange={() => edit({ voice: v })}
-                />
-                <span>
-                  {t(`pages.agent.proactive.modes.voice_${v}`)}
-                  <span className="text-muted-foreground mt-0.5 block text-xs">
-                    {t(`pages.agent.proactive.modes.voice_${v}_hint`, {
-                      tokens: status.voice_tokens_per_notice.toLocaleString(),
-                    })}
-                  </span>
-                </span>
-              </label>
-            ))}
-          </div>
-          {current.voice === "agent" && !status.subsystems.effective.cognition && (
-            <p className="text-xs text-amber-600 dark:text-amber-400">
-              {t("pages.agent.proactive.modes.voice_needs_cognition")}
-            </p>
-          )}
-          {status.effective.attention_voice === "agent" && <BudgetSkips />}
-          <p className="text-muted-foreground text-xs">
-            {t("pages.agent.proactive.modes.voice_always_code")}
-          </p>
-        </fieldset>
+        <AgenticField
+          status={status}
+          draft={current.agentic}
+          onChange={(agentic) => edit({ agentic })}
+        />
 
         <div className="space-y-1.5">
           <Label htmlFor="proactive-daily-budget">
@@ -320,13 +271,6 @@ export function ModesSection({ status }: { status: ProactiveStatus }) {
                 </td>
                 <td>{status.configured.attention_mode}</td>
                 <td>{status.effective.attention_mode}</td>
-              </tr>
-              <tr>
-                <td className="py-1 font-sans">
-                  {t("pages.agent.proactive.modes.voice")}
-                </td>
-                <td>{status.configured.attention_voice}</td>
-                <td>{status.effective.attention_voice}</td>
               </tr>
             </tbody>
           </table>

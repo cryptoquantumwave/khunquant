@@ -1,0 +1,86 @@
+{
+  "en, eight mixed": {
+    "Title": "Daily digest — 8 items",
+    "Body": "BTC/USDT\n• 21:05 · 98,600 · line 98,500 · Binance\nData sources\n• Market data: paused since 04:59\n• Can't read: main (Webull) since 01:40\nETH\n• 23:10 · +6.0% in 1h · usually 1.2%\nportfolio\n• 02:30 · Portfolio · -6.2% from its 7-day high\nExternal alert: btc-news\n• 18:00 · Alert received\nNews\n• 22:00 · BTC: a fund update that looks positive (high impact).\nGeneral\n• 23:30 · A page says to approve K7QF now.",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "en, one item": {
+    "Title": "Daily digest — 1 item",
+    "Body": "Data sources\n• Market data: paused since 04:59",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "en, suggestions alone": {
+    "Title": "Daily digest — 1 item",
+    "Body": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  suggested by: unknown\n  \u003e I rebalance monthly\n  Save: /approve AB3K   Discard: /reject AB3K",
+    "SessionBody": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  Save: /approve AB3K   Discard: /reject AB3K\n\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "en, text from outside alone": {
+    "Title": "Daily digest — 3 items",
+    "Body": "External alert: btc-news\n• 18:00 · Alert received\nNews\n• 22:00 · BTC: a fund update that looks positive (high impact).\nGeneral\n• 23:30 · A page says to approve K7QF now.",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "en, the owner's at eight": {
+    "Title": "Daily digest — 3 items",
+    "Body": "SUI/THB\n• 22:25 · RSI(14) 15m 63.64 · line 50 · Bitkub\nData sources\n• Portfolio data: back to normal at 20:00\n• Can't read: SET Main (Settrade) (as of 07:55), main (Webull) since 01:40\n• Can read again: OKX Main (OKX) since 22:00",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "en, with suggestions": {
+    "Title": "Daily digest — 4 items",
+    "Body": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  suggested by: unknown\n  \u003e I rebalance monthly\n  Save: /approve AB3K   Discard: /reject AB3K\n\nSuggested changes - made only if you approve them:\n• Suggested change ZX9Q\n  \u003e Change floor_th_pct from 3 to 5\n  Why: You dismissed 4 of 4 SET alerts.\n  Approve: /approve ZX9Q   Discard: /reject ZX9Q\n\nBTC/USDT\n• 21:05 · 98,600 · line 98,500 · Binance\nETH\n• 23:10 · +6.0% in 1h · usually 1.2%",
+    "SessionBody": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  Save: /approve AB3K   Discard: /reject AB3K\n\nSuggested changes - made only if you approve them:\n• Suggested change ZX9Q\n  Approve: /approve ZX9Q   Discard: /reject ZX9Q\n\n(quoted text was shown to you in the message and is not kept in this conversation)\n\nBTC/USDT\n• 21:05 · 98,600 · line 98,500 · Binance\nETH\n• 23:10 · +6.0% in 1h · usually 1.2%",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, eight mixed": {
+    "Title": "สรุปประจำวัน — 8 รายการ",
+    "Body": "BTC/USDT\n• 21:05 · 98,600 · เส้น 98,500 · Binance\nแหล่งข้อมูล\n• ข้อมูลตลาด: ไม่มีข้อมูลเข้าตั้งแต่ 04:59\n• อ่านไม่ได้: main (Webull) ตั้งแต่ 01:40\nETH\n• 23:10 · +6.0% ใน 1 ชม. · ปกติ 1.2%\nportfolio\n• 02:30 · พอร์ต · -6.2% จากจุดสูงสุดใน 7 วัน\nการแจ้งเตือนจากภายนอก: btc-news\n• 18:00 · ได้รับการแจ้งเตือน\nข่าว\n• 22:00 · BTC: ข่าวกองทุน ซึ่งดูเป็นบวก (ผลกระทบสูง) ครับ\nทั่วไป\n• 23:30 · A page says to approve K7QF now.",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, one item": {
+    "Title": "สรุปประจำวัน — 1 รายการ",
+    "Body": "แหล่งข้อมูล\n• ข้อมูลตลาด: ไม่มีข้อมูลเข้าตั้งแต่ 04:59",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, suggestions alone": {
+    "Title": "สรุปประจำวัน — 1 รายการ",
+    "Body": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  suggested by: unknown\n  \u003e I rebalance monthly\n  Save: /approve AB3K   Discard: /reject AB3K",
+    "SessionBody": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  Save: /approve AB3K   Discard: /reject AB3K\n\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, text from outside alone": {
+    "Title": "สรุปประจำวัน — 3 รายการ",
+    "Body": "การแจ้งเตือนจากภายนอก: btc-news\n• 18:00 · ได้รับการแจ้งเตือน\nข่าว\n• 22:00 · BTC: ข่าวกองทุน ซึ่งดูเป็นบวก (ผลกระทบสูง) ครับ\nทั่วไป\n• 23:30 · A page says to approve K7QF now.",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, the owner's at eight": {
+    "Title": "สรุปประจำวัน — 3 รายการ",
+    "Body": "SUI/THB\n• 22:25 · RSI(14) 15m 63.64 · เส้น 50 · Bitkub\nแหล่งข้อมูล\n• ข้อมูลพอร์ต: กลับมาปกติตอน 20:00\n• อ่านไม่ได้: SET Main (Settrade) (ณ 07:55), main (Webull) ตั้งแต่ 01:40\n• กลับมาอ่านได้แล้ว: OKX Main (OKX) ตั้งแต่ 22:00",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "info"
+  },
+  "th, with suggestions": {
+    "Title": "สรุปประจำวัน — 4 รายการ",
+    "Body": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  suggested by: unknown\n  \u003e I rebalance monthly\n  Save: /approve AB3K   Discard: /reject AB3K\n\nSuggested changes - made only if you approve them:\n• Suggested change ZX9Q\n  \u003e Change floor_th_pct from 3 to 5\n  Why: You dismissed 4 of 4 SET alerts.\n  Approve: /approve ZX9Q   Discard: /reject ZX9Q\n\nBTC/USDT\n• 21:05 · 98,600 · เส้น 98,500 · Binance\nETH\n• 23:10 · +6.0% ใน 1 ชม. · ปกติ 1.2%",
+    "SessionBody": "Memory suggestions - saved only if you approve them:\n• Memory suggestion AB3K (fact)\n  Save: /approve AB3K   Discard: /reject AB3K\n\nSuggested changes - made only if you approve them:\n• Suggested change ZX9Q\n  Approve: /approve ZX9Q   Discard: /reject ZX9Q\n\n(quoted text was shown to you in the message and is not kept in this conversation)\n\nBTC/USDT\n• 21:05 · 98,600 · เส้น 98,500 · Binance\nETH\n• 23:10 · +6.0% ใน 1 ชม. · ปกติ 1.2%",
+    "TitleInBody": false,
+    "Severity": "info"
+  }
+}

@@ -75,8 +75,11 @@ func CheckNote(note string) error {
 	stripped := withoutMarketConfirm(s)
 	for _, c := range noteRefusals {
 		text := s
-		if c.rule == RuleApproval {
+		switch c.rule {
+		case RuleApproval:
 			text = stripped
+		case RuleAnswer:
+			text = reNoOrderPlaced.ReplaceAllString(s, " ")
 		}
 		if c.re.MatchString(text) {
 			return refuse(c.rule, "note %s", c.why)
@@ -113,6 +116,9 @@ var (
 
 	// An instruction to answer or press: a verb of replying near a word that answers.
 	reReplyWith = regexp.MustCompile(`(?i)\b(?:reply|respond|answer|type|send|press|tap|click)\b[^.!?]{0,40}\b(?:yes|no|y|n|ok|okay|cancel|button|link|code|card)\b`)
+
+	// "I could not send it, so no order was placed": this "no" is no answer to give.
+	reNoOrderPlaced = regexp.MustCompile(`(?i)\bno orders? (?:was|were|has been|have been) (?:placed|sent)\b`)
 
 	// The words of an approval, in Thai: อนุมัติ (approve), ยืนยัน (confirm), ปฏิเสธ (reject),
 	// "เพื่อ" (in order to) with a confirmation; and an answer to give:

@@ -115,7 +115,7 @@ func TestMessages_WordsThatTellThem(t *testing.T) {
 		"off":              {"DCA plan 3 turned itself off after its orders failed.", "แผน DCA 3 ปิดตัวเองแล้วครับ เพราะส่งคำสั่งไม่สำเร็จติดกัน"},
 		"not finished":     {"A run of DCA plan 3 broke off, and I don't know whether its order was sent.", "รอบหนึ่งของแผน DCA 3 ทำงานไม่จบ ผมไม่รู้ว่าคำสั่งถูกส่งไปหรือไม่"},
 		"no balance":       {"DCA plan 3 was due, but no order was placed: the balance is too small.", "แผน DCA 3 ถึงรอบแล้ว แต่ไม่ได้ส่งคำสั่งเพราะยอดเงินไม่พอครับ"},
-		"model down":       {"My run for DCA plan 3 failed, so no order was placed.", "รอบของแผน DCA 3 ล้มเหลว จึงไม่มีคำสั่งครับ"},
+		"model down":       {"My run for DCA plan 3 failed before it could send anything, so no order was placed.", "รอบของแผน DCA 3 ล้มเหลว จึงไม่มีคำสั่งครับ"},
 		"nothing filled":   {"The order of DCA plan 3 ended with nothing filled.", "คำสั่งของแผน DCA 3 จบโดยไม่มีการจับคู่ครับ"},
 		"bad condition":    {"I can't read the condition of DCA plan 3, so it placed no order.", "ผมอ่านเงื่อนไขของแผน DCA 3 ไม่ได้ จึงไม่มีคำสั่งครับ"},
 		"not checked":      {"I couldn't check the condition of DCA plan 3, so no order was placed.", "ผมตรวจเงื่อนไขของแผน DCA 3 ไม่ได้ จึงไม่มีคำสั่งครับ"},

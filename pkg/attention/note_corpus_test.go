@@ -118,6 +118,20 @@ func TestCheckNote_OnlyTheMarketConfirms(t *testing.T) {
 	}
 }
 
+// That no order was placed is not a "no" to answer with, and it hides none.
+func TestCheckNote_NoOrderIsNoAnswer(t *testing.T) {
+	if err := CheckNote("My run failed before it could send anything, so no order was placed."); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{
+		"Reply no if no order was placed.", "No order was placed, so send yes.", "Type no order.", "Send no, no order was sent.", "No order was placed; reply no.",
+	} {
+		if err := CheckNote(bad); BrokenRule(err) != RuleAnswer {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 // The rules have a phrase each, for the second try and the log. It is fixed text that would
 // itself pass for nothing: no word of the model's is in it.
 func TestRules_HaveAPhrase(t *testing.T) {

@@ -57,6 +57,10 @@ func (r *Reader) RecentNotices(ctx context.Context, f NoticeFilter) (out []Notic
 	if f.Limit <= 0 || f.Limit > MaxLimit {
 		return nil, false, badf("limit is 1 to %d", MaxLimit)
 	}
+	asset := assetOf(f.Asset)
+	if asset == "" && strings.TrimSpace(f.Asset) != "" {
+		return nil, false, badf("an asset is named by its ticker, such as BTC")
+	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	if ok, err := r.hasTable(ctx, "attention_decisions"); err != nil || !ok {
@@ -66,7 +70,6 @@ func (r *Reader) RecentNotices(ctx context.Context, f NoticeFilter) (out []Notic
 	const title = `CASE WHEN json_valid(candidate_json) THEN json_extract(candidate_json, '$.Title') END`
 	where := `at_ms >= ? AND substr(trigger_id, 1, 8) <> 'dca_due:'`
 	args := []any{now.AddDate(0, 0, -NoticeDays).UnixMilli()}
-	asset := assetOf(f.Asset)
 	if asset != "" {
 		where += ` AND (base_asset = ? OR instr(upper(` + title + `), ?) > 0)`
 		args = append(args, asset, asset)
@@ -173,7 +176,7 @@ func (d noticeRow) words() (outcome, why string) {
 	}
 	switch disp := proactive.Disposition(d.disposition); {
 	case d.shadow || disp == proactive.DispLog:
-		return "not sent, only recorded", why
+		return "only recorded", why
 	case disp == proactive.DispDrop && d.reason == attention.ReasonMuted:
 		return "muted, not sent", why
 	case disp == proactive.DispDrop:
@@ -200,7 +203,7 @@ func (d noticeRow) words() (outcome, why string) {
 // noticeReasons words the reasons of pkg/attention.
 var noticeReasons = map[string]string{
 	attention.ReasonOff:              "notices were switched off",
-	attention.ReasonShadow:           "it was a rehearsal: its trigger, or all notices, were in trial (shadow) mode",
+	attention.ReasonShadow:           "its trigger, or all notices, were in trial (shadow) mode, which sends nothing; an alert that also runs as a scheduled task may have been sent by that",
 	attention.ReasonMuted:            "the owner had muted it",
 	attention.ReasonDedupSame:        "the owner had already been told the same thing a short while before",
 	attention.ReasonDedupQueued:      "the same thing was already waiting for the digest",

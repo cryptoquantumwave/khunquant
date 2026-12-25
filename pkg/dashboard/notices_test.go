@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,7 +59,7 @@ func TestRecentNotices_WhatBecameOfEach(t *testing.T) {
 		"a repeat":  {d: dec{at: ago(time.Hour), disp: "drop", reason: attention.ReasonDedupSame}, outcome: "dropped, not sent", whyIn: "already been told"},
 		"inhibited": {d: dec{at: ago(time.Hour), disp: "drop", reason: attention.ReasonInhibitedPrefix + "dn:12:SECRET"}, outcome: "dropped, not sent", whyIn: "larger problem"},
 		"over":      {d: dec{at: ago(time.Hour), disp: "drop", reason: attention.ReasonEndedBeforeDigest}, outcome: "dropped, not sent", whyIn: "over before the digest"},
-		"rehearsal": {d: dec{at: ago(time.Hour), disp: "log", reason: attention.ReasonShadow}, sql: `UPDATE attention_decisions SET shadow = 1`, outcome: "not sent, only recorded", whyIn: "rehearsal"},
+		"rehearsal": {d: dec{at: ago(time.Hour), disp: "log", reason: attention.ReasonShadow}, sql: `UPDATE attention_decisions SET shadow = 1`, outcome: "only recorded", whyIn: "may have been sent by that"},
 		"a reason from a later version": {d: dec{at: ago(time.Hour), disp: "drop", reason: "SECRET_reason"}, outcome: "dropped, not sent", whyIn: reasonUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -200,7 +201,9 @@ func TestRecentNotices_ByAsset(t *testing.T) {
 	if got, _ := g.notices(NoticeFilter{Asset: "SOL"}); len(got) != 0 {
 		t.Errorf("SOL: %+v", got)
 	}
-	if got, _ := g.notices(NoticeFilter{Asset: "%"}); len(got) != 5 {
-		t.Errorf("a filter that names nothing: %d", len(got))
+	for _, asset := range []string{"%", "บิตคอยน์"} { // not "all of them"
+		if got, _, err := g.r.RecentNotices(context.Background(), NoticeFilter{Asset: asset, Limit: 5}); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("%q: %+v, %v", asset, got, err)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -81,9 +82,9 @@ type listedNotice struct {
 
 // noticesLeftOut is said with every answer: a list without a message is no proof that the
 // message was not sent.
-const noticesLeftOut = "This list holds alerts and notices the system raised by itself. It does not hold the results of DCA runs " +
-	"(see get_dca_history), order approvals, or what scheduled tasks sent, so do not say that nothing was sent because it is not " +
-	"here. An alert whose condition has not been met is not here either."
+const noticesLeftOut = "This list holds the notices the system decided on by itself. It does not hold the results of DCA runs " +
+	"(see get_dca_history), order approvals, or what scheduled tasks sent, and an alert can run as a scheduled task (see the cron tool). " +
+	"So do not say that nothing was sent because it is not here. An alert whose condition has not been met is not here either."
 
 func (t *ListRecentNoticesTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
 	// The same predicate that hides the definition.
@@ -103,7 +104,10 @@ func (t *ListRecentNoticesTool) Execute(ctx context.Context, args map[string]any
 		mode, digest = t.cfg.Proactive.Effective().AttentionMode, t.cfg.Proactive.Attention.Digest
 	}
 	list, more, err := t.reader.RecentNotices(ctx, dashboard.NoticeFilter{Asset: asset, Limit: limit, NoDigest: !digest})
-	if err != nil {
+	switch {
+	case errors.Is(err, dashboard.ErrBadRequest):
+		return ErrorResult("asset must be a ticker, such as BTC. Nothing was read.").WithError(err)
+	case err != nil:
 		return ErrorResult("could not read the record of notices").WithError(err)
 	}
 
@@ -111,9 +115,9 @@ func (t *ListRecentNoticesTool) Execute(ctx context.Context, args map[string]any
 	switch mode {
 	case config.ProactiveModeLive:
 	case config.ProactiveModeShadow:
-		b.WriteString("Notices are in trial (shadow) mode now: they are recorded and not sent.\n")
+		b.WriteString("Notices are in trial (shadow) mode now: they are recorded here and not sent. Alerts may still go out as scheduled tasks.\n")
 	default:
-		b.WriteString("Notices are switched off now: none is raised or sent.\n")
+		b.WriteString("This record is switched off now, so it gets no new rows. Alerts may still go out as scheduled tasks.\n")
 	}
 	about := ""
 	if asset != "" {

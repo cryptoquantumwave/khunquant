@@ -169,7 +169,8 @@ func TestListRecentNotices_EmptyModesAndLimits(t *testing.T) {
 	// An empty list is not "nothing was sent".
 	f := &fakeNotices{}
 	res := run(noticesCfg(), f, nil)
-	if res.IsError || !strings.HasPrefix(res.ForLLM, "No notice in the last 30 days.") || !strings.Contains(res.ForLLM, "do not say that nothing was sent") {
+	if res.IsError || !strings.HasPrefix(res.ForLLM, "No notice in the last 30 days.") || !strings.Contains(res.ForLLM, "do not say that nothing was sent") ||
+		!strings.Contains(res.ForLLM, "an alert can run as a scheduled task") {
 		t.Errorf("empty: %q", res.ForLLM)
 	}
 	if f.got.Limit != defaultNotices || f.got.NoDigest {
@@ -180,10 +181,11 @@ func TestListRecentNotices_EmptyModesAndLimits(t *testing.T) {
 	if run(cfg, f, nil); !f.got.NoDigest {
 		t.Error("the list is not told that the digest is off")
 	}
-	for mode, want := range map[string]string{config.ProactiveModeShadow: "trial (shadow) mode", config.ProactiveModeOff: "switched off now"} {
+	for mode, want := range map[string]string{config.ProactiveModeShadow: "trial (shadow) mode", config.ProactiveModeOff: "record is switched off now"} {
 		cfg := noticesCfg()
 		cfg.Proactive.Attention.Mode = mode
-		if res := run(cfg, f, nil); !strings.Contains(res.ForLLM, want) {
+		// The alert tools make scheduled tasks then, and those are sent.
+		if res := run(cfg, f, nil); !strings.Contains(res.ForLLM, want) || !strings.Contains(res.ForLLM, "Alerts may still go out as scheduled tasks") {
 			t.Errorf("mode %s: %q", mode, res.ForLLM)
 		}
 	}
@@ -191,6 +193,9 @@ func TestListRecentNotices_EmptyModesAndLimits(t *testing.T) {
 		if NewListRecentNoticesTool(f, noticesCfg()).Execute(ctx, map[string]any{"limit": in}); f.got.Limit != want {
 			t.Errorf("limit %v: asked for %d, want %d", in, f.got.Limit, want)
 		}
+	}
+	if res := run(noticesCfg(), &fakeNotices{err: dashboard.ErrBadRequest}, map[string]any{"asset": "บิตคอยน์"}); !res.IsError || !strings.Contains(res.ForLLM, "ticker") {
+		t.Errorf("an asset that is no ticker: %+v", res)
 	}
 	if res := run(noticesCfg(), &fakeNotices{err: errors.New("no such column: SECRET")}, nil); !res.IsError || strings.Contains(res.ForLLM+res.ForUser, "SECRET") {
 		t.Errorf("a failed read: %+v", res)

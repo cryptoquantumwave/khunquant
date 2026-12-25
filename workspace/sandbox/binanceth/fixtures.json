@@ -134,6 +134,20 @@
   },
   {
     "method": "GET",
+    "path_prefix": "/api/v1/ticker/price",
+    "query": {
+      "symbol": "USDT/THB"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "symbol": "USDT/THB",
+        "price": "34.00"
+      }
+    }
+  },
+  {
+    "method": "GET",
     "path_prefix": "/api/v1/depth",
     "query": {
       "symbol": "BTCTHB"

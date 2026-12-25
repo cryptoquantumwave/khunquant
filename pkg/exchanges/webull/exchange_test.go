@@ -115,6 +115,38 @@ func TestWebullExchange_GetWalletBalances_Success(t *testing.T) {
 	}
 }
 
+// The figures Webull gives beside a currency's cash count the holdings: they do not travel
+// with the cash, where they were taken for its value.
+func TestWebullExchange_CashCarriesNoHoldingsValue(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case endpointTokenCreate:
+			json.NewEncoder(w).Encode(TokenResponse{Token: "test-token", Expires: 9999999999999, Status: "NORMAL"})
+		case endpointBalance:
+			json.NewEncoder(w).Encode(BalanceResponse{AccountCurrencyAssets: []CurrencyAsset{
+				{Currency: "USD", CashBalance: "1000", MarketValue: "130", NetLiquidationValue: "1130", BuyingPower: "900"},
+				{Currency: "THB", CashBalance: "5", MarketValue: "130", NetLiquidationValue: "135", BuyingPower: "5"},
+			}})
+		}
+	}))
+	defer server.Close()
+
+	ex := newTestExchange(t, server)
+	balances, err := ex.GetWalletBalances(context.Background(), "cash")
+	if err != nil || len(balances) != 2 {
+		t.Fatalf("balances = %+v, %v", balances, err)
+	}
+	for _, b := range balances {
+		if len(b.Extra) != 1 || b.Extra["buying_power"] == "" {
+			t.Errorf("%s cash carries %v, want its buying power only", b.Asset, b.Extra)
+		}
+	}
+	if ex.ValuationRevision() == "" {
+		t.Error("the change of valuation is not marked: a stored total would be compared with a new one")
+	}
+}
+
 func TestWebullExchange_GetWalletBalances_Error(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

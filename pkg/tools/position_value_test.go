@@ -9,6 +9,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 )
 
 // noQuoteBroker is a USD stock broker whose account has no market-data permission: 1,000 USD
@@ -30,7 +31,7 @@ func noQuoteBroker() *totalValueStubExchange {
 		},
 		balances: []exchanges.WalletBalance{
 			row("USD", "cash", 1000, "130", 0),
-			row("THB", "cash", 5, "130", 0), // a cash row's market value is that of the holdings
+			row("THB", "cash", 5, "130", 0), // what a broker may report beside cash is the holdings'
 			row("NVII", "stock", 8, "0", 100),
 			row("MVAL", "stock", 1, "30", 0),
 			row("ZZZ", "stock", 5, "0", 0),
@@ -74,6 +75,58 @@ func TestTotalValue_HoldingValuedFromTheBrokersPosition(t *testing.T) {
 				t.Errorf("ZZZ and THB are unknown, not 0:\n%s", res.ForLLM)
 			}
 		})
+	}
+}
+
+// THB cash at a USD broker counts at the rate another account gives, in both forms.
+func TestTotalValue_ForeignCashAtTheRate(t *testing.T) {
+	ex := noQuoteBroker()
+	ex.prices["THB"] = 77 // a stock of that ticker: never asked for
+	delete(ex.priceErrs, "THB")
+	cfg := webullStubConfig(t, "tv-cash", ex)
+	newPricedVenue(t, "bitkub").setTicker("USDT/THB", 0, 0, 40)
+	cfg.Exchanges.Bitkub = config.BitkubExchangeConfig{Enabled: true, Accounts: []config.ExchangeAccount{{Name: "tv-cash-rate"}}}
+	ex.balances[1].Free = 400
+	broker.ResetUSDRateCache()
+	for name, args := range map[string]map[string]any{
+		"one exchange": {"exchange": "webull", "quote": "USD"},
+		"all accounts": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := NewExchangeTotalValueTool(cfg).Execute(context.Background(), args)
+			wantText(t, res, "1140.00") // 1,000 USD, 130 of holdings, 400 THB at 40
+			if _, unpriced, _ := strings.Cut(res.ForLLM, "could not price: "); strings.Contains(unpriced, "THB") {
+				t.Errorf("THB has a rate:\n%s", res.ForLLM)
+			}
+		})
+	}
+}
+
+// cashOnlyBroker is a stock broker as get_portfolio_allocation reads it: its plain balances
+// are cash, and it sells a stock with the ticker THB.
+type cashOnlyBroker struct{ *pricedVenue }
+
+func (cashOnlyBroker) FetchPrice(_ context.Context, asset, quote string) (float64, error) {
+	if quote != "USD" {
+		return 0, errors.New("only USD quotes are supported")
+	}
+	return map[string]float64{"THB": 77}[asset], nil
+}
+
+func TestPortfolioAllocation_BrokerCashAtTheRate(t *testing.T) {
+	v := cashOnlyBroker{newPricedVenue(t, "webull")}
+	v.category = broker.CategoryStock
+	v.balances = []broker.Balance{{Asset: "USD", Free: 1000}, {Asset: "THB", Free: 400}}
+	broker.RegisterFactory("webull", func(*config.Config) (broker.Provider, error) { return v, nil })
+	rate := newPricedVenue(t, "bitkub")
+	rate.setTicker("USDT/THB", 0, 0, 40)
+	rate.balances = nil
+	cfg := webullStubConfig(t, "alloc-cash", noQuoteBroker())
+	cfg.Exchanges.Bitkub = config.BitkubExchangeConfig{Enabled: true, Accounts: []config.ExchangeAccount{{Name: "alloc-cash-rate"}}}
+	broker.ResetUSDRateCache()
+	for _, quote := range []string{"USD", "USDT"} {
+		res := NewPortfolioAllocationTool(cfg).Execute(context.Background(), map[string]any{"quote": quote})
+		wantText(t, res, "total: 1010.00") // 1,000 USD and 400 THB at 40
 	}
 }
 

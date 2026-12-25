@@ -55,7 +55,8 @@ type CollectResult struct {
 	// that were successfully read (sorted; empty wallets count). Two totals for
 	// the same account are comparable only if their wallet lists are equal: a
 	// wallet type that failed this time but not last time makes the total look
-	// like a loss.
+	// like a loss. An exchange valued in another way than an earlier release did
+	// (exchanges.RevaluedExchange) also lists its revision, for the same reason.
 	AccountWallets map[string][]string
 
 	// WalletErrorsByAccount records wallet types that failed inside an
@@ -364,6 +365,10 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 			wallets[acctLabel] = read
 		}
 
+		if re, ok := ex.(exchanges.RevaluedExchange); ok {
+			wallets[acctLabel] = append(wallets[acctLabel], "valued:"+re.ValuationRevision())
+		}
+
 		pe, canPrice := ex.(exchanges.PricedExchange)
 		var unpriced []string
 
@@ -383,7 +388,12 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 			}
 
 			priced := false
-			if canPrice {
+			if b.WalletType == exchanges.WalletCash && !strings.EqualFold(b.Asset, eQuote) {
+				if rate, err := broker.CashPrice(ctx, cfg, b.Asset, eQuote); err == nil {
+					pos.Price, pos.Value = rate, qty*rate
+					priced = true
+				}
+			} else if canPrice {
 				price, err := pe.FetchPrice(ctx, b.Asset, eQuote)
 				if err == nil {
 					pos.Price = price

@@ -315,11 +315,9 @@ func (a *webullAdapter) GetWalletBalances(ctx context.Context, walletType string
 			for _, asset := range balResp.AccountCurrencyAssets {
 				cashBal := parseFloat(asset.CashBalance)
 				if cashBal > 0 {
-					extra := map[string]string{
-						"buying_power":          asset.BuyingPower,
-						"market_value":          asset.MarketValue,
-						"net_liquidation_value": asset.NetLiquidationValue,
-					}
+					// The entry's market_value and net_liquidation_value are not passed
+					// on: they count the holdings, not this cash.
+					extra := map[string]string{"buying_power": asset.BuyingPower}
 					result = append(result, broker.WalletBalance{
 						Balance: broker.Balance{
 							Asset:  asset.Currency,

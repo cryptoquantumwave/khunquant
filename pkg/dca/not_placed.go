@@ -10,6 +10,7 @@ import (
 const (
 	NotDue           = "not_due" // there was nothing to do; the owner is told nothing
 	RunFailed        = "run_failed"
+	OrderNotSent     = "order_not_sent" // the turn ended normally without the order tool
 	Killed           = "killed"
 	ToolOff          = "tool_off"
 	NoPermission     = "no_permission"
@@ -40,6 +41,7 @@ func (w words) in(th bool) string {
 
 var notPlacedWhy = map[string]words{
 	RunFailed:     {"the assistant's run failed before it could send the order", "การทำงานของผู้ช่วยล้มเหลวก่อนส่งคำสั่ง"},
+	OrderNotSent:  {"the assistant ended its run without sending the order", "ผู้ช่วยจบรอบโดยไม่ได้ส่งคำสั่ง"},
 	Killed:        {"the kill switch (/stop) is on", "สวิตช์หยุดฉุกเฉิน (/stop) เปิดอยู่"},
 	ToolOff:       {"the tools that place scheduled orders are turned off", "เครื่องมือส่งคำสั่งตามเวลาถูกปิดอยู่"},
 	NoPermission:  {"the account is not allowed to trade", "บัญชีนี้ไม่ได้รับอนุญาตให้ซื้อขาย"},
@@ -119,9 +121,13 @@ func NotPlacedText(th, paper bool, p *Plan, code string) string {
 	if !ok {
 		out += fmt.Sprintf(pickText(th, " %d refused orders in a row turn it off.", " ถ้าถูกปฏิเสธติดกัน %d ครั้ง แผนจะปิดตัวเอง"), FailedAttemptsLimit)
 	}
-	if code == RunFailed {
+	switch code {
+	case RunFailed:
 		out += pickText(th, " If this keeps happening, check the AI model and its credit in the settings.",
 			" ถ้าเกิดซ้ำบ่อย ให้ตรวจโมเดล AI และเครดิตในการตั้งค่า")
+	case OrderNotSent:
+		out += pickText(th, " If this keeps happening, choose another AI model in the settings.",
+			" ถ้าเกิดซ้ำบ่อย ให้เลือกโมเดล AI อื่นในการตั้งค่า")
 	}
 	return out
 }

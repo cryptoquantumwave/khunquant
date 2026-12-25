@@ -201,18 +201,63 @@ func TestDCANotPlaced_SilentWhenItIsNotSoOrNotNews(t *testing.T) {
 	r.check()
 	assertText(t, "an open claim", r.got())
 
-	// The model said why, or the receipt speaks.
-	r = newQuietRig(t, "quiet-model")
-	r.says(t, "Not placed: no price.")
-	r.venue.tickerErr = errors.New("down")
-	r.check()
-	if got := r.got(); got != "Not placed: no price." {
-		t.Errorf("the model's answer: %q", got)
-	}
+	// The receipt speaks.
 	r = newQuietRig(t, "quiet-receipt")
 	r.check() // places the order, then the model fails
 	if got := r.got(); !strings.HasPrefix(got, "DCA plan 1: sold") || strings.Contains(got, "\n") {
 		t.Errorf("the receipt: %q", got)
+	}
+}
+
+// boastingModel ends its turn normally, says that it sold, and called no tool.
+type boastingModel struct{ *talkingModel }
+
+func (m boastingModel) ProcessDirectWithChannel(context.Context, string, string, string, string, bool) (string, error) {
+	return m.reply, nil
+}
+
+func TestDCANotPlaced_AClaimWithoutAnOrderIsNotSent(t *testing.T) {
+	for _, thai := range []bool{false, true} {
+		for _, reply := range []string{"SOLD 300 USDT of SUI, done.", emptyReply, limitReply} {
+			r := newQuietRig(t, "quiet-boast")
+			r.thai = thai
+			r.uses(t, boastingModel{&talkingModel{r.model, reply, r.sink}})
+			r.check()
+			got, want := r.got(), []string{"no order was placed: the assistant ended its run without sending the order", "The plan stays on"}
+			if thai {
+				want = []string{"ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะผู้ช่วยจบรอบโดยไม่ได้ส่งคำสั่ง", "แผนยังเปิดอยู่"}
+			}
+			assertText(t, reply, got, want...)
+			if strings.Contains(got, reply) || strings.Contains(got, "\n") {
+				t.Errorf("the owner got %q", got)
+			}
+			r.now = r.now.Add(15 * time.Minute)
+			r.check()
+			assertText(t, "the next candle", r.got())
+		}
+	}
+}
+
+// Why an order was refused is said by code, once, whatever the model makes of it.
+func TestDCANotPlaced_TheModelsReasonIsNotSent(t *testing.T) {
+	r := newQuietRig(t, "quiet-reason")
+	r.venue.orderErr = &ccxt.Error{Type: "InsufficientFunds", Message: quietSecret}
+	r.says(t, "I could not sell: MODEL-REASON.")
+	r.check()
+	got := r.got()
+	assertText(t, "first refusal", got, "no order was placed: not enough balance")
+	if strings.Contains(got, "MODEL-REASON") || strings.Contains(got, "\n") {
+		t.Errorf("the owner got %q", got)
+	}
+	r.now = r.now.Add(15 * time.Minute)
+	r.check()
+	assertText(t, "second refusal", r.got())
+	r.now = r.now.Add(15 * time.Minute)
+	r.check()
+	got = r.got()
+	assertText(t, "third refusal", got, "turned itself off after 3 failed attempts")
+	if strings.Contains(got, "MODEL-REASON") || strings.Contains(got, "\n") {
+		t.Errorf("the owner got %q", got)
 	}
 }
 

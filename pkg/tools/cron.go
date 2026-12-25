@@ -432,24 +432,11 @@ func noAnswerText(th bool, jobName string, limit bool) string {
 		"งานตามเวลา '%s' ทำงานแล้ว แต่โมเดล AI ไม่ได้ให้คำตอบ รอบนี้จึงไม่มีผล ถ้ายังต้องการ สั่งฉันทำตอนนี้ได้เลย ถ้าเกิดซ้ำบ่อย ให้ตรวจโมเดลและเครดิตในการตั้งค่า"), jobName)
 }
 
-// ExecuteReportedJob is ExecuteJob for an agent job whose runs code tells the owner
-// about. told is asked after the turn: when it says yes the model's answer is
-// dropped. Text that only stands in for an answer is never sent. answered reports
-// whether an answer was sent.
-func (t *CronTool) ExecuteReportedJob(ctx context.Context, job *cron.CronJob, told func() bool) (res string, answered bool, err error) {
-	return t.executeJob(ctx, job, told)
-}
-
 // ExecuteJob executes a cron job through the agent. A non-nil error means the
 // run failed; the cron service records it as the job's LastError. Failures are
 // deliberately not pushed to the user's chat (see
 // TestCronTool_ExecuteJobReturnsErrorWithoutPublish).
 func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) (string, error) {
-	res, _, err := t.executeJob(ctx, job, nil)
-	return res, err
-}
-
-func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func() bool) (res string, answered bool, err error) {
 	// Get channel/chatID from job payload
 	channel := job.Payload.Channel
 	chatID := job.Payload.To
@@ -472,7 +459,7 @@ func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func(
 				ChatID:  chatID,
 				Content: fmt.Sprintf("Scheduled command '%s' skipped: command execution is disabled", job.Payload.Command),
 			})
-			return "ok", false, nil
+			return "ok", nil
 		}
 
 		args := map[string]any{
@@ -497,9 +484,9 @@ func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func(
 			ChatID:  chatID,
 			Content: output,
 		}); err != nil {
-			return "", false, err
+			return "", err
 		}
-		return "ok", false, nil
+		return "ok", nil
 	}
 
 	// Determine message generation strategy
@@ -516,9 +503,9 @@ func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func(
 			ChatID:  chatID,
 			Content: job.Payload.Message,
 		}); err != nil {
-			return "", false, err
+			return "", err
 		}
-		return "ok", false, nil
+		return "ok", nil
 	}
 
 	// For deliver=false OR directive mode, process through the agent, in a session
@@ -554,7 +541,7 @@ func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func(
 	// At most one LLM-backed job at a time; wait for the slot honouring ctx so a
 	// job timeout or service stop is not stuck behind a long-running turn.
 	if err := acquireLLMSlot(ctx); err != nil {
-		return "", false, &jobError{msg: fmt.Sprintf("waiting for another scheduled agent job to finish: %v", err), err: err}
+		return "", &jobError{msg: fmt.Sprintf("waiting for another scheduled agent job to finish: %v", err), err: err}
 	}
 
 	// Call agent with the prepared prompt. Every cron turn is stateless
@@ -578,23 +565,21 @@ func (t *CronTool) executeJob(ctx context.Context, job *cron.CronJob, told func(
 		// raw error dump. We deliberately do NOT publish to the channel here —
 		// scheduled-job failures are surfaced via the job result, not pushed to
 		// the user's chat (see TestCronTool_ExecuteJobReturnsErrorWithoutPublish).
-		return "", false, &jobError{msg: providers.FriendlyError(err), err: err}
+		return "", &jobError{msg: providers.FriendlyError(err), err: err}
 	}
 
-	noAnswer := response == EmptyReply || response == ToolLimitReply || told != nil && strings.TrimSpace(response) == ""
-	switch {
-	case told != nil && (noAnswer || told()):
-		logger.InfoCF("cron", "Answer of a reported run not sent", map[string]any{
-			"job_id": job.ID, "no_answer": noAnswer, "chars": len(response),
-		})
-		response = ""
-	case noAnswer:
+	if scope, ok := AutomationScopeFrom(ctx); ok && scope.Quiet {
+		// The model may say it did what it did not. Its words stay in the session.
+		logger.InfoCF("cron", "Answer of a reported run not sent", map[string]any{"job_id": job.ID, "chars": len(response)})
+		return "ok", nil
+	}
+	if response == EmptyReply || response == ToolLimitReply {
 		response = noAnswerText(t.thai != nil && t.thai(), job.Name, response == ToolLimitReply)
 	}
 	if response != "" {
 		t.executor.PublishResponseIfNeeded(ctx, channel, chatID, sessionKey, response)
 	}
-	return "ok", response != "", nil
+	return "ok", nil
 }
 
 // cronSessionKey is the isolated session for a job's agent turns, built from the

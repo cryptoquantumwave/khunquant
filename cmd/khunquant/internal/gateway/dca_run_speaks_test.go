@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	ccxt "github.com/ccxt/ccxt/go/v4"
-
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 )
@@ -57,34 +55,6 @@ func TestDCARun_OnlyTheReceiptSpeaks(t *testing.T) {
 		if r.venue.orders != 1 || len(r.sink.texts) != 1 || !strings.HasPrefix(r.sink.texts[0], "DCA plan 1: sold 12.5 SUI") {
 			t.Errorf("reply %q: orders = %d, the owner got %q", reply, r.venue.orders, r.sink.texts)
 		}
-	}
-}
-
-// A refused order leaves no receipt: the model's own answer is then what tells the
-// owner. Text the agent loop puts in place of an answer never does.
-func TestDCARun_RefusedOrderIsToldByTheModelUntilThePlanTurnsOff(t *testing.T) {
-	r := newReceiptRig(t, "speaks-refused", 1)
-	r.venue.orderErr = &ccxt.Error{Type: "InsufficientFunds", Message: "no balance"}
-	r.says(t, "The order was refused: not enough SUI.")
-	r.tick(false)
-	if len(r.sink.texts) != 1 || r.sink.texts[0] != "The order was refused: not enough SUI." {
-		t.Fatalf("the owner got %q (%s)", r.sink.texts, r.model.result.ForLLM)
-	}
-	for _, reply := range []string{emptyReply, limitReply} {
-		r.sink.texts = nil
-		c := newReceiptRig(t, "speaks-refused-empty", 1)
-		c.venue.orderErr = r.venue.orderErr
-		c.says(t, reply)
-		c.tick(false)
-		if len(c.sink.texts) != 0 {
-			t.Errorf("reply %q: the owner got %q", reply, c.sink.texts)
-		}
-	}
-	r.tick(false)
-	r.sink.texts = nil
-	r.tick(false)
-	if len(r.sink.texts) != 1 || !strings.Contains(r.sink.texts[0], "turned itself off after 3 failed attempts") {
-		t.Errorf("after the third refusal the owner got %q", r.sink.texts)
 	}
 }
 

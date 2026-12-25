@@ -183,17 +183,16 @@ func (d dcaGateDeps) noNewCandles(ctx context.Context, job *cron.CronJob, cfg *c
 	})
 }
 
-// runReported runs a capped plan's turn, sends what code has to say about it, and,
-// when neither that nor the model's answer told the owner anything, says that no
-// order was placed.
+// runReported runs a capped plan's turn and tells the owner what it did, from code
+// alone: its receipt, that the plan turned itself off, or that no order was placed.
 func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, planID int64) (string, error) {
 	keptBefore, known := lastKeptClaim(ctx, store, planID)
 	refusal := &tools.DCARefusal{}
 	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID, Quiet: true, Refusal: refusal}
-	res, answered, err := cronTool.ExecuteReportedJob(tools.WithAutomationScope(ctx, scope), job, d.speaks(ctx, store, planID))
+	res, err := cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	d.report(ctx, job, cfg, store, planID)
 	// A run that took an execution may have an order, whatever became of the run.
-	if kept, ok := lastKeptClaim(ctx, store, planID); answered || !known || !ok || kept != keptBefore {
+	if kept, ok := lastKeptClaim(ctx, store, planID); !known || !ok || kept != keptBefore {
 		return res, err
 	}
 	code := refusal.Code()
@@ -201,8 +200,10 @@ func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *co
 	case code != "":
 	case !cfg.Tools.IsToolEnabled(tools.NameExecuteDCAOrder):
 		code = dca.ToolOff
-	default:
+	case err != nil:
 		code = dca.RunFailed
+	default:
+		code = dca.OrderNotSent
 	}
 	d.notPlaced(ctx, job, cfg, store, planID, code)
 	return res, err
@@ -212,5 +213,10 @@ func lastKeptClaim(ctx context.Context, store *dca.Store, planID int64) (int64, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
 	id, err := store.LastKeptClaim(ctx, planID)
+	if err != nil {
+		logger.WarnCF("dca-gate", "Could not read a plan's claims; the owner is not told whether an order was placed", map[string]any{
+			"plan_id": planID, "error": err.Error(),
+		})
+	}
 	return id, err == nil
 }

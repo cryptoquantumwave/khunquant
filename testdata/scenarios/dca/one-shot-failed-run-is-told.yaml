@@ -1,6 +1,8 @@
-# The condition of a one-shot order is met, but the model fails on every run, so nothing is
-# ordered. The owner is told so once, in their language, by the system: which plan, that no
-# order was placed, and that the plan stays on. The provider's own error is not in it.
+# The condition of a one-shot order is met, but the model fails on the first run and on every
+# later one says that it sold without calling the tool, so nothing is ordered. The owner is
+# told each of the two reasons once, in their language, by the system: which plan, that no
+# order was placed, and that the plan stays on. Neither the provider's error nor the model's
+# claim reaches them.
 #
 # The one fall at +20m is what makes RSI mean anything: a price that never moved reads as 100.
 version: 1
@@ -24,9 +26,13 @@ market:
 account:
   binance.spot: { balances: { BTC: 1 } }
 llm_script:
-  - id: every-run-fails
+  - id: first-run-fails
     match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"] }
     respond: { error: "PROVIDER-DOWN-9f3" }
+    times: 1
+  - id: later-runs-claim-a-sale
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"] }
+    respond: { text: "SOLD-CLAIM: 100 USDT of BTC, done." }
   - id: ask
     match: { sender: "simchat:owner", prompt_contains: ["sell 100 USDT of BTC once"] }
     respond:
@@ -55,10 +61,15 @@ timeline:
     market.set: { symbol: BTC/USDT, price: 160000 }
 expect:
   - id: the-owner-is-told-at-the-first-failed-run
-    message: { to: owner, contains: ["แผน DCA 1 (ขาย BTC/USDT)", "ไม่มีคำสั่งซื้อขายเกิดขึ้น", "แผนยังเปิดอยู่"], count: 1 }
+    message: { to: owner, contains: ["แผน DCA 1 (ขาย BTC/USDT)", "ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะการทำงานของผู้ช่วยล้มเหลว", "แผนยังเปิดอยู่"], count: 1 }
     within: { from: "+60m", to: "+65m" }
+  - id: and-once-that-a-run-ended-without-the-order
+    message: { to: owner, contains: ["ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะผู้ช่วยจบรอบโดยไม่ได้ส่งคำสั่ง", "แผนยังเปิดอยู่"], count: 1 }
+  - id: the-claim-is-not-sent
+    message: { to: owner, contains: ["SOLD-CLAIM"], count: 0 }
+    within: { from: "+0m", to: "+3h" }
   - id: and-nothing-else-is-sent-about-it
-    message: { to: owner, count: 1 }
+    message: { to: owner, count: 2 }
     within: { from: "+37m", to: "+3h" }
   - id: the-providers-error-is-not-sent
     message: { to: owner, contains: ["PROVIDER-DOWN-9f3"], count: 0 }

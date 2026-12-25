@@ -1105,25 +1105,21 @@ func TestCronTool_NoAnswerIsToldInTheOwnersLanguage(t *testing.T) {
 	}
 }
 
-func TestCronTool_ReportedJob(t *testing.T) {
-	for _, tc := range []struct {
-		reply string
-		told  bool
-		want  string
-	}{
-		{"an answer", false, "an answer"}, {"an answer", true, ""},
-		{EmptyReply, false, ""}, {ToolLimitReply, false, ""}, {" \n", false, ""}, {EmptyReply, true, ""},
-	} {
-		executor := &stubJobExecutor{response: tc.reply}
-		tool := newTestCronToolWithExecutorAndConfig(t, executor, config.DefaultConfig())
-		job := &cron.CronJob{ID: "j", Name: "dca:1:once"}
-		job.Payload.Message = "go"
-		_, answered, err := tool.ExecuteReportedJob(context.Background(), job, func() bool { return tc.told })
-		if err != nil {
-			t.Fatal(err)
-		}
-		if executor.publishedResp != tc.want || answered != (tc.want != "") {
-			t.Errorf("%q, told %v: %q, answered %v", tc.reply, tc.told, executor.publishedResp, answered)
+// Nothing the model says about a run that code reports on is sent.
+func TestCronTool_QuietJobPublishesNoAnswer(t *testing.T) {
+	for _, reply := range []string{"SOLD, done.", EmptyReply, ToolLimitReply, ""} {
+		for _, quiet := range []bool{true, false} {
+			executor := &stubJobExecutor{response: reply}
+			tool := newTestCronToolWithExecutorAndConfig(t, executor, config.DefaultConfig())
+			job := &cron.CronJob{ID: "j", Name: "dca:1:once"}
+			job.Payload.Message = "go"
+			ctx := WithAutomationScope(context.Background(), AutomationScope{JobName: job.Name, DCAPlanID: 1, Quiet: quiet})
+			if got, err := tool.ExecuteJob(ctx, job); err != nil || got != "ok" {
+				t.Fatalf("ExecuteJob() = %q, %v", got, err)
+			}
+			if sent := executor.publishedResp != ""; sent != (!quiet && reply != "") {
+				t.Errorf("%q, quiet %v: sent %q", reply, quiet, executor.publishedResp)
+			}
 		}
 	}
 }

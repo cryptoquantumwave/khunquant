@@ -246,9 +246,13 @@ func (a *dcaAttempt) released(res *ToolResult) *ToolResult {
 	}
 	p := a.settleCapped()
 	if a.turnedOff {
+		tell := "Tell the user"
+		if s, ok := AutomationScopeFrom(a.ctx); ok && s.Quiet {
+			tell = "The system tells the owner"
+		}
 		res.ForLLM += fmt.Sprintf("\nDCA plan %d (%s) turned itself off after %d failed attempts in a row. Last reason: %s. "+
-			"Nothing more will be placed. Tell the user; after they fix it, update_dca_plan with enabled=true turns it on again (it shows a preview first).",
-			a.plan.ID, a.plan.Name, dca.FailedAttemptsLimit, dca.RefusalText(a.failure, false))
+			"Nothing more will be placed. %s; after they fix it, update_dca_plan with enabled=true turns it on again (it shows a preview first).",
+			a.plan.ID, a.plan.Name, dca.FailedAttemptsLimit, dca.RefusalText(a.failure, false), tell)
 	} else if p != nil && p.Enabled {
 		res.ForLLM += "\nNothing was used from the plan's total cap. It will be tried again after the next bar closes."
 	}

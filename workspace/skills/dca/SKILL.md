@@ -69,7 +69,7 @@ An alert only notifies. To trade when a condition is met, without asking again a
 - The condition is judged on closed candles only, about a minute after each close. A move inside an open candle does not count. Omit `schedule` unless the owner asks for one.
 - `confirm: true` works only after a preview of the same order, in a later message from the same person. A change with `update_dca_plan` that lets such a plan trade in a new or larger way shows a preview first too.
 - A completely flat price reads as RSI 100.
-- A scheduled run's result reaches the owner from the system, and nothing you say about it does. Only when no order was placed is your final answer sent: say why. The `message` tool sends nothing in such a run.
+- A scheduled run's result reaches the owner from the system, whether an order was placed or not. Nothing you say in such a run is sent, neither your answer nor the `message` tool, so do not write one for the owner: call `execute_dca_order` and end.
 - The plan lasts 30 days unless `end_date` is given, and turns itself off after its last execution. A run whose outcome is unknown counts.
 - Three refused orders in a row also turn it off.
 - A plan can express only its indicators and bar values on one timeframe. Say plainly what it cannot: a condition over two timeframes, one that compares two markets, one on your average cost or balance, news, a resting limit or stop order, or selling "all" of a holding.
@@ -492,7 +492,7 @@ All times are in `schedule.timezone` (default: UTC).
 1. **Confirm before creating** — Always show the plan details (asset, amount, schedule, trigger) and ask the user to confirm before calling `create_dca_plan`.
 2. **No double-confirmation for cron** — `[DCA-AUTO]` messages are pre-authorized; call `execute_dca_order` directly.
 3. **Market orders only** — All DCA executions are market orders (immediate fill at best available price).
-4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. Notify the user if this happens. A plan with a total cap turns itself off after three refused orders in a row.
+4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. Notify the user if this happens; for a plan with a total cap the system does. That plan turns itself off after three refused orders in a row.
 5. **Rate limits** — Each execution places one market order. If running multiple plans simultaneously, check `get_order_rate_status` first.
 6. **Minimum order** — Ensure `amount_per_order` is at or above the exchange minimum (typically ~$10 USDT or equivalent).
 7. **Irreversible trades** — DCA orders are live market orders. `delete_dca_plan` only removes future executions; past trades cannot be undone.

@@ -31,12 +31,12 @@ KhunQuant's tools configuration is located in the `tools` field of `config.json`
 Web tools are used for web search and fetching.
 
 With a ChatGPT (Codex) login the model searches the web by itself, in place of the `web_search` tool, in
-your chats and in scheduled jobs. It does so only where `web_search` is available: with
-`tools.web.enabled` set to `false`, or with no search provider below switched on and usable, it does not
-search. A scheduled job can search only until it has read something from outside (a search result, a web
+your chats and in scheduled jobs. It needs none of the search providers below, so you can switch them all
+off (DuckDuckGo refuses some networks) and it still searches. With `tools.web.enabled` set to `false` it does
+not search. A scheduled job can search only until it has read something from outside (a search result, a web
 page, a file or a skill); after that it can neither search nor open a page. Heartbeats and proactive
-messages always use the search provider configured below. The log has one line for each answer the model
-searched for ("The model searched the web itself").
+messages never use the model's own search, only a search provider configured below. The log has one line for
+each answer the model searched for ("The model searched the web itself").
 
 ### Brave
 

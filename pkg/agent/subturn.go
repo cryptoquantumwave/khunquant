@@ -564,6 +564,9 @@ func runTurn(ctx context.Context, al *AgentLoop, ts *turnState, cfg SubTurnConfi
 	toolsToRegister := cfg.Tools
 	if len(toolsToRegister) == 0 {
 		toolsToRegister = parentAgent.Tools.GetAll()
+		if parentAgent.Tools.AllowsWebSearch() {
+			toolRegistry.AllowWebSearch()
+		}
 	}
 	for _, t := range toolsToRegister {
 		// A child cannot start children of its own, whichever way its tools

@@ -27,7 +27,7 @@ type CompleteOptions struct {
 
 // OptionNoNativeTools is the Chat option CompleteOptions.NoNativeTools sets. The tool
 // loops set it too, for a turn whose egress rule closes the provider's own web search
-// (tools.NativeSearchOpen); web_search is then sent as the agent's own function.
+// (tools.SetNativeSearch); web_search is then sent as the agent's own function.
 const OptionNoNativeTools = "no_native_tools"
 
 // Complete is the plain "prompt in, text out" LLM call: one user message (plus

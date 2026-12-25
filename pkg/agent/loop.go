@@ -312,6 +312,7 @@ func registerSharedTools(
 		}
 
 		if cfg.Tools.IsToolEnabled("web") {
+			agent.Tools.AllowWebSearch()
 			searchTool, err := tools.NewWebSearchTool(tools.WebSearchToolOptions{
 				BraveAPIKeys:         config.MergeAPIKeys(cfg.Tools.Web.Brave.APIKey, cfg.Tools.Web.Brave.APIKeys),
 				BraveMaxResults:      cfg.Tools.Web.Brave.MaxResults,
@@ -2059,9 +2060,7 @@ func (al *AgentLoop) runLLMIteration(
 			}
 		}
 
-		if !tools.NativeSearchOpen(ctx) {
-			llmOpts[providers.OptionNoNativeTools] = true
-		}
+		tools.SetNativeSearch(tools.WithToolContext(ctx, opts.Channel, opts.ChatID), agent.Tools, llmOpts)
 
 		// The model that answered: the candidate the fallback chain settled on,
 		// else the active one.

@@ -43,6 +43,39 @@ func TestNativeSearchOpen(t *testing.T) {
 	}
 }
 
+// The mark follows web_search through a clone, and opens the model's own search only for a
+// turn that could call web_search and whose rule leaves it open.
+func TestSetNativeSearch_WithoutAnEngineOfOurs(t *testing.T) {
+	marked := NewToolRegistry()
+	marked.AllowWebSearch()
+	without := func(n string) bool { return n != NameWebSearch }
+	person := WithToolOrigin(context.Background(), OriginRemote)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		r    *ToolRegistry
+		want bool
+	}{
+		{"a person", person, marked, true},
+		{"a clone", person, marked.Clone(), true},
+		{"a clone without web_search", person, marked.CloneFiltered(without), false},
+		{"switched off", person, NewToolRegistry(), false},
+		{"no registry", person, nil, false},
+		{"cron", egressTurn(OriginCron), marked, true},
+		{"heartbeat", egressTurn(OriginHeartbeat), marked, false},
+		{"proactive", WithProactiveTurn(egressTurn(OriginProactive), proactive.TurnProactive), marked, false},
+	} {
+		opts := map[string]any{}
+		SetNativeSearch(tc.ctx, tc.r, opts)
+		if got := providers.WantsNativeSearch(nil, opts); got != tc.want {
+			t.Errorf("%s: own search = %v, want %v (options %v)", tc.name, got, tc.want, opts)
+		}
+	}
+	if len(marked.ToProviderDefs()) != 0 {
+		t.Error("the mark shows a tool")
+	}
+}
+
 // nativeLoopProvider searches by itself in its first answer, beside a web_fetch call.
 type nativeLoopProvider struct{ native []bool }
 

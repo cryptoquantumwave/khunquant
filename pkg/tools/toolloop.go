@@ -65,9 +65,7 @@ func RunToolLoop(
 		if llmOpts == nil {
 			llmOpts = map[string]any{}
 		}
-		if !NativeSearchOpen(ctx) {
-			llmOpts[providers.OptionNoNativeTools] = true
-		}
+		SetNativeSearch(ctx, config.Tools, llmOpts)
 		// 3. Call LLM
 		response, err := config.Provider.Chat(ctx, messages, providerToolDefs, config.Model, llmOpts)
 		if err != nil {

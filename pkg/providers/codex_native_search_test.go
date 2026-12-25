@@ -53,7 +53,7 @@ func fnDef(name string) ToolDefinition {
 // The backend's own web search is asked for only in place of our web_search: a request
 // whose tools do not hold it, or whose caller closed it, reaches the backend without it.
 func TestCodexProvider_NativeSearchFollowsTheOfferedTools(t *testing.T) {
-	const native, ours = "web_search:", "function:web_search"
+	const native, ours = "web_search:", "function:khunquant_web_search"
 	for _, tc := range []struct {
 		name    string
 		tools   []ToolDefinition
@@ -68,6 +68,11 @@ func TestCodexProvider_NativeSearchFollowsTheOfferedTools(t *testing.T) {
 		{name: "no tools", want: []string{}},
 		{name: "offered, closed by the caller: our function instead", tools: []ToolDefinition{fnDef("web_search")},
 			options: map[string]any{OptionNoNativeTools: true}, want: []string{ours}},
+		{name: "no engine of ours, the turn may search", tools: []ToolDefinition{fnDef("get_ticker")},
+			options: map[string]any{OptionNativeSearch: true}, want: []string{"function:get_ticker", native}},
+		{name: "no tools at all, the turn may search", options: map[string]any{OptionNativeSearch: true}, want: []string{native}},
+		{name: "closing wins", tools: []ToolDefinition{fnDef("get_ticker")},
+			options: map[string]any{OptionNativeSearch: true, OptionNoNativeTools: true}, want: []string{"function:get_ticker"}},
 		{name: "offered, off in the provider: our function instead", tools: []ToolDefinition{fnDef("web_search")}, off: true, want: []string{ours}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,6 +85,54 @@ func TestCodexProvider_NativeSearchFollowsTheOfferedTools(t *testing.T) {
 				t.Errorf("tools sent = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// Our own web_search goes to the backend under a name of ours, in the tool list and in the
+// calls of the history (also one another provider or an older version left there, with the
+// backend's search on), and a call of it comes back as web_search.
+func TestCodexProvider_OurWebSearchHasItsOwnNameOnTheWire(t *testing.T) {
+	history := []Message{
+		{Role: "user", Content: "news?"},
+		{Role: "assistant", ToolCalls: []ToolCall{
+			{ID: "c1", Name: "web_search", Arguments: map[string]any{"query": "btc"}},
+			{ID: "c2", Type: "function", Function: &FunctionCall{Name: "web_search", Arguments: `{"query":"eth"}`}},
+			{ID: "c3", Name: "get_ticker", Arguments: map[string]any{"symbol": "BTC"}},
+		}},
+		{Role: "tool", ToolCallID: "c1", Content: "r1"},
+		{Role: "tool", ToolCallID: "c2", Content: "r2"},
+		{Role: "tool", ToolCallID: "c3", Content: "r3"},
+	}
+	for _, closed := range []bool{true, false} {
+		params := buildCodexParams(history, []ToolDefinition{fnDef("web_search")}, "gpt-5", map[string]any{OptionNoNativeTools: closed}, true)
+		var names []string
+		for _, it := range params.Input.OfInputItemList {
+			if it.OfFunctionCall != nil {
+				names = append(names, it.OfFunctionCall.Name)
+			}
+		}
+		if want := []string{"khunquant_web_search", "khunquant_web_search", "get_ticker"}; !slices.Equal(names, want) {
+			t.Errorf("closed %v: calls in the history = %v, want %v", closed, names, want)
+		}
+	}
+
+	item := map[string]any{"id": "fc_1", "type": "function_call", "call_id": "c9", "name": "khunquant_web_search",
+		"arguments": `{"query":"btc"}`, "status": "completed"}
+	for name, reply := range map[string]func(w http.ResponseWriter){
+		"stream item": func(w http.ResponseWriter) {
+			writeSSEEvent(t, w, "response.output_item.done", map[string]any{"type": "response.output_item.done", "item": item})
+			writeCompletedSSE(w, codexResponse())
+		},
+		"completed response": func(w http.ResponseWriter) { writeCompletedSSE(w, codexResponse(item)) },
+	} {
+		p, _ := nativeSearchRig(t, reply)
+		resp, err := p.Chat(t.Context(), history, []ToolDefinition{fnDef("web_search")}, "gpt-5", map[string]any{OptionNoNativeTools: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != "web_search" || resp.ToolCalls[0].ID != "c9" || resp.ToolCalls[0].Arguments["query"] != "btc" {
+			t.Errorf("%s: calls = %+v, want one web_search", name, resp.ToolCalls)
+		}
 	}
 }
 

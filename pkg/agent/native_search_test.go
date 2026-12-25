@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -83,18 +84,50 @@ func TestNativeSearch_APersonsChatKeepsIt(t *testing.T) {
 	}
 }
 
-// web_search switched off in the config leaves no search of any kind.
-func TestNativeSearch_FollowsTheToolSwitch(t *testing.T) {
-	for _, on := range []bool{true, false} {
-		prov := &searchingProvider{}
-		al, _ := ownerLoop(t, prov, func(c *config.Config) {
-			c.Tools.Web.Enabled, c.Tools.Web.DuckDuckGo.Enabled = on, true
-		})
-		if _, err := al.processMessage(context.Background(), dmFrom("424242", "any news?")); err != nil {
-			t.Fatal(err)
+// The model's own search follows the web_search switch, not our engines: with none usable
+// it stays, and no web_search is shown, which could only fail. Switched off, nothing searches.
+func TestNativeSearch_FollowsTheToolSwitchNotOurEngines(t *testing.T) {
+	for _, tc := range []struct{ web, engine, offered, native bool }{
+		{web: true, engine: true, offered: true, native: true},
+		{web: true, engine: false, offered: false, native: true},
+		{web: false, engine: true},
+	} {
+		set := func(c *config.Config) { c.Tools.Web.Enabled, c.Tools.Web.DuckDuckGo.Enabled = tc.web, tc.engine }
+		check := func(who string, run func(al *AgentLoop)) {
+			prov := &searchingProvider{}
+			al, _ := ownerLoop(t, prov, set)
+			run(al)
+			eqBools(t, fmt.Sprintf("%+v, %s: web_search", tc, who), prov.offered, []bool{tc.offered})
+			eqBools(t, fmt.Sprintf("%+v, %s: own search", tc, who), prov.native, []bool{tc.native})
 		}
-		eqBools(t, "own search", prov.native, []bool{on})
+		check("a person", func(al *AgentLoop) {
+			if _, err := al.processMessage(context.Background(), dmFrom("424242", "any news?")); err != nil {
+				t.Fatal(err)
+			}
+		})
+		check("a scheduled job", func(al *AgentLoop) { cronTurn(t, al) })
 	}
+}
+
+// With no engine of ours, a turn whose tool list leaves web_search out, or that never has
+// the model's own search, still has none.
+func TestNativeSearch_NoEngineOpensNoOtherTurn(t *testing.T) {
+	noEngine := func(c *config.Config) { c.Tools.Web.Enabled = true }
+	listed := proactiveReq()
+	listed.Tools = []string{tools.NameWebSearch}
+	for name, req := range map[string]ProactiveTurnRequest{"voice": voiceReq(), "sweep": sweepReq("p"), "proactive, web_search listed": listed} {
+		prov := &searchingProvider{responses: []providers.LLMResponse{respondResponse(silentDecision)}}
+		al, _ := ownerLoop(t, prov, noEngine)
+		onScheduler(t, al, cogCfg(1))
+		mustRun(t, al, req)
+		eqBools(t, name+": own search", prov.native[:1], []bool{false})
+	}
+	prov := &searchingProvider{}
+	al, _ := ownerLoop(t, prov, noEngine)
+	if _, err := al.ProcessHeartbeat(context.Background(), "check", "telegram", "424242"); err != nil {
+		t.Fatal(err)
+	}
+	eqBools(t, "legacy heartbeat: own search", prov.native[:1], []bool{false})
 }
 
 func cronTurn(t *testing.T, al *AgentLoop) {
@@ -227,5 +260,29 @@ func TestNativeSearch_IsLogged(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "The model searched the web itself"); n != 1 {
 		t.Errorf("%d lines for one response, want 1", n)
+	}
+}
+
+// What a person's turn delegates searches as the turn does, with no engine of ours too; a
+// child given a tool list of its own has only what is on the list.
+func TestNativeSearch_ADelegatedTaskInheritsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		web   bool
+		tools []tools.Tool
+		want  bool
+	}{
+		{"web on", true, nil, true},
+		{"web off", false, nil, false},
+		{"web on, a list without web_search", true, []tools.Tool{&charRecordingTool{name: tools.NameGetTicker}}, false},
+	} {
+		prov := &searchingProvider{}
+		al, _ := ownerLoop(t, prov, func(c *config.Config) { c.Tools.Web.Enabled = tc.web })
+		parent := &turnState{ctx: context.Background(), turnID: "parent", pendingResults: make(chan *tools.ToolResult, 1), session: &ephemeralSessionStore{}}
+		ctx := tools.WithToolOrigin(context.Background(), tools.OriginRemote)
+		if _, err := spawnSubTurn(ctx, al, parent, SubTurnConfig{Model: "char-model", Tools: tc.tools}); err != nil {
+			t.Fatal(err)
+		}
+		eqBools(t, tc.name+": own search", prov.native, []bool{tc.want})
 	}
 }

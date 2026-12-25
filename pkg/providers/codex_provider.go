@@ -392,11 +392,30 @@ func buildCodexParams(
 		params.PromptCacheKey = openai.Opt(cacheKey)
 	}
 
-	if len(tools) > 0 {
-		params.Tools = translateToolsForCodex(tools, enableWebSearch && WantsNativeSearch(tools, options))
+	if nativeSearch := enableWebSearch && WantsNativeSearch(tools, options); nativeSearch || len(tools) > 0 {
+		params.Tools = translateToolsForCodex(tools, nativeSearch)
 	}
 
 	return params
+}
+
+// codexWebSearchFunction is what our web_search function is called on the wire: the
+// backend has a tool of its own named web_search. codexWireName and codexLocalName are the
+// only places that know, so the rest of the program sees web_search alone.
+const codexWebSearchFunction = "khunquant_web_search"
+
+func codexWireName(name string) string {
+	if strings.EqualFold(name, WebSearchFunction) {
+		return codexWebSearchFunction
+	}
+	return name
+}
+
+func codexLocalName(name string) string {
+	if name == codexWebSearchFunction {
+		return WebSearchFunction
+	}
+	return name
 }
 
 func resolveCodexToolCall(tc ToolCall) (name string, arguments string, ok bool) {
@@ -404,6 +423,7 @@ func resolveCodexToolCall(tc ToolCall) (name string, arguments string, ok bool) 
 	if name == "" && tc.Function != nil {
 		name = tc.Function.Name
 	}
+	name = codexWireName(name)
 	if name == "" {
 		return "", "", false
 	}
@@ -435,7 +455,7 @@ func translateToolsForCodex(tools []ToolDefinition, nativeSearch bool) []respons
 			continue
 		}
 		ft := responses.FunctionToolParam{
-			Name:       t.Function.Name,
+			Name:       codexWireName(t.Function.Name),
 			Parameters: t.Function.Parameters,
 			Strict:     openai.Opt(false),
 		}
@@ -518,6 +538,7 @@ func codexArgumentsString(arguments responses.ResponseOutputItemUnionArguments) 
 }
 
 func codexToolCallFromParts(callID, name, arguments string) (ToolCall, bool) {
+	name = codexLocalName(name)
 	if name == "" {
 		return ToolCall{}, false
 	}

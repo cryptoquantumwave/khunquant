@@ -103,6 +103,7 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 		Location: profileZone(d),
 		Clock:    d.Shared.clk(),
 
+		HoldingsKnown:   rt.newsHoldingsKnown,
 		Interval:        time.Duration(cfg.IntervalMinutes) * time.Minute,
 		RunLimit:        time.Duration(cfg.RunSeconds) * time.Second,
 		MaxAssets:       min(cfg.MaxAssets, config.NewsMaxAssetsCap),
@@ -282,6 +283,16 @@ func (rt *perceptionRuntime) newsAssets(prof *intent.Store) func(ctx context.Con
 		}
 		return out
 	}
+}
+
+// newsHoldingsKnown says whether newsAssets can name the holdings: the world model has a
+// portfolio snapshot, or nothing here will ever give it one.
+func (rt *perceptionRuntime) newsHoldingsKnown() bool {
+	if rt.finance.portfolio == nil || rt.worldModel == nil || rt.worldModel.store == nil {
+		return true
+	}
+	_, ok := rt.worldModel.store.View().Portfolio()
+	return ok
 }
 
 // newsActive says whether the owner is in their active hours. It fails closed: a

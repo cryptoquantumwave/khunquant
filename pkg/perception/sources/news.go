@@ -45,6 +45,9 @@ const (
 	newsDefaultAssets       = 8
 	newsMinInterval         = 10 * time.Minute
 	newsStoreTimeout        = 10 * time.Second
+	// newsFirstRunCheck is how often the source looks whether it can make its first run
+	// with the holdings known.
+	newsFirstRunCheck = time.Minute
 	// newsFailedRuns and newsEmptyRuns are how many runs in a row without one link are
 	// reported as "not working", when the searches failed and when they came back empty.
 	// A refusal is reported at once: it does not pass by itself.
@@ -106,6 +109,9 @@ type NewsOptions struct {
 	Seen     NewsSeen
 	// Assets says what to look for, on every run.
 	Assets func(ctx context.Context) []NewsAsset
+	// HoldingsKnown says whether Assets can name the holdings yet: at start-up they are
+	// unknown until the first portfolio snapshot. Nil is always.
+	HoldingsKnown func() bool
 	// Active says whether the owner is in their active hours; a run happens only then.
 	// Nil is always.
 	Active func(now time.Time) bool
@@ -229,23 +235,42 @@ func (n *News) ready() bool {
 	return o.Search != nil && o.Fetch != nil && o.Complete != nil && o.Seen != nil && o.Assets != nil
 }
 
-// Start runs once an Interval, in the owner's active hours, until ctx is done.
+// Start runs once an Interval, in the owner's active hours, until ctx is done. A run made
+// before the holdings are known, or not made because the owner was not active yet, is made
+// up for as soon as both are so: the first useful run does not wait a whole Interval.
 func (n *News) Start(ctx context.Context, out perception.Emitter) error {
 	if !n.ready() {
 		logger.InfoCF("perception", "News source idle: it needs a web search provider, the fetch tool and a cognition budget", nil)
 		return nil
 	}
+	served := false // a run was made with the holdings known
 	for {
-		if n.o.Active == nil || n.o.Active(n.clock.Now()) {
+		known := n.holdingsKnown()
+		if n.active() {
 			n.Run(ctx, out)
+			served = served || known
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-n.clock.After(n.o.Interval):
+		next := n.clock.After(n.o.Interval)
+		for waiting := true; waiting; {
+			var first <-chan time.Time
+			if !served {
+				first = n.clock.After(newsFirstRunCheck)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-next:
+				waiting = false
+			case <-first:
+				waiting = !n.holdingsKnown() || !n.active()
+			}
 		}
 	}
 }
+
+func (n *News) active() bool { return n.o.Active == nil || n.o.Active(n.clock.Now()) }
+
+func (n *News) holdingsKnown() bool { return n.o.HoldingsKnown == nil || n.o.HoldingsKnown() }
 
 var newsSymbolRe = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)
 

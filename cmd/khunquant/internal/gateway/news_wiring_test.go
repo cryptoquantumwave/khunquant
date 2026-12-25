@@ -438,3 +438,26 @@ func TestNewsAssembly_OnBuildsTheSourceTheSpecAndTheTables(t *testing.T) {
 		t.Error("no news section in the perception stats")
 	}
 }
+
+// The holdings are known once the world model has a snapshot, and at once when no portfolio
+// source runs that could bring one.
+func TestNewsHoldingsKnown(t *testing.T) {
+	r := newNewsRun(t)
+	rt := &perceptionRuntime{worldModel: &worldModelRuntime{store: r.store}}
+	if !rt.newsHoldingsKnown() {
+		t.Error("without a portfolio source news would wait for ever")
+	}
+	rt.finance.portfolio = &sources.Portfolio{}
+	if rt.newsHoldingsKnown() {
+		t.Error("known before the first snapshot")
+	}
+	r.Emit(events.Event{
+		ID: "e", Kind: events.KindPerceptionPortfolioSnapshot, Time: r.clock.Now(),
+		Source:  events.Source{Component: "perception", Name: sources.PortfolioName},
+		Payload: sources.PortfolioSnapshotPayload{TakenAt: r.clock.Now(), TotalValueUSD: 10, Quote: "USDT"},
+		Trust:   events.TrustPtr(proactive.TrustExchange),
+	})
+	if !rt.newsHoldingsKnown() {
+		t.Error("not known after a snapshot")
+	}
+}

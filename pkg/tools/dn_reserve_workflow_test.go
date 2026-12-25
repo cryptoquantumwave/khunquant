@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral"
 	"github.com/cryptoquantumwave/khunquant/pkg/journal"
+	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
 )
 
 // holdPlan writes an execution of another workflow in state: an operation that is
@@ -339,5 +341,102 @@ func TestDNReserve_PlanChangedBeforeTheReservationIsRefused(t *testing.T) {
 	}
 	if e := r.opExec(n, "resize_"); e.State != string(deltaneutral.ExecutionStateFailed) {
 		t.Errorf("the refused operation must release the plan: execution %q", e.State)
+	}
+}
+
+// laterQuote is an Exchange that runs fn once, when validateResize has its quote and before
+// it goes on.
+type laterQuote struct {
+	deltaneutral.Exchange
+	fn   func()
+	once sync.Once
+}
+
+func (h *laterQuote) QuoteDelta(ctx context.Context, p *deltaneutral.Plan, usd float64, decrease bool) (deltaneutral.Sizing, error) {
+	sz, err := h.Exchange.QuoteDelta(ctx, p, usd, decrease)
+	h.once.Do(h.fn)
+	return sz, err
+}
+
+// A whole other resize that runs while a resize is being validated leaves its quote and the
+// notional it read stale: it would add its amount to the old notional, and the plan would
+// show one resize where the exchange has two. It is refused and places nothing.
+func TestDNReserve_ResizeValidatedAcrossAnotherResizeIsRefused(t *testing.T) {
+	r := newDNRig(t, true)
+	a, b := r.node(), r.node()
+	r.seedHeld(a)
+	b.deps.Exchange = &laterQuote{Exchange: b.deps.Exchange, fn: func() {
+		id := r.startResize(a, deltaneutral.DirIncrease, exIncreaseUSD)
+		r.drive(a, id, true)
+		if res := r.resizeResult(a, id); res.Result != deltaneutral.ResultResized {
+			t.Errorf("the other resize: %+v", res)
+		}
+	}}
+	id := r.startResize(b, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(b, id, true)
+	if res := r.resizeResult(b, id); res.Result != deltaneutral.ResultRefused || !strings.Contains(res.Message, "changed while this operation was being validated") {
+		t.Errorf("result: %+v", res)
+	}
+	if n := r.world.placed("futures"); n != 1 {
+		t.Errorf("%d futures orders, want the other resize's one", n)
+	}
+	if p := r.plan(b); !near(p.FuturesNotionalUSDT, 5000+exIncreaseUSD) {
+		t.Errorf("plan notional %v after %d resizes of %v", p.FuturesNotionalUSDT, r.world.placed("futures"), exIncreaseUSD)
+	}
+}
+
+// The same when validate saw the legs of the other resize but not yet the notional it set.
+func TestDNReserve_ResizeFromAStaleNotionalIsRefused(t *testing.T) {
+	r := newDNRig(t, true)
+	n := r.node()
+	r.seedHeld(n)
+	n.deps.Exchange = &laterQuote{Exchange: n.deps.Exchange, fn: func() {
+		p := r.plan(n)
+		p.FuturesNotionalUSDT += 100
+		if err := n.store.UpdatePlan(context.Background(), p); err != nil {
+			t.Error(err)
+		}
+	}}
+	id := r.startResize(n, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(n, id, true)
+	if res := r.resizeResult(n, id); res.Result != deltaneutral.ResultRefused || r.world.placed("futures") != 0 {
+		t.Errorf("result: %+v, %d orders", res, r.world.placed("futures"))
+	}
+	if e := r.opExec(n, "resize_"); e.State != string(deltaneutral.ExecutionStateFailed) {
+		t.Errorf("the refused operation must release the plan: execution %q", e.State)
+	}
+}
+
+// The end of a resize releases the plan, so the new notional is on it by then: a resize that
+// takes the plan right after must not find the old one.
+func TestDNReserve_ResizeSetsTheNotionalBeforeItReleasesThePlan(t *testing.T) {
+	r := newDNRig(t, true)
+	n := r.node()
+	r.seedHeld(n)
+	db, err := sqlitex.Open(filepath.Join(r.dir, "memory", "delta_neutral", "delta_neutral.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE seen (notional REAL)`,
+		`CREATE TRIGGER at_release AFTER UPDATE ON delta_neutral_executions WHEN NEW.state = 'both_legs_filled' AND OLD.state != NEW.state
+		 BEGIN INSERT INTO seen SELECT futures_notional_usdt FROM delta_neutral_plans WHERE id = NEW.plan_id; END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := r.startResize(n, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(n, id, true)
+	if res := r.resizeResult(n, id); res.Result != deltaneutral.ResultResized {
+		t.Fatalf("result: %+v", res)
+	}
+	var got float64
+	if err := db.QueryRow(`SELECT notional FROM seen`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !near(got, 5000+exIncreaseUSD) {
+		t.Errorf("the plan was released with the notional %v, want %v", got, 5000+exIncreaseUSD)
 	}
 }

@@ -175,7 +175,8 @@ thing are one line.
 It exists only while `proactive.enabled` is on. With an owner configured (`proactive.owner`) only the owner's own
 messages can use it, in any of their chats. Scheduled and background turns never can.
 
-It does not list the results of DCA runs (`get_dca_history`), order approvals, or what scheduled tasks sent.
+It does not list the results of DCA runs (`get_dca_history`), order approvals, or what scheduled tasks sent. While
+`proactive.triggers.mode` is not `live`, price and indicator alerts run as scheduled tasks and are not listed as sent.
 
 | Config    | Type | Default | Description                  |
 |-----------|------|---------|------------------------------|

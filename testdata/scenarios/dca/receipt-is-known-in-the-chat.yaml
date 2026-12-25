@@ -2,9 +2,9 @@
 # receipt is also in the session of that chat, which is what the model reads when the owner
 # then asks about the run. A rule of the scripted model cannot match earlier messages, so the
 # model reads the session's file, which holds the owner's question too.
-# dm_scope is main because the simulated chat names a direct chat by its chat id and a real
-# channel by the person's id: with a scope per person the owner's question and what the
-# system sent would be in two sessions here, and in one on Telegram.
+# dm_scope is main because the simulated chat names a direct chat by its chat id, and the
+# owner's session is found by the person's id (as Telegram names a direct chat): with a scope
+# per person the question and what the system sent would be in two sessions here.
 version: 1
 scenario: receipt-is-known-in-the-chat
 status: active

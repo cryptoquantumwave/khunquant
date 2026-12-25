@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/notify"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers"
 	"github.com/cryptoquantumwave/khunquant/pkg/utils"
 )
@@ -299,6 +300,9 @@ func visibleSessionMessages(messages []providers.Message, toolFeedbackMaxArgsLen
 			if len(visibleToolMessages) > 0 {
 				transcript = append(transcript, visibleToolMessages...)
 			}
+
+			// The header line of a notice is for the model.
+			msg.Content = notify.StripSessionHeader(msg.Content)
 
 			// Pico web chat can persist both visible `message` tool output and a
 			// later plain assistant reply in the same turn. Hide only the fixed

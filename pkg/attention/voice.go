@@ -283,7 +283,7 @@ var reJustNow = regexp.MustCompile(`(?i)\b(?:just|newly|freshly)(?:\s+now)?\s+(?
 	`เพิ่ง(?:จะ|ได้)?\s*(?:ขึ้น|ตัด|ทะลุ|ข้าม|พุ่ง|แตะ|ผ่าน|เกิน|ลง|หลุด|ร่วง|ตก|ต่ำ|เหนือ)|เมื่อกี้|เมื่อสักครู่`)
 
 // reNotJustNow is the same said not to be so.
-var reNotJustNow = regexp.MustCompile(`(?i)\b(?:not|n['\x{2019}]t|has not|did not)\s+just\b|(?:ไม่ได้|ไม่ใช่)\s*เพิ่ง`)
+var reNotJustNow = regexp.MustCompile(`(?i)(?:\bnot|n['\x{2019}]t)\s+just\b|(?:ไม่ได้|ไม่ใช่)\s*เพิ่ง`)
 
 // checkAlready refuses a note that says it has just happened when the condition of every
 // item held before anybody looked (proactive.EvidenceAlready). Next to an item that did just

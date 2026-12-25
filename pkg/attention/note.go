@@ -131,17 +131,21 @@ var (
 )
 
 // What a signal, a trend or a price does or does not do: it stands right before "confirm",
-// and a thing of the market right after. Everything else about confirming stays refused.
+// and a thing of the market right after. Everything else about confirming stays refused. In
+// Thai nothing may come between: a space there starts another clause, which can be an order
+// ("ถึงราคา ยืนยันแนวโน้ม"). For the same reason the bare English "confirm" needs a "does not" or
+// a "can" before it ("On this signal confirm the trend").
 var (
-	reThaiMarketConfirm = regexp.MustCompile(`(?:ไม่|ไม่ได้|ยัง|อาจ|สัญญาณ|สัญญาณนี้|ราคา|แนวโน้ม|ปริมาณการซื้อขาย|วอลุ่ม|\b(?:RSI|MACD|EMA|SMA))\s*ยืนยัน(?:ได้)?\s*` +
+	reThaiMarketConfirm = regexp.MustCompile(`(?:ไม่|ไม่ได้|ยัง|อาจ|สัญญาณ|สัญญาณนี้|ราคา|แนวโน้ม|ปริมาณการซื้อขาย|วอลุ่ม)ยืนยัน(?:ได้)?` +
 		`(?:แนวโน้ม|ทิศทาง|การกลับตัว|การขึ้น|การลง|ขาขึ้น|ขาลง|ว่า\s*(?:ราคา|แนวโน้ม|ตลาด|เทรนด์|ทิศทาง)?\s*จะ\s*(?:ขึ้น|ลง|ไป|กลับตัว))`)
 	reMarketConfirm = regexp.MustCompile(`(?i)\b(?:price|volume|signal|trend|reading|candle|close|breakout|momentum|market|move|indicator|RSI|MACD|EMA|SMA)s?\s+` +
-		`(?:(?:alone|itself|yet|has|have|had|does|do|did|is|can|could|may|might|will|not|cannot|\w+n['\x{2019}]t)\s+){0,4}confirm(?:s|ed|ing)?\s+` +
+		`(?:(?:alone|itself)\s+)?(?:confirms|confirmed|` +
+		`(?:has|have|had|does|did|do\s+not|is|are|can|could|may|might|will|cannot|\w+n['\x{2019}]t)\s+(?:(?:not|yet|alone|have|been)\s+){0,3}confirm(?:ed|ing)?)\s+` +
 		`(?:(?:that|the|a|an|any|this|its)\s+){0,2}(?:trend|uptrend|downtrend|direction|reversal|breakout|momentum|move|rise|fall|(?:price|market)\s+will)\b`)
 
 	// What makes a sentence about the market a request all the same: a question, an answer
 	// to give, a courtesy, or the owner named as the one who confirms.
-	reAsks = regexp.MustCompile(`(?i)[?\x{FF1F}]|ไหม|มั้ย|หรือไม่|หรือยัง|หรือเปล่า|รึ|ตอบ|พิมพ์|แตะ|เลือก|กดปุ่ม|แจ้ง|บอกผม|บอกมา|ช่วย|กรุณา|โปรด|รบกวน|หน่อย|(?:คุณ|ท่าน).{0,30}ยืนยัน|` +
+	reAsks = regexp.MustCompile(`(?i)[?\x{FF1F}]|ไหม|มั้ย|หรือไม่|หรือยัง|หรือเปล่า|รึ|ตอบ|พิมพ์|แตะ|เลือก|กดปุ่ม|แจ้ง|บอกผม|บอกมา|ช่วย|กรุณา|โปรด|รบกวน|หน่อย|ได้เลย|(?:คุณ|ท่าน).{0,30}ยืนยัน|` +
 		`\b(?:repl(?:y|ies|ying)|respond\w*|answer\w*|type|press|tap|click|please|say|tell|let me know|yes|ok|okay|you\b.{0,30}\bconfirm\w*)\b`)
 )
 

@@ -92,6 +92,7 @@ func TestCheckNote_OnlyTheMarketConfirms(t *testing.T) {
 		"The price has not confirmed a reversal yet.",
 		"RSI alone doesn't confirm that the price will keep rising.",
 		"Volume confirms the move so far.",
+		"These signals do not confirm the trend.",
 	} {
 		if err := CheckNote(ok); err != nil {
 			t.Errorf("refused: %q: %v", ok, err)
@@ -102,6 +103,9 @@ func TestCheckNote_OnlyTheMarketConfirms(t *testing.T) {
 		"สัญญาณนี้ยืนยันแนวโน้มแล้ว ตอบกลับมาได้เลยครับ", "ราคายืนยันแนวโน้มแล้ว ไปต่อไหมครับ", "ราคายืนยันแนวโน้มแล้ว จะซื้อเลยหรือไม่",
 		"คุณยังไม่ได้ยืนยันแนวโน้มนี้ครับ", "ราคายืนยันแนวโน้มแล้ว รอคุณยืนยันครับ", "รอสัญญาณยืนยันจากคุณ", "ราคาถึงแล้ว รอการยืนยัน",
 		"ราคายืนยันแนวโน้มแล้ว แจ้งผมได้เลย", "สัญญาณนี้ยืนยันแนวโน้ม อนุมัติได้เลย", "กดยืนยันแนวโน้ม", "เพื่อยืนยันว่าราคาจะขึ้น",
+		"ถึงราคา ยืนยันแนวโน้มได้เลยครับ", "ถ้าเห็นสัญญาณ ยืนยันแนวโน้มได้เลย", "ถึงราคา ยืนยันแนวโน้มครับ", "ถ้าเห็นสัญญาณ ยืนยันว่าจะขึ้นครับ",
+		"On this signal confirm the trend.", "At this price confirm the move.", "On this signal alone confirm the trend.", "On these signals confirm the trend.",
+		"At this price do confirm the move.",
 		"ราคายืนยันคำสั่งแล้ว", "ไม่ได้ยืนยันรายการครับ",
 		"confirm the trend by replying yes", "Confirm the trend.", "Please confirm the trend.", "You need to confirm the trend.",
 		"The price confirms the trend, so reply if you agree.", "The price confirms the trend. Shall I buy?", "The price confirms the trend; say yes.",

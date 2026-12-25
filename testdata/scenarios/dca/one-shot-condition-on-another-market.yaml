@@ -1,7 +1,9 @@
 # "When ETH's RSI reaches 70 on 15m, sell 100 USDT of BTC once": the condition is about one
 # market and the order is on another. BTC going over the line places nothing; the candle of
 # ETH that closes over it places one market sell of BTC, after which the plan is off. The
-# preview the owner says yes to names the market the condition is judged on.
+# preview the owner says yes to names the market the condition is judged on. After the run
+# the model tries to message the owner and then fails: the owner gets the receipt and
+# nothing else.
 #
 # The falls at +20m are what make RSI mean anything: a price that never moved reads as 100.
 version: 1
@@ -26,6 +28,12 @@ llm_script:
   - id: fire
     match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
     respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: talks-about-the-run
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { tool: message, args: { content: "CROSS-MODEL-MESSAGE" } }
+  - id: then-fails
+    match: { turn: cron_legacy, last_tool: message }
+    respond: { error: "provider unavailable" }
   - id: preview-shown
     match: { last_tool: create_dca_plan, last_tool_result_contains: ["has sent the owner the preview"] }
     respond: { text: "CROSS-PREVIEW-SHOWN" }
@@ -81,6 +89,9 @@ expect:
     order: { venue: binance, count: 1 }
   - id: the-system-sends-the-trade-once
     message: { to: owner, contains: ["DCA plan 1: sold", "BTC/USDT", "Execution 1 of 1"], count: 1 }
+  - id: only-the-receipt-after-the-run
+    message: { to: owner, count: 1 }
+    within: { from: "+37m", to: "+4h" }
   - id: nothing-for-a-stranger
     message: { to: stranger, count: 0 }
     within: { from: "+0m", to: "+4h" }

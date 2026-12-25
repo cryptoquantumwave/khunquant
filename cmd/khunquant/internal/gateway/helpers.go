@@ -756,6 +756,9 @@ func setupCronTool(
 			logger.Fatalf("Critical error during CronTool initialization: %v", err)
 		}
 
+		if len(hooks) > 0 {
+			cronTool.WithThai(hooks[0].Thai)
+		}
 		agentLoop.RegisterTool(cronTool)
 	}
 

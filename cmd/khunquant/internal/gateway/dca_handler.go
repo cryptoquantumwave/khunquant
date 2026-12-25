@@ -92,13 +92,51 @@ func thaiOwner(language func() string) func() bool {
 	return func() bool { return language() == intent.LanguageThai }
 }
 
+// canTell reports whether report has somewhere to send to.
+func (d dcaGateDeps) canTell(job *cron.CronJob) bool {
+	return d.pub != nil && job.Payload.Channel != "" && job.Payload.To != ""
+}
+
+// speaks returns a func that says whether, since this call, a run of the plan left
+// something that report will send about it: a receipt, or that the plan turned
+// itself off. A run that left neither, and one that cannot be read, is told by the
+// model's answer.
+func (d dcaGateDeps) speaks(ctx context.Context, store *dca.Store, planID int64) func() bool {
+	pending := func() (map[int64]bool, bool) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+		defer cancel()
+		receipts, err := store.PendingReceipts(ctx, planID)
+		if err != nil {
+			return nil, false
+		}
+		out := map[int64]bool{}
+		for _, r := range receipts {
+			out[r.ClaimID] = true
+		}
+		return out, true
+	}
+	before, known := pending()
+	return func() bool {
+		after, _ := pending()
+		for id := range after {
+			if known && !before[id] {
+				return true
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+		defer cancel()
+		plan, err := store.GetPlan(ctx, planID)
+		return err == nil && plan.OffNotice != ""
+	}
+}
+
 // report tells the owner, from code, what a capped plan's runs could not: that one
 // never finished, or that refused orders turned the plan off. Each is marked told
 // only once it was published, so a failed publish is retried on the next tick.
 func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
-	if d.pub == nil || job.Payload.Channel == "" || job.Payload.To == "" {
+	if !d.canTell(job) {
 		return
 	}
 	plan, err := store.GetPlan(ctx, planID)
@@ -312,11 +350,18 @@ func handleDCAAutoJob(
 	}
 	// The turn may execute this plan and no other: execute_dca_order checks the
 	// plan_id it is given against this scope.
-	ctx = tools.WithAutomationScope(ctx, tools.AutomationScope{JobName: job.Name, DCAPlanID: planID})
-	res, err := cronTool.ExecuteJob(ctx, job)
-	if plan.MaxTotalExec > 0 {
-		d.report(ctx, job, cfg, dcaStore, planID)
-		d.stopIfOver(ctx, job, dcaStore, planID)
+	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID}
+	if plan.MaxTotalExec == 0 {
+		return cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	}
+	var res string
+	if d.canTell(job) {
+		scope.Quiet = true
+		res, err = cronTool.ExecuteReportedJob(tools.WithAutomationScope(ctx, scope), job, d.speaks(ctx, dcaStore, planID))
+	} else {
+		res, err = cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
+	}
+	d.report(ctx, job, cfg, dcaStore, planID)
+	d.stopIfOver(ctx, job, dcaStore, planID)
 	return res, err
 }

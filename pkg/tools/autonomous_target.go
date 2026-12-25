@@ -19,6 +19,10 @@ func autonomousTargetRefusal(ctx context.Context, tool, channel, chatID string) 
 	if !IsAutonomousOrigin(ToolOrigin(ctx)) {
 		return nil
 	}
+	if s, ok := AutomationScopeFrom(ctx); ok && s.Quiet {
+		return policyRefusal(tool, fmt.Sprintf(
+			"%s: not sent. The system tells the owner what this run did. If no order was placed, say why in your final answer.", tool))
+	}
 	if channel == ToolChannel(ctx) && chatID == ToolChatID(ctx) {
 		return nil
 	}

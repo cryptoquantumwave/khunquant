@@ -74,3 +74,38 @@ func TestAttachRules(t *testing.T) {
 		t.Errorf("after Detach a new engine attaches: %v", err)
 	}
 }
+
+// The scripted model passes for one that searches the web only while a rule answers the news
+// search, and such a rule's citations come back as the API's citation data would.
+func TestScriptedNewsSearch(t *testing.T) {
+	sandbox.ResetLockForTest()
+	t.Cleanup(sandbox.ResetLockForTest)
+	lockForTest(t)
+	attached.Store(nil)
+	p, err := NewProvider(ModeScripted, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.HasNativeSearch() {
+		t.Error("it can search with no engine attached")
+	}
+	e, _ := newTestEngine(t, Rule{ID: "parse", Match: Match{Complete: "news"}, Respond: Respond{Text: "{}"}})
+	if err := Attach(e); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Detach(e) })
+	if p.HasNativeSearch() {
+		t.Error("it can search although no rule answers one")
+	}
+	if err := e.Put([]Rule{{ID: "s", Match: Match{Complete: "news_search", PromptContains: []string{"BTC news"}},
+		Respond: Respond{Text: "found", Citations: []string{"https://a.example.com/1"}}}}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !p.HasNativeSearch() {
+		t.Error("it cannot search although a rule answers one")
+	}
+	r, err := p.Chat(t.Context(), user("BTC news"), nil, "m", map[string]any{OptionNativeSearch: true})
+	if err != nil || len(r.Citations) != 1 || r.Citations[0] != "https://a.example.com/1" || len(r.NativeSearches) != 1 {
+		t.Errorf("answer = %+v %v", r, err)
+	}
+}

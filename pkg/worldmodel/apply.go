@@ -441,6 +441,8 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		MissingClasses: knownClasses(p.MissingClasses, missing), Read: readRefs(p.ReadAccounts),
 	}
 
+	cur.Since = accountSince(prev, cur)
+
 	comparable := prev != nil && prev.Key == key
 	if prev != nil {
 		ct := proactive.MinTrust(prev.Trust, trust)
@@ -1015,6 +1017,39 @@ func (s *Store) applyHealth(ev events.Event, at time.Time, d *Diff) error {
 		s.record(d, at, stateChange(h.Source, was, now, trust))
 	}
 	return nil
+}
+
+// accountState is how the snapshot found an account: "read", "closed", "failing", or ""
+// when it does not name it.
+func (p *portfolioState) accountState(name string) string {
+	switch {
+	case slices.Contains(p.Read, name):
+		return "read"
+	case !slices.Contains(p.Missing, name):
+		return ""
+	case p.MissingClasses[name] == perception.FailMarketClosed:
+		return "closed"
+	}
+	return "failing"
+}
+
+// accountSince is Since for cur, which follows prev.
+func accountSince(prev, cur *portfolioState) map[string]time.Time {
+	if prev == nil {
+		return nil
+	}
+	out := map[string]time.Time{}
+	for _, a := range slices.Concat(cur.Read, cur.Missing) {
+		switch was := prev.accountState(a); {
+		case was == cur.accountState(a):
+			if at, ok := prev.Since[a]; ok {
+				out[a] = at
+			}
+		case was != "" && len(out) < 2*MaxFailedNames:
+			out[a] = cur.At
+		}
+	}
+	return out
 }
 
 // readRefs keeps the usable account keys of a snapshot's read list, at most

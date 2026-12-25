@@ -107,4 +107,7 @@ const (
 	NewsSearchRefused = "the search provider refused automated searches"
 	NewsSearchFailed  = "the web searches fail"
 	NewsSearchEmpty   = "the web searches return no links for any asset"
+	// The model that answers the owner searched, and no other way worked either.
+	NewsModelSearchFailed = "the model's own web search fails"
+	NewsModelSearchEmpty  = "the model's own web search names no links"
 )

@@ -22,6 +22,8 @@ type AutomationScope struct {
 	// Quiet means that code tells the owner what this run did: the turn itself
 	// sends nothing, and its answer goes out only if whoever runs it decides so.
 	Quiet bool
+	// Refusal, when set, receives why the run placed no order.
+	Refusal *DCARefusal
 }
 
 // WithAutomationScope tags the turn with the job it runs for. Set-once, like

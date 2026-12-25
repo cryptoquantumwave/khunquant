@@ -275,3 +275,12 @@ func (s *Store) OwedMessages(ctx context.Context, planID int64) (int, error) {
 		planID).Scan(&n)
 	return n, err
 }
+
+// LastKeptClaim is the newest of the plan's claims that was not given back, 0 for
+// none. A run after which it is the same has placed no order.
+func (s *Store) LastKeptClaim(ctx context.Context, planID int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM dca_claims WHERE plan_id = ? AND state <> 'released'`, planID).Scan(&id)
+	return id, err
+}

@@ -35,7 +35,12 @@ func (m *talkingModel) PublishResponseIfNeeded(ctx context.Context, channel, cha
 
 func (r *receiptRig) says(t *testing.T, reply string) {
 	t.Helper()
-	cronTool, err := tools.NewCronTool(r.jobs, &talkingModel{r.model, reply, r.sink}, bus.NewMessageBus(), t.TempDir(), true, 0, r.cfg)
+	r.uses(t, &talkingModel{r.model, reply, r.sink})
+}
+
+func (r *receiptRig) uses(t *testing.T, model tools.JobExecutor) {
+	t.Helper()
+	cronTool, err := tools.NewCronTool(r.jobs, model, bus.NewMessageBus(), t.TempDir(), true, 0, r.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

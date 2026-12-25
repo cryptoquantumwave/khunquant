@@ -1112,17 +1112,18 @@ func TestCronTool_ReportedJob(t *testing.T) {
 		want  string
 	}{
 		{"an answer", false, "an answer"}, {"an answer", true, ""},
-		{EmptyReply, false, ""}, {ToolLimitReply, false, ""}, {EmptyReply, true, ""},
+		{EmptyReply, false, ""}, {ToolLimitReply, false, ""}, {" \n", false, ""}, {EmptyReply, true, ""},
 	} {
 		executor := &stubJobExecutor{response: tc.reply}
 		tool := newTestCronToolWithExecutorAndConfig(t, executor, config.DefaultConfig())
 		job := &cron.CronJob{ID: "j", Name: "dca:1:once"}
 		job.Payload.Message = "go"
-		if _, err := tool.ExecuteReportedJob(context.Background(), job, func() bool { return tc.told }); err != nil {
+		_, answered, err := tool.ExecuteReportedJob(context.Background(), job, func() bool { return tc.told })
+		if err != nil {
 			t.Fatal(err)
 		}
-		if executor.publishedResp != tc.want {
-			t.Errorf("%q, told %v: %q", tc.reply, tc.told, executor.publishedResp)
+		if executor.publishedResp != tc.want || answered != (tc.want != "") {
+			t.Errorf("%q, told %v: %q, answered %v", tc.reply, tc.told, executor.publishedResp, answered)
 		}
 	}
 }

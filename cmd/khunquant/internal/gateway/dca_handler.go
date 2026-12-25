@@ -86,6 +86,8 @@ type dcaGateDeps struct {
 	jobs dcaJobs
 	pub  ceilingNoticePublisher
 	thai func() bool
+	// silence is what tells the owner that no order is coming; nil never does.
+	silence *dcaSilence
 }
 
 func thaiOwner(language func() string) func() bool {
@@ -268,6 +270,14 @@ func handleDCAAutoJob(
 		}
 	}
 
+	// Any check but one whose condition could not be read ends a run of those.
+	unchecked := false
+	defer func() {
+		if d.silence != nil && !unchecked {
+			d.silence.checked(planID)
+		}
+	}()
+
 	// A plan whose mandate took over (the sync switches this job off, and records it
 	// first) is executed by the dca.execute workflow; this job must not also buy.
 	if cfg.Proactive.Effective().Mandates {
@@ -309,19 +319,30 @@ func handleDCAAutoJob(
 	if plan.Trigger != nil {
 		p, err := broker.CreateProviderForAccount(plan.Provider, plan.Account, cfg)
 		if err != nil {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, true)
 			return "", fmt.Errorf("dca-gate: create provider %q: %w", plan.Provider, err)
 		}
 		md, ok := p.(broker.MarketDataProvider)
 		if !ok {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
 			return "", fmt.Errorf("dca-gate: provider %q does not support market data", plan.Provider)
 		}
 
 		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, processNow())
+		if err != nil || !j.Judged && j.BarEnd.IsZero() {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
+		}
 		if err != nil {
 			return "", fmt.Errorf("dca-gate: trigger evaluation for plan %d: %w", planID, err)
 		}
 		if !j.Judged {
 			logger.DebugCF("dca-gate", "No closed candle recent enough, not judged", map[string]any{"plan_id": planID})
+			if !j.BarEnd.IsZero() {
+				d.noNewCandles(ctx, job, cfg, dcaStore, plan, p.Category(), j.BarEnd)
+			}
 			return "condition not judged", nil
 		}
 		if j.BarMS > 0 {
@@ -346,6 +367,9 @@ func handleDCAAutoJob(
 	}
 
 	if cronTool == nil {
+		if plan.MaxTotalExec > 0 {
+			d.notPlaced(ctx, job, cfg, dcaStore, planID, dca.ToolOff)
+		}
 		return "", fmt.Errorf("dca-gate: no cronTool configured for plan %d", planID)
 	}
 	// The turn may execute this plan and no other: execute_dca_order checks the
@@ -356,12 +380,10 @@ func handleDCAAutoJob(
 	}
 	var res string
 	if d.canTell(job) {
-		scope.Quiet = true
-		res, err = cronTool.ExecuteReportedJob(tools.WithAutomationScope(ctx, scope), job, d.speaks(ctx, dcaStore, planID))
+		res, err = d.runReported(ctx, job, cfg, dcaStore, cronTool, planID)
 	} else {
 		res, err = cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	}
-	d.report(ctx, job, cfg, dcaStore, planID)
 	d.stopIfOver(ctx, job, dcaStore, planID)
 	return res, err
 }

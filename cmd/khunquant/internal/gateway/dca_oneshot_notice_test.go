@@ -72,15 +72,17 @@ type receiptRig struct {
 	venue *receiptVenue
 	model *dyingModel
 	cron  *tools.CronTool
+	dir   string // the workspace
 	sink  *noticeSink
 }
 
 func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
 	t.Helper()
 	ownOrderLimiter(t)
+	tools.SetKillFlag(nil) // an earlier test's gateway may have left its own armed
 	ctx := context.Background()
 	ws := t.TempDir()
-	r := &receiptRig{cfg: config.DefaultConfig(), sink: &noticeSink{}, venue: &receiptVenue{}}
+	r := &receiptRig{cfg: config.DefaultConfig(), sink: &noticeSink{}, venue: &receiptVenue{}, dir: ws}
 	r.venue.tickerPrice = 24
 	broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) { return r.venue, nil })
 	t.Cleanup(func() { broker.RegisterFactory(provider, nil) })

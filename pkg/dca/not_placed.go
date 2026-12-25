@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Why a due run of a capped plan placed no order. Any other value is a code
+// Why a due run of a plan placed no order. Any other value is a code
 // RefusalText words.
 const (
 	NotDue           = "not_due" // there was nothing to do; the owner is told nothing
@@ -23,6 +23,7 @@ const (
 	EquityUnknown    = "equity_unknown"
 	TooManyOrders    = "too_many_orders"
 	NotRecorded      = "not_recorded"
+	OnFutures        = "on_futures"
 	nothingFilled    = "nothing_filled"
 	insufficient     = "InsufficientFunds"
 	invalidOrder     = "InvalidOrder"
@@ -54,6 +55,7 @@ var notPlacedWhy = map[string]words{
 	EquityUnknown: {"the account's value is not known, so your daily loss limit could not be checked", "ไม่รู้มูลค่าบัญชี จึงตรวจเพดานขาดทุนต่อวันไม่ได้"},
 	TooManyOrders: {"too many orders were sent to the exchange in the last minute", "มีการส่งคำสั่งไปที่ exchange มากเกินไปในหนึ่งนาทีที่ผ่านมา"},
 	NotRecorded:   {"the run could not be recorded, and nothing is sent without a record", "บันทึกรอบนี้ไม่ได้ และระบบจะไม่ส่งคำสั่งที่ไม่มีบันทึก"},
+	OnFutures:     {"it is on a futures market, which a DCA plan cannot trade", "แผนนี้อยู่บนตลาด futures ซึ่งแผน DCA ซื้อขายไม่ได้"},
 }
 
 // notPlacedFix is what the owner has to do, for a reason that does not pass by
@@ -63,6 +65,7 @@ var notPlacedFix = map[string]words{
 	ToolOff:      {"turn on the cron and execute_dca_order tools in the settings", "เปิดเครื่องมือ cron และ execute_dca_order ในการตั้งค่า"},
 	NoPermission: {"allow trading for the account in the settings", "อนุญาตให้บัญชีซื้อขายในการตั้งค่า"},
 	BadAmount:    {"ask me to change the plan's amount", "บอกฉันให้แก้จำนวนของแผน"},
+	OnFutures:    {"turn this plan off and make one on the spot market", "ปิดแผนนี้ แล้วสร้างแผนบนตลาด spot"},
 	OverLimit:    {"make the order smaller, or raise the limit in the settings", "ลดขนาดคำสั่ง หรือเพิ่มเพดานในการตั้งค่า"},
 	needsReauth:  {"sign the account in again", "เข้าสู่ระบบบัญชีใหม่"},
 	insufficient: {"add funds, or make the order smaller", "เติมเงิน หรือลดขนาดคำสั่ง"},
@@ -118,7 +121,7 @@ func NotPlacedText(th, paper bool, p *Plan, code string) string {
 	} else {
 		out += staysOn(th, p)
 	}
-	if !ok {
+	if !ok && p.MaxTotalExec > 0 {
 		out += fmt.Sprintf(pickText(th, " %d refused orders in a row turn it off.", " ถ้าถูกปฏิเสธติดกัน %d ครั้ง แผนจะปิดตัวเอง"), FailedAttemptsLimit)
 	}
 	switch code {

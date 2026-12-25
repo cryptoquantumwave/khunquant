@@ -80,8 +80,8 @@ func notifyDCAJobNotPlanOwned(pub ceilingNoticePublisher, job *cron.CronJob, err
 	}
 }
 
-// dcaGateDeps is what the gate needs to report on and stop a plan with a total
-// cap. Every field is optional.
+// dcaGateDeps is what the gate needs to report on a plan, and to stop one with a
+// total cap. Every field is optional.
 type dcaGateDeps struct {
 	jobs dcaJobs
 	pub  ceilingNoticePublisher
@@ -99,9 +99,15 @@ func (d dcaGateDeps) canTell(job *cron.CronJob) bool {
 	return d.pub != nil && job.Payload.Channel != "" && job.Payload.To != ""
 }
 
-// report tells the owner, from code, what a capped plan's runs could not: that one
-// never finished, or that refused orders turned the plan off. Each is marked told
-// only once it was published, so a failed publish is retried on the next tick.
+// publish sends text to the chat the job's results go to.
+func (d dcaGateDeps) publish(ctx context.Context, job *cron.CronJob, text string) error {
+	return d.pub.PublishOutbound(ctx, bus.OutboundMessage{Channel: job.Payload.Channel, ChatID: job.Payload.To, Content: text})
+}
+
+// report tells the owner, from code, what a plan's runs did: the receipt of each
+// order and, for a capped plan, that a run never finished or that refused orders
+// turned the plan off. Each is marked told only once it was published, so a failed
+// publish is retried on the next tick.
 func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
@@ -115,7 +121,7 @@ func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.
 	thai := d.thai != nil && d.thai()
 	paper := cfg.TradingRisk.PaperTradingMode
 	send := func(text string) bool {
-		err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{Channel: job.Payload.Channel, ChatID: job.Payload.To, Content: text})
+		err := d.publish(ctx, job, text)
 		if err != nil {
 			logger.WarnCF("dca-gate", "failed to publish a plan notice; will retry", map[string]any{
 				"plan_id": planID, "error": err.Error(),
@@ -147,7 +153,7 @@ func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.
 	}
 	for _, r := range receipts {
 		if send(dca.ReceiptText(thai, plan, r)) {
-			record(func(c context.Context) error { return store.ClearReceipt(c, r.ClaimID) })
+			record(func(c context.Context) error { return store.ClearReceipt(c, r) })
 		}
 	}
 	if plan.OffNotice != "" && send(dca.OffAfterFailuresText(thai, paper, plan)) {
@@ -226,10 +232,10 @@ func handleDCAAutoJob(
 		}
 	}
 
-	// A capped plan reports before the checks below, which a plan it has turned off
-	// does not get past.
+	// Before the checks below, which a plan that has turned itself off does not get
+	// past.
+	d.report(ctx, job, cfg, dcaStore, planID)
 	if plan.MaxTotalExec > 0 {
-		d.report(ctx, job, cfg, dcaStore, planID)
 		d.stopIfOver(ctx, job, dcaStore, planID)
 		if plan.Finished() {
 			logger.DebugCF("dca-gate", "Plan finished, skipping", map[string]any{"plan_id": planID})
@@ -334,23 +340,20 @@ func handleDCAAutoJob(
 	}
 
 	if cronTool == nil {
-		if plan.MaxTotalExec > 0 {
-			d.notPlaced(ctx, job, cfg, dcaStore, planID, dca.ToolOff)
-		}
+		d.notPlaced(ctx, job, cfg, dcaStore, planID, dca.ToolOff)
 		return "", fmt.Errorf("dca-gate: no cronTool configured for plan %d", planID)
 	}
 	// The turn may execute this plan and no other: execute_dca_order checks the
 	// plan_id it is given against this scope.
 	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID}
-	if plan.MaxTotalExec == 0 {
-		return cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
-	}
 	var res string
 	if d.canTell(job) {
-		res, err = d.runReported(ctx, job, cfg, dcaStore, cronTool, planID)
+		res, err = d.runReported(ctx, job, cfg, dcaStore, cronTool, plan)
 	} else {
 		res, err = cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	}
-	d.stopIfOver(ctx, job, dcaStore, planID)
+	if plan.MaxTotalExec > 0 {
+		d.stopIfOver(ctx, job, dcaStore, planID)
+	}
 	return res, err
 }

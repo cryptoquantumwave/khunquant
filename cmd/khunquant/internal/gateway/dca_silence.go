@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/dca"
@@ -16,9 +15,9 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 )
 
-// This file tells the owner of a capped plan that no order is coming when nothing
-// else would: a run that was due ended without one, or the condition cannot be
-// checked. It speaks only when it is certain that no order exists.
+// This file tells the owner of a plan that no order is coming when nothing else
+// would: a run that was due ended without one, or the condition cannot be checked.
+// It speaks only when it is certain that no order exists.
 
 const (
 	// dcaSilenceRepeat is how long one reason is not told again for one plan.
@@ -113,7 +112,7 @@ func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *co
 	defer cancel()
 	now := processNow()
 	plan, err := store.GetPlan(ctx, planID)
-	if err != nil || plan.MaxTotalExec == 0 || !plan.Enabled || plan.Finished() || (plan.EndDate != nil && now.After(*plan.EndDate)) {
+	if err != nil || !plan.Enabled || plan.Finished() || (plan.EndDate != nil && now.After(*plan.EndDate)) {
 		return
 	}
 	if n, err := store.OwedMessages(ctx, planID); err != nil || n != 0 {
@@ -123,10 +122,7 @@ func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *co
 	if !d.silence.take(key, now) {
 		return
 	}
-	if err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{
-		Channel: job.Payload.Channel, ChatID: job.Payload.To,
-		Content: text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan),
-	}); err != nil {
+	if err := d.publish(ctx, job, text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan)); err != nil {
 		d.silence.forget(key)
 		logger.WarnCF("dca-gate", "failed to publish a no-order notice", map[string]any{
 			"plan_id": planID, "reason": class, "error": err.Error(),
@@ -147,7 +143,7 @@ func (d dcaGateDeps) notPlaced(ctx context.Context, job *cron.CronJob, cfg *conf
 // notChecked tells, once it has lasted, that the condition could not be checked:
 // account when the exchange account could not be opened.
 func (d dcaGateDeps) notChecked(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, plan *dca.Plan, account bool) {
-	if d.silence == nil || plan.MaxTotalExec == 0 || errors.Is(ctx.Err(), context.Canceled) {
+	if d.silence == nil || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	if plan.Trigger.Unreadable() {
@@ -183,16 +179,18 @@ func (d dcaGateDeps) noNewCandles(ctx context.Context, job *cron.CronJob, cfg *c
 	})
 }
 
-// runReported runs a capped plan's turn and tells the owner what it did, from code
-// alone: its receipt, that the plan turned itself off, or that no order was placed.
-func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, planID int64) (string, error) {
+// runReported runs a plan's turn and tells the owner what it did, from code alone:
+// its receipt, that the plan turned itself off, or that no order was placed.
+func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, plan *dca.Plan) (string, error) {
+	planID := plan.ID
 	keptBefore, known := lastKeptClaim(ctx, store, planID)
 	refusal := &tools.DCARefusal{}
 	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID, Quiet: true, Refusal: refusal}
 	res, err := cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	d.report(ctx, job, cfg, store, planID)
+	d.unrecorded(ctx, job, plan, refusal.Unrecorded())
 	// A run that took an execution may have an order, whatever became of the run.
-	if kept, ok := lastKeptClaim(ctx, store, planID); !known || !ok || kept != keptBefore {
+	if kept, ok := lastKeptClaim(ctx, store, planID); !known || !ok || kept != keptBefore || refusal.Ordered() {
 		return res, err
 	}
 	code := refusal.Code()
@@ -207,6 +205,21 @@ func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *co
 	}
 	d.notPlaced(ctx, job, cfg, store, planID, code)
 	return res, err
+}
+
+// unrecorded tells the owner of an order that has no execution row. Nothing else holds
+// it, so this is tried once, and it reads nothing from the store that failed.
+func (d dcaGateDeps) unrecorded(ctx context.Context, job *cron.CronJob, plan *dca.Plan, receipts []dca.Receipt) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	for _, r := range receipts {
+		text := dca.ReceiptText(d.thai != nil && d.thai(), plan, dca.PendingReceipt{Unrecorded: true, Receipt: r})
+		if err := d.publish(ctx, job, text); err != nil {
+			logger.ErrorCF("dca-gate", "The owner was not told of an order that was not recorded", map[string]any{
+				"plan_id": plan.ID, "order_id": r.OrderID, "error": err.Error(),
+			})
+		}
+	}
 }
 
 func lastKeptClaim(ctx context.Context, store *dca.Store, planID int64) (int64, bool) {

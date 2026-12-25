@@ -175,3 +175,109 @@ func TestStore_UnfinishedClaimsAreOldAndUntold(t *testing.T) {
 		t.Fatalf("told twice: %v", got)
 	}
 }
+
+// A run without a claim keeps its receipt on its row until it was sent, and only
+// says when it was once that is a while ago. A claim's is another receipt.
+func TestReceiptOfARunWithoutAClaim(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	now := time.Date(2026, 3, 11, 12, 0, 0, 0, time.UTC)
+	s.SetClock(func() time.Time { return now })
+	id, err := s.SavePlan(ctx, minimalPlan("daily"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := minimalExecution(id)
+	e.ExecutedAt, e.Receipt = now, &Receipt{Kind: "filled", Side: "buy", Symbol: "BTC/USDT", Qty: 1, Price: 2, OrderID: "a"}
+	if _, err := s.SaveExecutionTx(ctx, e, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveExecutionTx(ctx, minimalExecution(id), nil); err != nil { // one nobody is owed
+		t.Fatal(err)
+	}
+	pending := func() []PendingReceipt {
+		t.Helper()
+		got, err := s.PendingReceipts(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.OwedMessages(ctx, id); err != nil || n != len(got) {
+			t.Fatalf("owed = %d, %v, want %d", n, err, len(got))
+		}
+		return got
+	}
+	want := PendingReceipt{ExecID: e.ID, Receipt: *e.Receipt}
+	if got := pending(); len(got) != 1 || got[0] != want {
+		t.Fatalf("pending = %+v", got)
+	}
+	want.Late = now
+	now = now.Add(receiptLateAfter)
+	if got := pending(); len(got) != 1 || got[0] != want {
+		t.Fatalf("later = %+v", got)
+	}
+
+	// The plan is given a cap, and its next run a claim with the row's own number.
+	p, err := s.GetPlan(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.MaxTotalExec = 9
+	if err := s.UpdatePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := s.Claim(ctx, id, 0)
+	if err != nil || claim == 0 {
+		t.Fatalf("claim = %d, %v", claim, err)
+	}
+	c := minimalExecution(id)
+	c.ClaimID, c.Receipt = claim, &Receipt{Kind: "pending", OrderID: "b"}
+	if _, err := s.SaveExecutionTx(ctx, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := pending()
+	if len(got) != 2 || got[0].OrderID != "a" || got[1].ClaimID != claim || got[1].OrderID != "b" {
+		t.Fatalf("both = %+v", got)
+	}
+	if err := s.ClearReceipt(ctx, got[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got = pending(); len(got) != 1 || got[0].OrderID != "b" {
+		t.Fatalf("after the first = %+v", got)
+	}
+	if err := s.ClearReceipt(ctx, got[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got = pending(); len(got) != 0 {
+		t.Fatalf("after both = %+v", got)
+	}
+}
+
+// The rows of an earlier version owe nobody a receipt.
+func TestNewStore_OldExecutionsOweNoReceipt(t *testing.T) {
+	ctx, ws := context.Background(), t.TempDir()
+	s, err := NewStore(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.SavePlan(ctx, minimalPlan("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveExecution(ctx, minimalExecution(id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE dca_executions DROP COLUMN receipt`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = NewStore(ws); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if n, err := s.OwedMessages(ctx, id); err != nil || n != 0 {
+		t.Fatalf("owed = %d, %v", n, err)
+	}
+	if rows, err := s.GetExecutions(ctx, QueryFilter{PlanID: &id}); err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+}

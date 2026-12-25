@@ -34,6 +34,8 @@ var claimMigrations = []string{
 	`ALTER TABLE dca_plans ADD COLUMN off_by_cap INTEGER NOT NULL DEFAULT 0`,
 	// off_notice: why repeated failures turned the plan off, until the owner is told.
 	`ALTER TABLE dca_plans ADD COLUMN off_notice TEXT NOT NULL DEFAULT ''`,
+	// receipt: what a run without a claim did, until the owner is sent it.
+	`ALTER TABLE dca_executions ADD COLUMN receipt TEXT NOT NULL DEFAULT ''`,
 }
 
 const (
@@ -86,7 +88,8 @@ func (s *Store) Claim(ctx context.Context, planID, barMS int64) (int64, error) {
 	return id, nil
 }
 
-// Receipt is what the owner is sent about a run that used an execution.
+// Receipt is what the owner is sent about a run that placed, or may have placed, an
+// order. A claimed run keeps it on its claim, any other on its execution row.
 type Receipt struct {
 	// Kind is "filled", "pending" or "unknown".
 	Kind    string  `json:"kind"`
@@ -98,20 +101,34 @@ type Receipt struct {
 	Paper   bool    `json:"paper,omitempty"`
 }
 
-// PendingReceipt is a receipt the owner has not been sent. Execution is which of
-// the plan's executions it was.
+// receiptLateAfter is how old a run on its execution row is when its receipt says
+// when it was: one that was not sent at the time waits for the plan's next run.
+const receiptLateAfter = 10 * time.Minute
+
+// PendingReceipt is a receipt the owner has not been sent.
 type PendingReceipt struct {
+	// ClaimID is the claim it is kept on, and Execution which of the plan's
+	// executions that was. Both are 0 for a run that took no claim, whose execution
+	// row is ExecID.
 	ClaimID   int64
 	Execution int
+	ExecID    int64
+	// Late is when the run was, set only when that was a while ago.
+	Late time.Time
+	// Unrecorded says that the run's execution row could not be written.
+	Unrecorded bool
 	Receipt
 }
 
 // PendingReceipts returns the plan's receipts still to be sent, oldest first.
 func (s *Store) PendingReceipts(ctx context.Context, planID int64) ([]PendingReceipt, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, receipt,
-		        (SELECT COUNT(*) FROM dca_claims b WHERE b.plan_id = c.plan_id AND b.id <= c.id AND b.state <> 'released')
-		 FROM dca_claims c WHERE plan_id = ? AND receipt <> '' ORDER BY id`, planID)
+		`SELECT id, 0, receipt,
+		        (SELECT COUNT(*) FROM dca_claims b WHERE b.plan_id = c.plan_id AND b.id <= c.id AND b.state <> 'released'), ''
+		 FROM dca_claims c WHERE plan_id = ? AND receipt <> ''
+		 UNION ALL
+		 SELECT 0, id, receipt, 0, executed_at FROM dca_executions WHERE plan_id = ? AND receipt <> ''
+		 ORDER BY 1, 2`, planID, planID)
 	if err != nil {
 		return nil, err
 	}
@@ -119,12 +136,15 @@ func (s *Store) PendingReceipts(ctx context.Context, planID int64) ([]PendingRec
 	var out []PendingReceipt
 	for rows.Next() {
 		var p PendingReceipt
-		var raw string
-		if err := rows.Scan(&p.ClaimID, &raw, &p.Execution); err != nil {
+		var raw, ranAt string
+		if err := rows.Scan(&p.ClaimID, &p.ExecID, &raw, &p.Execution, &ranAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &p.Receipt); err != nil {
-			return nil, fmt.Errorf("dca: receipt of claim %d: %w", p.ClaimID, err)
+			return nil, fmt.Errorf("dca: receipt of claim %d, execution %d: %w", p.ClaimID, p.ExecID, err)
+		}
+		if at, err := time.Parse(time.RFC3339, ranAt); err == nil && s.clock().Sub(at) >= receiptLateAfter {
+			p.Late = at
 		}
 		out = append(out, p)
 	}
@@ -132,9 +152,25 @@ func (s *Store) PendingReceipts(ctx context.Context, planID int64) ([]PendingRec
 }
 
 // ClearReceipt records that a receipt was sent.
-func (s *Store) ClearReceipt(ctx context.Context, claimID int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE dca_claims SET receipt = '' WHERE id = ?`, claimID)
+func (s *Store) ClearReceipt(ctx context.Context, r PendingReceipt) error {
+	table, id := "dca_claims", r.ClaimID
+	if id == 0 {
+		table, id = "dca_executions", r.ExecID
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE `+table+` SET receipt = '' WHERE id = ?`, id)
 	return err
+}
+
+// keepReceipt stores the receipt of a run that took no claim on its execution row.
+func keepReceipt(ctx context.Context, tx *sql.Tx, execID int64, receipt *Receipt) error {
+	b, err := json.Marshal(receipt)
+	if err != nil {
+		return fmt.Errorf("dca: receipt of execution %d: %w", execID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE dca_executions SET receipt = ? WHERE id = ?`, string(b), execID); err != nil {
+		return fmt.Errorf("dca: receipt of execution %d: %w", execID, err)
+	}
+	return nil
 }
 
 // keepClaim marks an open claim used, with the receipt still to be sent, if any.
@@ -271,8 +307,9 @@ func seedClaims(ctx context.Context, tx *sql.Tx, planID, nowMS int64) error {
 func (s *Store) OwedMessages(ctx context.Context, planID int64) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM dca_claims WHERE plan_id = ? AND ((state = 'open' AND told = 0) OR receipt <> '')`,
-		planID).Scan(&n)
+		`SELECT (SELECT COUNT(*) FROM dca_claims WHERE plan_id = ? AND ((state = 'open' AND told = 0) OR receipt <> ''))
+		      + (SELECT COUNT(*) FROM dca_executions WHERE plan_id = ? AND receipt <> '')`,
+		planID, planID).Scan(&n)
 	return n, err
 }
 

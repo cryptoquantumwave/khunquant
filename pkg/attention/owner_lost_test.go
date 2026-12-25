@@ -49,7 +49,7 @@ func TestOwnerAlert_LostDecisionReachesTheDigest(t *testing.T) {
 	if keysOf(dg) != "alert" {
 		t.Fatalf("digest = %q, want the lost alert alone", keysOf(dg))
 	}
-	if _, body := RenderDigest(dg.Items); !strings.Contains(body, "title alert (delayed: raised at 12:00, could not be delivered on time)") {
+	if _, body := RenderDigest(dg.Items); !strings.Contains(body, "• 12:00 · title alert (delayed: could not be delivered on time)") {
 		t.Fatalf("body = %q", body)
 	}
 	if err := e.g.CompleteDigest(context.Background(), dg, Delivery{Delivered: true}); err != nil {
@@ -145,23 +145,5 @@ func TestOwnerAlert_ANoticeFromBeforeItWasSetIsNoRepeat(t *testing.T) {
 			}
 			expect(t, e.decide(cand("k", notice, setAt(first.Add(time.Minute)))), proactive.DispNotify, ReasonTemplate)
 		})
-	}
-}
-
-// More than a day later the time alone would be taken for the last one.
-func TestDelayedNote_NamesTheDayWhenItIsOld(t *testing.T) {
-	d := Decision{Reason: ReasonDeferred, At: bkkAt(0, 14, 5)}
-	for _, c := range []struct {
-		now  time.Time
-		thai bool
-		want string
-	}{
-		{bkkAt(1, 8, 0), false, "raised at 14:05,"},
-		{bkkAt(3, 8, 0), false, "raised at 10 Mar 14:05,"},
-		{bkkAt(3, 8, 0), true, "เกิดเมื่อ 10 มี.ค. 14:05 "},
-	} {
-		if got := delayedNote(d, c.now, c.thai); !strings.Contains(got, c.want) {
-			t.Errorf("%q, want %q", got, c.want)
-		}
 	}
 }

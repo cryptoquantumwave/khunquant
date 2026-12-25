@@ -68,6 +68,7 @@ func (v view) Portfolio() (PortfolioView, bool) {
 		Missing:        append([]string(nil), p.Missing...),
 		MissingClasses: maps.Clone(p.MissingClasses),
 		Read:           append([]string(nil), p.Read...),
+		AccountSince:   maps.Clone(p.Since),
 		DayStartUSD:    p.DayStartUSD, DayStartAt: p.DayStartAt, DayDate: p.DayDate, DayStartRebased: p.DayStartRebased,
 		Trust: p.Trust,
 	}

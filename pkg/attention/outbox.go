@@ -210,6 +210,8 @@ type Outbox struct {
 		After(d time.Duration) <-chan time.Time
 	}
 
+	dataView atomic.Pointer[func() proactive.DataView] // see SetDataView
+
 	mu            sync.Mutex
 	buf           []buffered
 	windowStart   time.Time // when the first buffered decision arrived
@@ -249,6 +251,20 @@ func NewOutbox(g Gate, d Deliverer, groupWindow time.Duration, clock func() time
 	}
 	o.closing, o.closingNow = context.WithCancel(context.Background())
 	return o
+}
+
+// SetDataView gives the outbox what the digest asks, at the moment it is written, about the
+// data sources and the accounts. Without it the digest says what the notices last said, as
+// last known. f must be cheap and do no I/O. It may be set while Run is running.
+//
+// The gate is given it too, when it takes one: *Governor asks it whether a digest is due.
+func (o *Outbox) SetDataView(f func() proactive.DataView) {
+	o.dataView.Store(&f)
+	if g, ok := o.g.(interface {
+		SetDataView(f func() proactive.DataView)
+	}); ok {
+		g.SetDataView(f)
+	}
 }
 
 // Submit asks the governor to decide it and, for a notify or escalate decision,
@@ -653,7 +669,7 @@ func (o *Outbox) digestDone() {
 
 // sendDigest delivers dg and reports the outcome to the governor.
 func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
-	title, body, sessionBody := renderDigestAt(dg.Items, dg.Thai, dg.Now)
+	title, body, sessionBody := dg.render(liveData(&o.dataView))
 	m := Message{
 		InterventionID: proactive.NewID(),
 		Severity:       proactive.SeverityInfo,

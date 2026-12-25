@@ -154,6 +154,10 @@ type PortfolioView struct {
 	MissingClasses map[string]perception.FailureClass
 	// Read are the accounts the snapshot did read, as far as it says.
 	Read []string
+	// AccountSince is when an account of Read or Missing was first seen as it is now: read,
+	// failing, or left out because its market is closed. One that nobody saw change has no
+	// entry.
+	AccountSince map[string]time.Time
 
 	// DayStartUSD is the total of the first complete snapshot of the owner's local
 	// day DayDate (YYYY-MM-DD), taken at DayStartAt.

@@ -215,7 +215,7 @@ func TestRetry_ExhaustedFallsBackToTheDigest(t *testing.T) {
 	if len(dgs) != 1 || len(dgs[0].Decisions) != 2 {
 		t.Fatalf("digests = %+v", dgs)
 	}
-	for _, line := range []string{"title a (delayed: raised at 12:00,", "title b (delayed: raised at 12:00,"} {
+	for _, line := range []string{"• 10 Mar 12:00 · title a (delayed: ", "• 10 Mar 12:00 · title b (delayed: "} {
 		if !strings.Contains(dgs[0].Body, line) {
 			t.Errorf("digest lacks %q: %q", line, dgs[0].Body)
 		}
@@ -553,7 +553,7 @@ func TestRenderDigest_MarksDeferredItemsAsDelayed(t *testing.T) {
 		{ID: "1", Reason: ReasonDeferred, At: at, Candidate: cand("late", notice)},
 		{ID: "2", Reason: ReasonInfoToDigest, At: at, Candidate: cand("plain", info)},
 	})
-	if !strings.Contains(body, "• title late (delayed: raised at 14:05, could not be delivered on time)") {
+	if !strings.Contains(body, "• 14:05 · title late (delayed: could not be delivered on time)") {
 		t.Errorf("deferred item is not marked: %q", body)
 	}
 	if strings.Contains(body, "title plain (") {

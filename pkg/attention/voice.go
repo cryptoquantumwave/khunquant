@@ -16,8 +16,8 @@ import (
 // The words lead the message and the owner may act on them, so they may not say more than
 // the code's facts do. CheckVoice holds them to the items: the figures, the times, the symbols
 // and the venues have to be there, a direction may not be the opposite of the item's, what was
-// so already may not be told as if it had just happened, and what an item says must be named
-// (Item.Say) may not be left out. What it
+// so already may not be told as if it had just happened, an order has the side and the outcome
+// it had (checkTrade), and what an item says must be named (Item.Say) may not be left out. What it
 // cannot check it does not claim to: a right number put to a wrong use passes, and so does a
 // wrong direction next to a right one. The facts line under the words is always the code's.
 //
@@ -48,6 +48,9 @@ func CheckVoice(note string, items []Item) error {
 		return err
 	}
 	if err := checkDirection(note, items); err != nil {
+		return err
+	}
+	if err := checkTrade(note, items); err != nil {
 		return err
 	}
 	return checkSaid(note, items)
@@ -273,7 +276,7 @@ func checkSaid(note string, items []Item) error {
 // names reports whether note has form as a word of its own, in capitals or not, or is one of
 // the ways people write an asset or a venue of that name (knownNames).
 func names(note, form string) bool {
-	low, form := strings.ToLower(note), strings.ToLower(form)
+	low, form := strings.ReplaceAll(strings.ToLower(note), "\u2019", "'"), strings.ToLower(form)
 	for _, n := range knownNames {
 		if slices.Contains(n.have, form) && n.re.MatchString(note) {
 			return true

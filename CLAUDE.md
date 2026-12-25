@@ -283,7 +283,9 @@ See SECURITY.md for the full posture. The rules that new code most often breaks:
   with who may write it and the function that is its template; code always has a text. A producer hands
   `wording.Desk` a `wording.Message` (its text, a facts line built by code from numbers and validated
   names, the receiver) and names every text from outside in `Outside`: it is shown to the owner and never
-  given to a model. Do not call a model for wording anywhere else, and do not let the writer decide what is
+  given to a model. A message about money sets `Whole` (all of code's text stays under the words), `Side`
+  and `Outcome`; one that nothing would send again if the process died while a model writes, and a retry,
+  set `AtOnce`; one that can come many times a day sets `Per`. Do not call a model for wording anywhere else, and do not let the writer decide what is
   sent, when or to whom. A new place that sends (`PublishOutbound`, `notify.Deliver`, `SendMessage`,
   `SendAndReport`) needs a row in `TestEverySenderIsKnown`. A new trigger kind is mapped in
   `wording.triggerKinds`. The setting is read with `Config.WhoWrites` only.

@@ -14,6 +14,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/journal"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // KindExecute is the journal kind of one mandated DCA run.
@@ -157,6 +158,10 @@ type Notice struct {
 	// Silent: delivered without a notification sound.
 	Silent   bool
 	DedupKey string
+	// Message is the notice for the agent, without its Text. One without a kind is written by
+	// code: it is told at most once, on a mark set before it, so it may not wait for a model
+	// while the process can end.
+	Message wording.Message
 }
 
 // Deps are the dependencies of dca.execute.
@@ -851,9 +856,9 @@ func (d *Deps) writeRecord(ctx context.Context, c *journal.Ctx, in ExecInput, ch
 // receipt is the last step: the templated message (a silent info receipt for a run
 // that bought, a plain notice for every other outcome the owner should hear about).
 func (d *Deps) receipt(c *journal.Ctx, in ExecInput, chk checkOut, res recordOut) error {
-	err := c.Step("receipt", nil, func(ctx context.Context, _ int) (any, error) {
+	err := c.Step("receipt", nil, func(ctx context.Context, attempt int) (any, error) {
 		ctx = d.tag(ctx, in)
-		d.sendReceipt(ctx, in, chk, res)
+		d.sendReceipt(ctx, in, chk, res, attempt)
 		return nil, nil
 	}, journal.Retries(2), journal.Backoff(time.Second))
 	if err != nil && !isStepError(err) {
@@ -862,7 +867,9 @@ func (d *Deps) receipt(c *journal.Ctx, in ExecInput, chk checkOut, res recordOut
 	return nil
 }
 
-func (d *Deps) sendReceipt(ctx context.Context, in ExecInput, chk checkOut, res recordOut) {
+// sendReceipt sends the message of a run's end. attempt is above 1 after a crash or a failure
+// on the first: no model is asked for it again.
+func (d *Deps) sendReceipt(ctx context.Context, in ExecInput, chk checkOut, res recordOut, attempt int) {
 	if d.Tell == nil {
 		return
 	}
@@ -873,6 +880,8 @@ func (d *Deps) sendReceipt(ctx context.Context, in ExecInput, chk checkOut, res 
 		symbol = plan.Symbol
 	}
 	n := d.notice(name, symbol, chk, res)
+	n.Message = noticeMessage(d.thai(), in.PlanID, symbol, chk, res)
+	n.Message.AtOnce = attempt > 1
 	if res.Result == resultRefused && (chk.Quiet) {
 		return
 	}
@@ -896,6 +905,7 @@ func (d *Deps) sendReceipt(ctx context.Context, in ExecInput, chk checkOut, res 
 		if err != nil || !first {
 			return // told once per day while it is engaged
 		}
+		n.Message = wording.Message{}
 	}
 	d.Tell(ctx, n)
 }

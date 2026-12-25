@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -128,7 +127,7 @@ func (a *alertSender) alertLevel(text, note, symbol, provider, what, condition s
 	if above {
 		m.Direction = "up"
 	}
-	if plainAlertName(symbol) && plainAlertName(provider) {
+	if wording.PlainName(symbol) && wording.PlainName(provider) {
 		m.Facts = triggers.LevelFacts(a.isThai(), symbol, provider, what, above, value, threshold)
 	}
 	if note != "" {
@@ -136,12 +135,6 @@ func (a *alertSender) alertLevel(text, note, symbol, provider, what, condition s
 	}
 	return m
 }
-
-// rePlainAlertName is a symbol or a provider as the alert tools store them. A job is a file
-// anybody with the workspace can write, and the facts are given to a model.
-var rePlainAlertName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9/:._-]{0,39}$`)
-
-func plainAlertName(s string) bool { return rePlainAlertName.MatchString(s) }
 
 // alertDataFailure records one data error for an alert and, when the streak
 // reaches alertBrokenNoticeThreshold exactly, tells the user once. bump persists
@@ -170,7 +163,7 @@ func alertDataFailure(
 				{Label: out.say("Error:", "ข้อผิดพลาด:"), Text: cause.Error()},
 			},
 		}
-		if plainAlertName(symbol) && plainAlertName(providerID) {
+		if wording.PlainName(symbol) && wording.PlainName(providerID) {
 			m.Facts = fmt.Sprintf(out.say("%s · %s · no data %d times in a row · still trying",
 				"%s · %s · อ่านข้อมูลไม่ได้ %d ครั้งติดกัน · จะลองต่อไป"), symbol, providerID, count)
 		}

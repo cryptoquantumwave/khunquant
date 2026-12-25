@@ -516,7 +516,7 @@ func TestProactiveModesPut_Agentic(t *testing.T) {
 		for _, x := range st.Agentic.Features {
 			f[x.Feature] = x
 		}
-		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || !f["digest"].Wired || f["dca"].Wired {
+		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || !f["digest"].Wired || !f["dca"].Wired || f["delta_neutral"].Wired {
 			t.Fatalf("features %+v", f)
 		}
 		return st.Agentic.Mode, f

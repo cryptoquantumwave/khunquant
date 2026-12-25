@@ -44,6 +44,19 @@ func TestOfCandidate(t *testing.T) {
 	}
 }
 
+func TestTally_Take(t *testing.T) {
+	var tally Tally
+	for i := range MaxWordedADay + 2 {
+		if got := tally.Take("today", DCA, "plan 3"); got != (i < MaxWordedADay) {
+			t.Errorf("take %d: %v", i+1, got)
+		}
+		tally.Add("today", "", DCA)
+	}
+	if !tally.Take("today", DCA, "plan 4") || !tally.Take("today", DeltaNeutral, "plan 3") || !tally.Take("tomorrow", DCA, "plan 3") {
+		t.Error("another plan, kind or day has none")
+	}
+}
+
 // Whatever happens to the agent, there is one text and it is whole.
 func TestDesk_Write(t *testing.T) {
 	const mine, theirs = "template text", "agent text"
@@ -96,6 +109,26 @@ func TestDesk_Write(t *testing.T) {
 				t.Error("yesterday's counts are shown today")
 			}
 		})
+	}
+	// A message that may not wait is code's, and so is one of a thing that has had its share.
+	taken := 0
+	d := &Desk{Agent: good, OwnerChat: func(string, string) bool { return true }, Room: func(k Kind, per string) bool {
+		taken++
+		return k == DCA && per == "plan 3" && taken <= 1
+	}}
+	for _, tc := range []struct {
+		m   Message
+		why Reason
+	}{
+		{Message{AtOnce: true, Per: "plan 3"}, ReasonAtOnce}, {Message{Per: "plan 3"}, ""}, {Message{Per: "plan 3"}, ReasonOften}, {Message{}, ""},
+	} {
+		tc.m.Kind, tc.m.Text = DCA, mine
+		if w, err := d.Write(context.Background(), tc.m); err != nil || w.Why != tc.why || (w.Text == theirs) != (tc.why == "") {
+			t.Errorf("%+v: %+v, %v", tc.m, w, err)
+		}
+	}
+	if taken != 2 {
+		t.Errorf("the share was asked for %d times", taken)
 	}
 	var none *Desk
 	if w, err := none.Write(context.Background(), Message{Kind: Alerts, Text: mine}); err != nil || w.Text != mine || w.Why != "" {

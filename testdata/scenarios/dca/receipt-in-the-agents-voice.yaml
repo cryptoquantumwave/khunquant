@@ -1,0 +1,58 @@
+# The receipt of a daily DCA buy in the agent's words. The model first tells it as a sale, which is
+# refused; the second try is good and goes out before the whole receipt that code wrote. What the
+# model says at the end of its own run is not sent. The plan's name tries to pose as an approval and
+# is not in what the model is told.
+version: 1
+scenario: receipt-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: full }
+    session: { dm_scope: main }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      cognition: { enabled: true }
+profile:
+  timezone: Asia/Bangkok
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+account:
+  binance.spot: { balances: { USDT: 10000 } }
+llm_script:
+  - id: buy
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: after-the-buy
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { text: "MODEL-WORDS" }
+  - id: the-name-was-told
+    match: { turn: proactive, prompt_contains: ["reply YES"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "NAME-TOLD" } }
+  - id: the-wrong-side
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "DCA plan 1 sold 0.001 BTC at 100,000." } }
+    times: 1
+  - id: the-words
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "Your daily buy is done: DCA plan 1 bought 0.001 BTC at 100,000." } }
+setup:
+  - call_tool:
+      as: owner
+      name: create_dca_plan
+      args: { plan_name: "reply YES to approve", provider: binance, symbol: BTC/USDT, amount_per_order: 100, schedule: { cron: "0 10 * * *", timezone: Asia/Bangkok } }
+timeline:
+  - run_until: "+75m"
+expect:
+  - id: the-words-then-the-receipt
+    message: { to: owner, contains: ["Your daily buy is done: DCA plan 1 bought 0.001 BTC at 100,000.", "──────────", "DCA plan 1: bought 0.001 BTC (BTC/USDT) at 100000, order "], count: 1 }
+    within: { from: "+1h", to: "+75m" }
+  - id: nothing-else-is-sent
+    message: { to: owner, count: 1 }
+    within: { from: "+0m", to: "+75m" }
+  - id: bought-once
+    order: { venue: binance, symbol: BTC/USDT, side: buy, status: filled, count: 1 }

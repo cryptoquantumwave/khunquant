@@ -44,10 +44,10 @@ var senders = map[string]sender{
 
 	// Follow the setting.
 	gw + "alert_handlers.go:alertSender.send": {1, Alerts, ""},
+	gw + "dca_handler.go:dcaGateDeps.publish": {1, DCA, ""},
+	gw + "dca_mandate_wiring.go:dcaTeller":    {1, DCA, ""},
 
 	// Switchable, and written by code until their features are wired.
-	gw + "dca_handler.go:dcaGateDeps.publish":                          {1, DCA, ""},
-	gw + "dca_mandate_wiring.go:dcaTeller":                             {1, DCA, ""},
 	gw + "delta_neutral_handler.go:handleDeltaNeutralMonitorJob":       {1, DeltaNeutral, ""},
 	gw + "dn_workflows_wiring.go:buildDNFlow":                          {1, DeltaNeutral, ""},
 	gw + "cron_wiring.go:missedJobNotifier":                            {1, System, ""},

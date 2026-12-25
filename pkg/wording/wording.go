@@ -74,7 +74,7 @@ var specs = declare(
 	Spec{News, Switchable, "pkg/attention/outbox.go:renderGroup", true},
 	Spec{Connection, Switchable, "pkg/attention/outbox.go:renderGroup", true},
 	Spec{Digest, Switchable, "pkg/attention/digest.go:Digest.render", true},
-	Spec{DCA, Switchable, "cmd/khunquant/internal/gateway/dca_handler.go:dcaGateDeps.report", false},
+	Spec{DCA, Switchable, "cmd/khunquant/internal/gateway/dca_handler.go:dcaGateDeps.report", true},
 	Spec{DeltaNeutral, Switchable, "cmd/khunquant/internal/gateway/delta_neutral_handler.go:handleDeltaNeutralMonitorJob", false},
 	Spec{System, Switchable, "cmd/khunquant/internal/gateway/cron_wiring.go:missedJobMessage", false},
 	Spec{BackgroundCheck, Switchable, "pkg/attention/outbox.go:renderGroup", false},

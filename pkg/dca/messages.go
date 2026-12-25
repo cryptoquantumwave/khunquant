@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 func f2(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
@@ -77,12 +79,13 @@ func (d *Deps) notice(planID, symbol string, chk checkOut, res recordOut) Notice
 
 // ReminderNotice is the one reminder sent when a mandate is still pending after 24 h.
 func ReminderNotice(thai bool, planID int64, code string) Notice {
+	card := wording.Message{Kind: wording.Orders} // it has an approval code
 	if thai {
-		return Notice{Severity: "notice", DedupKey: "dca-mandate-reminder:" + strconv.FormatInt(planID, 10),
+		return Notice{Severity: "notice", Message: card, DedupKey: "dca-mandate-reminder:" + strconv.FormatInt(planID, 10),
 			Title: fmt.Sprintf("แผน DCA %d ยังรอการอนุมัติวงเงิน", planID),
 			Body:  "แผนนี้ยังทำงานแบบเดิม (ผ่านงานตามเวลา) จนกว่าคุณจะอนุมัติวงเงิน (mandate) รหัส " + code + " ตอบ /approve " + code + " เพื่ออนุมัติ"}
 	}
-	return Notice{Severity: "notice", DedupKey: "dca-mandate-reminder:" + strconv.FormatInt(planID, 10),
+	return Notice{Severity: "notice", Message: card, DedupKey: "dca-mandate-reminder:" + strconv.FormatInt(planID, 10),
 		Title: fmt.Sprintf("DCA plan %d is still waiting for its mandate", planID),
 		Body:  "The plan keeps running the old way (its scheduled job) until you approve the mandate with code " + code + ". Reply /approve " + code + " to approve it."}
 }

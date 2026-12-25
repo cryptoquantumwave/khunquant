@@ -11,7 +11,7 @@ import (
 
 // buildDesk is who writes the messages of this generation: the owner's setting (agentic, read
 // from this generation's config, so a reload changes it), the agent as a writer, and the
-// count of the day, which outlives a reload. Everything that gives a message to the agent
+// count of the day and the bound on messages about one thing, which outlive a reload. Everything that gives a message to the agent
 // shares the one composer in it, so one message is written at a time.
 func buildDesk(d assemblyDeps) *wording.Desk {
 	desk := &wording.Desk{
@@ -29,13 +29,15 @@ func buildDesk(d assemblyDeps) *wording.Desk {
 	}
 	if d.Shared != nil {
 		tally, zone, now := &d.Shared.wording, profileZone(d), d.nowFn()
-		desk.Count = func(why wording.Reason, kinds ...wording.Kind) {
+		today := func() string {
 			at := now()
 			if zone != nil {
 				at = at.In(zone())
 			}
-			tally.Add(at.Format("2006-01-02"), why, kinds...)
+			return at.Format("2006-01-02")
 		}
+		desk.Count = func(why wording.Reason, kinds ...wording.Kind) { tally.Add(today(), why, kinds...) }
+		desk.Room = func(k wording.Kind, per string) bool { return tally.Take(today(), k, per) }
 	}
 	if d.AgentLoop != nil {
 		lang := ownerLanguage(d)
@@ -56,8 +58,8 @@ func anyByAgent(cfg *config.Config) bool {
 
 // agentWritesNotices reports whether the agent may be asked for the words of a notice under
 // cfg, so that a share of the budget is kept for them (cognition.Scheduler.ReserveForNotices):
-// with live triggers for any kind, without them for the alerts of the cron path, and for the
-// digest while attention is live.
+// with live triggers for any kind, without them for the alerts and the DCA plans of the cron
+// path, and for the digest while attention is live.
 func agentWritesNotices(cfg *config.Config) bool {
 	eff := cfg.Proactive.Effective()
 	switch {
@@ -68,5 +70,5 @@ func agentWritesNotices(cfg *config.Config) bool {
 	case eff.AttentionMode == config.ProactiveModeLive && cfg.WhoWrites(wording.Digest) == wording.ByAgent:
 		return true
 	}
-	return cfg.WhoWrites(wording.Alerts) == wording.ByAgent
+	return cfg.WhoWrites(wording.Alerts) == wording.ByAgent || cfg.WhoWrites(wording.DCA) == wording.ByAgent
 }

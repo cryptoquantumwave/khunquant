@@ -627,6 +627,7 @@
           "feature_news": "News about what you hold",
           "feature_connection": "Accounts and data that can't be read",
           "feature_digest": "Daily digest",
+          "feature_dca": "DCA plans: receipts and runs without an order",
           "now_cognition_off": "Sent from the template now, because cognition is off. Turn it on under Sub-systems. Only a warning that needs explaining may still call the model.",
           "now_no_owner": "Sent from the template now, because no owner chat is set up or proactive is off.",
           "now_budget": "The last one came from the template, because the budget was used up.",
@@ -642,9 +643,10 @@
           "reason_refused": "words refused",
           "reason_silent": "nothing to add",
           "reason_unsuitable": "outside text only",
+          "reason_often": "many in a day",
           "reason_at_once": "could not wait",
           "budget_skips": "Budget used up: {{notices}} times today the agent's words were given up for a message, and {{heartbeats}} heartbeats were skipped. Raise the limits under Cognition in Sub-systems, or run the heartbeat less often.",
-          "always": "Always written by the agent: answers in the chat, trade requests, and scheduled tasks you gave it. Always written by code: protective alerts, order previews, approval cards, receipts and results of commands.",
+          "always": "Always written by the agent: answers in the chat, trade requests, and scheduled tasks you gave it. Always written by code: protective alerts, order previews, approval cards and what became of them, and results of commands.",
           "fallback": "A message waits at most 20 seconds for the agent's words, or 90 when a warning is explained. When the agent's words are late, over budget or don't match the facts, the template is sent."
         },
         "modes": {

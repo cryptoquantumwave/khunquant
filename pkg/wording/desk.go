@@ -18,6 +18,9 @@ type Desk struct {
 	// Blocked is why the agent can write nothing at present (ReasonOff, ReasonNoOwner), "" when
 	// it can. Nil means nothing is in its way.
 	Blocked func() Reason
+	// Room takes one of the MaxWordedADay messages about per that the agent writes today, and is
+	// false when there is none left. Nil means no bound.
+	Room func(k Kind, per string) bool
 	// Count records who wrote a message of kinds that was the agent's to write: "" for the
 	// agent, else why the template stood in for it. Nil keeps no count.
 	Count func(why Reason, kinds ...Kind)
@@ -72,6 +75,10 @@ func (d *Desk) Write(ctx context.Context, m Message) (Written, error) {
 		why = ReasonOtherChat
 	case d.Agent == nil:
 		why = ReasonOff
+	case m.AtOnce:
+		why = ReasonAtOnce
+	case m.Per != "" && d.Room != nil && !d.Room(m.Kind, m.Per):
+		why = ReasonOften
 	default:
 		return WithFallback(d.Agent, Template{}).Write(ctx, m)
 	}
@@ -90,18 +97,37 @@ type Count struct {
 
 // Tally counts for one day at a time, in memory. The zero value is ready.
 type Tally struct {
-	mu  sync.Mutex
-	day string
-	n   map[Kind]Count
+	mu    sync.Mutex
+	day   string
+	n     map[Kind]Count
+	taken map[string]int
+}
+
+// on starts a new day. The caller holds t.mu.
+func (t *Tally) on(day string) {
+	if t.day != day || t.n == nil {
+		t.day, t.n, t.taken = day, map[Kind]Count{}, map[string]int{}
+	}
+}
+
+// Take is Desk.Room for day.
+func (t *Tally) Take(day string, k Kind, per string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.on(day)
+	key := string(k) + ":" + per
+	if t.taken[key] >= MaxWordedADay {
+		return false
+	}
+	t.taken[key]++
+	return true
 }
 
 // Add counts one message of kinds on day; why is "" when the agent wrote it.
 func (t *Tally) Add(day string, why Reason, kinds ...Kind) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.day != day || t.n == nil {
-		t.day, t.n = day, map[Kind]Count{}
-	}
+	t.on(day)
 	for _, k := range kinds {
 		c := t.n[k]
 		if c.Last = why; why == "" {

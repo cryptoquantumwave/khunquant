@@ -13,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // This file tells the owner of a plan that no order is coming when nothing else
@@ -41,6 +42,7 @@ const (
 type dcaSilence struct {
 	mu        sync.Mutex
 	told      map[string]time.Time
+	unsent    map[string]bool // told in vain: the publish failed
 	unchecked map[int64]dcaUnchecked
 }
 
@@ -50,7 +52,7 @@ type dcaUnchecked struct {
 }
 
 func newDCASilence() *dcaSilence {
-	return &dcaSilence{told: map[string]time.Time{}, unchecked: map[int64]dcaUnchecked{}}
+	return &dcaSilence{told: map[string]time.Time{}, unsent: map[string]bool{}, unchecked: map[int64]dcaUnchecked{}}
 }
 
 // dcaSilences is package-level because the dispatcher is rebuilt on every config
@@ -58,8 +60,8 @@ func newDCASilence() *dcaSilence {
 var dcaSilences = newDCASilence()
 
 // take reserves the telling of a reason; it is false within dcaSilenceRepeat of the
-// last. forget gives it back.
-func (s *dcaSilence) take(key string, now time.Time) bool {
+// last. forget gives it back, and again says that this was so the last time.
+func (s *dcaSilence) take(key string, now time.Time) (ok, again bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, at := range s.told {
@@ -68,16 +70,18 @@ func (s *dcaSilence) take(key string, now time.Time) bool {
 		}
 	}
 	if _, ok := s.told[key]; ok {
-		return false
+		return false, false
 	}
-	s.told[key] = now
-	return true
+	s.told[key], again = now, s.unsent[key]
+	delete(s.unsent, key)
+	return true, again
 }
 
 func (s *dcaSilence) forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.told, key)
+	s.unsent[key] = true
 }
 
 // failed counts one more check that could not be made, and returns since when that
@@ -104,26 +108,29 @@ func (s *dcaSilence) checked(planID int64) {
 // tellNoOrder sends one notice about a plan that is on, unless the reason was told
 // within dcaSilenceRepeat or an order may exist that the owner has not been told about.
 func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64,
-	class string, text func(thai, paper bool, p *dca.Plan) string,
+	class string, message func(thai, paper bool, p *dca.Plan) wording.Message,
 ) {
 	if d.silence == nil || !d.canTell(job) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
 	now := processNow()
-	plan, err := store.GetPlan(ctx, planID)
+	plan, err := store.GetPlan(sctx, planID)
 	if err != nil || !plan.Enabled || plan.Finished() || (plan.EndDate != nil && now.After(*plan.EndDate)) {
 		return
 	}
-	if n, err := store.OwedMessages(ctx, planID); err != nil || n != 0 {
+	if n, err := store.OwedMessages(sctx, planID); err != nil || n != 0 {
 		return
 	}
 	key := fmt.Sprintf("%d:%s", planID, class)
-	if !d.silence.take(key, now) {
+	ok, again := d.silence.take(key, now)
+	if !ok {
 		return
 	}
-	if err := d.publish(ctx, job, "", text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan)); err != nil {
+	m := message(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan)
+	m.AtOnce = again
+	if err := d.publish(ctx, job, "", m); err != nil {
 		d.silence.forget(key)
 		logger.WarnCF("dca-gate", "failed to publish a no-order notice", map[string]any{
 			"plan_id": planID, "reason": class, "error": err.Error(),
@@ -136,8 +143,8 @@ func (d dcaGateDeps) notPlaced(ctx context.Context, job *cron.CronJob, cfg *conf
 	if code == dca.NotDue {
 		return
 	}
-	d.tellNoOrder(ctx, job, cfg, store, planID, code, func(th, paper bool, p *dca.Plan) string {
-		return dca.NotPlacedText(th, paper, p, code)
+	d.tellNoOrder(ctx, job, cfg, store, planID, code, func(th, paper bool, p *dca.Plan) wording.Message {
+		return dca.NotPlacedMessage(th, paper, p, code)
 	})
 }
 
@@ -148,7 +155,7 @@ func (d dcaGateDeps) notChecked(ctx context.Context, job *cron.CronJob, cfg *con
 		return
 	}
 	if plan.Trigger.Unreadable() {
-		d.tellNoOrder(ctx, job, cfg, store, plan.ID, "unreadable", dca.ConditionUnreadableText)
+		d.tellNoOrder(ctx, job, cfg, store, plan.ID, "unreadable", dca.ConditionUnreadableMessage)
 		return
 	}
 	since, lasted := d.silence.failed(plan.ID, processNow())
@@ -159,8 +166,8 @@ func (d dcaGateDeps) notChecked(ctx context.Context, job *cron.CronJob, cfg *con
 	if account {
 		class = "account"
 	}
-	d.tellNoOrder(ctx, job, cfg, store, plan.ID, class, func(th, paper bool, p *dca.Plan) string {
-		return dca.NotCheckedText(th, paper, account, p, since)
+	d.tellNoOrder(ctx, job, cfg, store, plan.ID, class, func(th, paper bool, p *dca.Plan) wording.Message {
+		return dca.NotCheckedMessage(th, paper, account, p, since)
 	})
 }
 
@@ -175,21 +182,22 @@ func (d dcaGateDeps) noNewCandles(ctx context.Context, job *cron.CronJob, cfg *c
 	if processNow().Sub(last) < limit {
 		return
 	}
-	d.tellNoOrder(ctx, job, cfg, store, plan.ID, "stopped", func(th, paper bool, p *dca.Plan) string {
-		return dca.NoNewCandlesText(th, paper, p, last)
+	d.tellNoOrder(ctx, job, cfg, store, plan.ID, "stopped", func(th, paper bool, p *dca.Plan) wording.Message {
+		return dca.NoNewCandlesMessage(th, paper, p, last)
 	})
 }
 
 // runReported runs a plan's turn and tells the owner what it did, from code alone:
-// its receipt, that the plan turned itself off, or that no order was placed.
-func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, plan *dca.Plan) (string, error) {
+// its receipt, that the plan turned itself off, or that no order was placed. owed is what
+// report left untold before the run.
+func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, plan *dca.Plan, owed map[string]bool) (string, error) {
 	planID := plan.ID
 	keptBefore, known := lastKeptClaim(ctx, store, planID)
 	refusal := &tools.DCARefusal{}
 	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID, Quiet: true, Refusal: refusal}
 	res, err := cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
-	d.report(ctx, job, cfg, store, planID)
-	d.unrecorded(ctx, job, plan, refusal.Unrecorded())
+	d.unrecorded(ctx, job, plan, refusal.Unrecorded()) // first: only this process knows of them
+	d.report(ctx, job, cfg, store, planID, owed)
 	// A run that took an execution may have an order, whatever became of the run.
 	if kept, ok := lastKeptClaim(ctx, store, planID); !known || !ok || kept != keptBefore || refusal.Ordered() {
 		return res, err
@@ -211,11 +219,8 @@ func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *co
 // unrecorded tells the owner of an order that has no execution row. Nothing else holds
 // it, so this is tried once, and it reads nothing from the store that failed.
 func (d dcaGateDeps) unrecorded(ctx context.Context, job *cron.CronJob, plan *dca.Plan, receipts []dca.Receipt) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
-	defer cancel()
 	for _, r := range receipts {
-		text := dca.ReceiptText(d.thai != nil && d.thai(), plan, dca.PendingReceipt{Unrecorded: true, Receipt: r})
-		if err := d.publish(ctx, job, "", text); err != nil {
+		if err := d.publish(ctx, job, "", dca.ReceiptMessage(d.thai != nil && d.thai(), plan, dca.PendingReceipt{Unrecorded: true, Receipt: r})); err != nil {
 			logger.ErrorCF("dca-gate", "The owner was not told of an order that was not recorded", map[string]any{
 				"plan_id": plan.ID, "order_id": r.OrderID, "error": err.Error(),
 			})

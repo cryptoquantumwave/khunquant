@@ -349,7 +349,8 @@ var _ wording.Writer = (*Composer)(nil)
 // of attention's candidates (the outbox asks Compose). It is the same turn, that may do
 // nothing but word the message, and the same check. The turn is given the lines of facts, one
 // candidate each; the message's text and its outside fields are not in the prompt. The owner
-// gets the agent's words, then the facts and the outside fields, laid out by code.
+// gets the agent's words, then the facts and the outside fields, laid out by code, or the whole
+// text of the message where it asks for that (Message.Whole).
 //
 // An error is why there are no words, a wording.Reason where there is one.
 func (c *Composer) Write(ctx context.Context, m wording.Message) (wording.Written, error) {
@@ -365,6 +366,9 @@ func (c *Composer) Write(ctx context.Context, m wording.Message) (wording.Writte
 		return wording.Written{}, err
 	case out.Note == "":
 		return wording.Written{}, out.Why
+	}
+	if m.Whole {
+		return wording.Written{Text: attention.LayWords(out.Note, m.Text), Words: out.Note}, nil
 	}
 	under := []string{strings.TrimSpace(m.Facts)}
 	for _, f := range m.Outside {
@@ -400,7 +404,13 @@ func itemsOf(m wording.Message) ([]attention.Item, bool) {
 		if m.Already {
 			ev[proactive.EvidenceAlready] = true
 		}
-		items[i] = attention.Item{Candidate: proactive.Candidate{
+		if m.Side != "" {
+			ev[proactive.EvidenceSide] = m.Side
+		}
+		if m.Outcome != "" {
+			ev[proactive.EvidenceOutcome] = m.Outcome
+		}
+		items[i] = attention.Item{Say: m.Say, Candidate: proactive.Candidate{
 			ID: fmt.Sprintf("m%d", i+1), TriggerID: string(m.Kind), Severity: proactive.SeverityNotice,
 			Title: l, Facts: l, Evidence: ev, Trust: proactive.TrustExchange,
 		}}

@@ -104,6 +104,9 @@ func TestAutonomousCeiling_AdmitsOnlyReadNotifyLocalState(t *testing.T) {
 		if name == NameSpawn {
 			continue // the heartbeat's own exception, tested separately
 		}
+		if name == NameListRecentNotices {
+			continue // a read tool no autonomous turn has: TestRedTeam_RecentNoticesAreTheOwnersOwn
+		}
 		if got := turnMayCall(ctx, name); got != allowed[class] {
 			t.Errorf("heartbeat may call %s (%s) = %v, want %v", name, class, got, allowed[class])
 		}

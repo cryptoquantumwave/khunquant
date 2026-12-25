@@ -229,6 +229,9 @@ func enforceToolPolicy(ctx context.Context, name string, args map[string]any, de
 				"and intents and declare its suggestions with %s; it cannot message, write, trade or change anything.",
 				name, NameProposeReflection))
 		}
+		if name == NameListRecentNotices {
+			return recentNoticesRefusal(ctx)
+		}
 		if name == NameProposeOrder {
 			return policyRefusal(name, "propose_order is not available in this turn. It is open only to the owner's own "+
 				"conversation turn and to a proactive turn whose inputs were all exchange data (a proactive turn that "+
@@ -354,6 +357,9 @@ func turnMayCall(ctx context.Context, name string) bool {
 	if name == NameRemember {
 		return rememberOpen(ctx)
 	}
+	if name == NameListRecentNotices {
+		return recentNoticesOpen(ctx)
+	}
 	// A person who is not the owner may not trade, move funds or read the owner's
 	// accounts while an owner is configured (see nonOwnerMayNotCall). Decided before
 	// the origin shortcuts below, which let a person's turn call anything; the same
@@ -407,7 +413,8 @@ func TurnMayCall(ctx context.Context, name string) bool {
 
 // proactiveTurnMayCall is the ceiling of a proactive turn: every read-class tool
 // (bar web_fetch and the two discovery tools, below) and respond_proactive,
-// nothing else. No notify tool (the runtime delivers, the
+// nothing else (list_recent_notices, though it reads, is decided before; see
+// recentNoticesOpen). No notify tool (the runtime delivers, the
 // turn only decides), no local-state tool (it writes no file and no memory), no
 // spawn, no trade, funds, automation or system tool, and no MCP or otherwise
 // unclassified tool.

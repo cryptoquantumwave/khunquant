@@ -589,6 +589,14 @@ var toolCatalog = []toolCatalogEntry{
 		Category:    tools.CatProfile,
 		ConfigKey:   tools.NameUpdateProfile,
 	},
+
+	// Notices
+	{
+		Name:        tools.NameListRecentNotices,
+		Description: tools.DescListRecentNotices,
+		Category:    tools.CatAutomation,
+		ConfigKey:   tools.NameListRecentNotices,
+	},
 }
 
 func (h *Handler) registerToolRoutes(mux *http.ServeMux) {
@@ -871,6 +879,8 @@ func applyToolState(cfg *config.Config, toolName string, enabled bool) error {
 		cfg.Tools.ManageEarnPosition.Enabled = enabled
 	case tools.NameGetPnLSummary:
 		cfg.Tools.GetPnLSummary.Enabled = enabled
+	case tools.NameListRecentNotices:
+		cfg.Tools.ListRecentNotices.Enabled = enabled
 	case tools.NameGetProfile:
 		cfg.Tools.GetProfile.Enabled = enabled
 	case tools.NameUpdateProfile:

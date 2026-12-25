@@ -26,6 +26,9 @@ func wantProactiveCall(name string, kind proactive.TurnKind) bool {
 	if name == NameToolSearchRegex || name == NameToolSearchBM25 {
 		return false // built over the shared registry: see proactiveTurnMayCall
 	}
+	if name == NameListRecentNotices {
+		return false // answers the owner's questions only: see recentNoticesOpen
+	}
 	if name == NameWebFetch {
 		return kind == proactive.TurnHeartbeatLegacy
 	}

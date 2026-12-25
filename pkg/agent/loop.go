@@ -302,6 +302,7 @@ func registerSharedTools(
 	// propose_order exists only while approvals are on (proactive.enabled and
 	// proactive.approvals.enabled); a reload builds it afresh.
 	profile = append(profile, proposalTools(cfg)...)
+	profile = append(profile, noticeTools(cfg, profileStore)...)
 
 	for _, agentID := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(agentID)

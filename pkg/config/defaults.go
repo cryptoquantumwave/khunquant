@@ -697,6 +697,9 @@ func DefaultConfig() *Config {
 			UpdateIntent: ToolConfig{
 				Enabled: true,
 			},
+			ListRecentNotices: ToolConfig{
+				Enabled: true,
+			},
 
 			// Security tools — disabled by default; opt-in for agent access to secrets
 			ConfigEncryptKeys: ToolConfig{

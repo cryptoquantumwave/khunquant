@@ -39,6 +39,16 @@ func TestNotPlacedText_EveryReasonInBothLanguages(t *testing.T) {
 		}
 	}
 
+	// Refusals in a row turn off a plan with a total cap only.
+	const off = "refused orders in a row turn it off"
+	if got := NotPlacedText(false, false, p, insufficient); strings.Contains(got, off) {
+		t.Error(got)
+	}
+	p.MaxTotalExec = 2
+	if got := NotPlacedText(false, false, p, insufficient); !strings.Contains(got, off) {
+		t.Error(got)
+	}
+
 	// A plan without a condition, and one on the owner's own schedule.
 	p.FrequencyExpr = "0 9 * * *"
 	if got := NotPlacedText(false, false, p, NoPrice); !strings.Contains(got, "at its next scheduled time") {

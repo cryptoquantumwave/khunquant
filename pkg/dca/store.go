@@ -428,6 +428,10 @@ func (s *Store) SaveExecutionTx(ctx context.Context, exec *Execution, delta *Sta
 		if err != nil {
 			return 0, err
 		}
+	} else if exec.Receipt != nil {
+		if err := keepReceipt(ctx, tx, id, exec.Receipt); err != nil {
+			return 0, err
+		}
 	}
 	if delta != nil {
 		d := *delta

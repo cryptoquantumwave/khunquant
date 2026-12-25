@@ -123,20 +123,36 @@ type dcaAttempt struct {
 	failure   string
 	turnedOff bool
 
-	// receipt is what the owner is to be sent about a kept claim, set only in the
-	// plan's scheduled job: in their own conversation the result is the reply.
+	// receipt is what the owner is to be sent about a run that placed, or may have
+	// placed, an order. It is set only in the plan's scheduled job: in their own
+	// conversation the result is the reply.
 	receipt *dca.Receipt
 }
 
 // receiptNote tells a job's model turn not to repeat what the system sends.
 const receiptNote = "The system sends the owner its own notice of this run. Do not repeat it."
 
-// owe sets the receipt of a run that keeps its claim.
+// owe sets the receipt of a run that keeps its claim, or that took none because the
+// plan has no total cap. Without a claim it is owed only when code reports on the run.
 func (a *dcaAttempt) owe(kind string, qty, price float64, paper bool) {
-	if a.claimID == 0 || !(ToolOrigin(a.ctx) == OriginCron && isDCAJobScope(a.ctx)) {
+	if !(ToolOrigin(a.ctx) == OriginCron && isDCAJobScope(a.ctx)) {
+		return
+	}
+	if s, _ := AutomationScopeFrom(a.ctx); a.claimID == 0 && !s.Quiet {
 		return
 	}
 	a.receipt = &dca.Receipt{Kind: kind, Side: a.side, Symbol: a.plan.Symbol, Qty: qty, Price: price, OrderID: a.orderID, Paper: paper}
+	// A claim that is still open says that the run did not finish. Without one this
+	// does, until the row is written.
+	if a.claimID == 0 {
+		a.outcome().hold(a, *a.receipt)
+	}
+}
+
+// noOrder takes back what owe set: it is certain that nothing was traded.
+func (a *dcaAttempt) noOrder() {
+	a.receipt = nil
+	a.outcome().settle(a, false)
 }
 
 // intendedQuote is the quote amount the plan meant to trade, for the row of an
@@ -187,7 +203,15 @@ func (a *dcaAttempt) record(status, reason string) bool {
 		return false
 	}
 	a.turnedOff = exec.TurnedOff
+	a.recorded()
 	return true
+}
+
+// recorded says that the row just written holds the receipt, if one is owed.
+func (a *dcaAttempt) recorded() {
+	if a.receipt != nil {
+		a.outcome().settle(a, true)
+	}
 }
 
 // told adds receiptNote to the result of a run whose receipt is stored.
@@ -370,6 +394,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// must not buy as well; a run the owner asks for in their own turn is not affected.
 	if ToolOrigin(ctx) == OriginCron && t.cfg != nil && t.store != nil && t.cfg.Proactive.Effective().Mandates {
 		if _, promoted, _ := t.store.PromotedMandate(ctx, planID); promoted {
+			(&dcaAttempt{ctx: ctx}).because(dca.NotDue)
 			return SilentResult(fmt.Sprintf("DCA plan %d is executed by its mandate; the scheduled job places nothing", planID))
 		}
 	}
@@ -385,6 +410,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		return ErrorResult(fmt.Sprintf("plan not found: %v", err))
 	}
 	if msg := contractSymbolRefusal(plan.Symbol); msg != "" {
+		(&dcaAttempt{ctx: ctx}).because(dca.OnFutures)
 		return ErrorResult(fmt.Sprintf("DCA plan %d (%s): %s", planID, plan.Name, msg))
 	}
 	if plan.Finished() {
@@ -558,8 +584,8 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 			if res := a.claim(barMS); res != nil {
 				return res
 			}
-			a.owe("filled", baseAmount, currentPrice, true)
 		}
+		a.owe("filled", baseAmount, currentPrice, true)
 		saved := a.record("skipped", dca.PaperSkipReason)
 		res := UserResult(fmt.Sprintf(
 			"[paper] DCA %s for plan %d (%s) simulated — no live order placed:\n  Symbol: %s\n  Price:  %.8g\n  Qty:    %.8g\n  Amount: %.4f\n",
@@ -591,6 +617,10 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		}
 	}
 
+	if a.claimID == 0 { // for a capped plan the open claim says it
+		a.owe("unknown", 0, 0, false)
+	}
+
 	// A market order carries no price: some adapters read a non-nil price as a
 	// limit. A lost answer is looked for, never answered by placing again
 	// (order_place_once.go).
@@ -598,10 +628,14 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		Market: broker.OrderMarketSpot, Symbol: plan.Symbol, Type: "market", Side: side, Amount: baseAmount,
 	}, NameExecuteDCAOrder)
 	if err != nil {
+		a.noOrder()
 		a.release = a.claimID != 0
-		if a.release && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			a.failure = dcaRefusalCode(err)
-			a.because(a.failure)
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			code := dcaRefusalCode(err)
+			a.because(code)
+			if a.release {
+				a.failure = code
+			}
 		}
 		if res := a.failReauth(err); res != nil {
 			return a.released(res)
@@ -687,9 +721,15 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	case state == dcaOrderDead && filledQty == 0:
 		// Ended with nothing filled: no position, so a failure row (carrying the
 		// order id) and an error result.
+		const code = "nothing_filled"
 		if a.claimID != 0 {
-			a.release, a.failure = true, "nothing_filled"
-			a.because(a.failure)
+			a.release, a.failure = true, code
+		}
+		if a.claimID != 0 || dcaProvenEmpty(final) {
+			a.noOrder()
+			a.because(code)
+		} else { // nothing filled as far as the exchange says, which is not proof
+			a.owe("unknown", 0, 0, false)
 		}
 		return a.released(a.fail(fmt.Sprintf("order %s ended %q with nothing filled", orElse(orderID, "(no id)"), status)))
 	case state == dcaOrderDead:
@@ -779,6 +819,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 				"The exchange accepted this order; saving its record failed after %d attempts (%v), so the plan's totals and history do not include it.",
 			idLabel, planID, plan.Name, side, plan.Symbol, execStatus, filledQty, filledPrice, dcaPersistMaxAttempts, err))
 	}
+	a.recorded()
 
 	baseAsset := split(plan.Symbol)
 	var out string

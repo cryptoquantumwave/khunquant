@@ -60,31 +60,36 @@ func TestDCARun_OnlyTheReceiptSpeaks(t *testing.T) {
 
 // A receipt that nobody can send must not silence the model.
 func TestDCARun_NothingToSendTheReceipt(t *testing.T) {
-	r := newReceiptRig(t, "speaks-pub", 1)
-	r.says(t, "Sold 12.5 SUI at 24.")
-	_, err := handleDCAAutoJob(context.Background(), r.job, r.cfg, r.store, r.cron, dcaGateDeps{jobs: r.jobs})
-	if err != nil || len(r.sink.texts) != 1 {
-		t.Fatalf("the owner got %q, %v", r.sink.texts, err)
+	for _, max := range []int{1, 0} {
+		r := newReceiptRig(t, "speaks-pub", max)
+		r.says(t, "Sold 12.5 SUI at 24.")
+		_, err := handleDCAAutoJob(context.Background(), r.job, r.cfg, r.store, r.cron, dcaGateDeps{jobs: r.jobs})
+		if err != nil || len(r.sink.texts) != 1 {
+			t.Fatalf("total cap %d: the owner got %q, %v", max, r.sink.texts, err)
+		}
 	}
 }
 
-// A plan without a total cap has no receipt: the model's answer is its result, and
-// a run without one says so in the owner's language and what to check.
+// A plan without a total cap is told the same way: one receipt, whatever the model
+// says, or when its call fails after the order.
 func TestDCARun_UncappedPlan(t *testing.T) {
-	r := newReceiptRig(t, "speaks-uncapped", 0)
-	r.says(t, "Sold 12.5 SUI at 24.")
-	r.tick(false)
-	if len(r.sink.texts) != 1 || r.sink.texts[0] != "Sold 12.5 SUI at 24." {
-		t.Fatalf("the owner got %q", r.sink.texts)
+	want := map[bool]string{
+		false: "DCA plan 1: sold 12.5 SUI (SUI/USDT) at 24, order ord-9.",
+		true:  "แผน DCA 1: ขายแล้ว 12.5 SUI (SUI/USDT) ที่ราคา 24 หมายเลขคำสั่ง ord-9",
 	}
 	for _, thai := range []bool{false, true} {
-		r := newReceiptRig(t, "speaks-uncapped", 0)
-		r.says(t, emptyReply)
-		r.cron.WithThai(func() bool { return thai })
-		r.tick(thai)
-		want := map[bool]string{false: "An order may have been placed", true: "อาจมีคำสั่งถูกส่งไปแล้ว"}[thai]
-		if len(r.sink.texts) != 1 || !strings.Contains(r.sink.texts[0], want) || !strings.Contains(r.sink.texts[0], "'once'") {
-			t.Errorf("thai %v: the owner got %q", thai, r.sink.texts)
+		for _, reply := range []string{"", emptyReply, limitReply, "Sold 12.5 SUI at 24.", "the model dies"} {
+			r := newReceiptRig(t, "speaks-uncapped", 0)
+			if reply != "the model dies" {
+				r.says(t, reply)
+			}
+			r.tick(thai)
+			if r.venue.orders != 1 || len(r.sink.texts) != 1 || r.sink.texts[0] != want[thai] {
+				t.Errorf("thai %v, reply %q: orders = %d, the owner got %q", thai, reply, r.venue.orders, r.sink.texts)
+			}
+			if r.model.result == nil || !strings.Contains(r.model.result.ForLLM, "Do not repeat it") {
+				t.Errorf("the model is not told: %+v", r.model.result)
+			}
 		}
 	}
 }

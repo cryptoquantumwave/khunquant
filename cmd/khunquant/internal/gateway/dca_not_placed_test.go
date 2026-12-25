@@ -40,7 +40,12 @@ const quietSecret = "https://api.example/v1?key=SECRET-9f3"
 
 func newQuietRig(t *testing.T, provider string) *quietRig {
 	t.Helper()
-	r := &quietRig{receiptRig: newReceiptRig(t, provider, 2), now: time.Date(2026, 3, 11, 12, 1, 0, 0, time.UTC)}
+	return newQuietRigOf(t, provider, 2)
+}
+
+func newQuietRigOf(t *testing.T, provider string, max int) *quietRig {
+	t.Helper()
+	r := &quietRig{receiptRig: newReceiptRig(t, provider, max), now: time.Date(2026, 3, 11, 12, 1, 0, 0, time.UTC)}
 	r.v = &quietVenue{receiptVenue: r.venue, category: broker.CategoryCrypto}
 	r.closes(9)
 	broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) { return r.v, nil })
@@ -148,7 +153,7 @@ func TestDCANotPlaced_ASilentRunIsTold(t *testing.T) {
 				want = tc.th
 			}
 			assertText(t, name, r.got(), want...)
-			// The same candle and the next ones: once a day for one reason.
+			// The same candle and the next ones: once for one reason.
 			r.now = r.now.Add(15 * time.Minute)
 			r.check()
 			if got := r.got(); strings.Contains(got, want[0]) {

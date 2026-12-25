@@ -22,7 +22,8 @@ type AutomationScope struct {
 	// Quiet means that code tells the owner what this run did: nothing the turn
 	// says is sent, its answer included.
 	Quiet bool
-	// Refusal, when set, receives why the run placed no order.
+	// Refusal, when set, receives why the run placed no order, or the order that
+	// could not be recorded.
 	Refusal *DCARefusal
 }
 

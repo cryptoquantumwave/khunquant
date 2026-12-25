@@ -144,7 +144,7 @@ func DialSkipNotice(thai bool, planID int64, symbol, reason, day string) Notice 
 			"You set mandated buys not to run on their own. This notice is sent once a day per plan.", planID, symbol, reason)}
 }
 
-// RefusalText words why an order of a capped plan was refused. code is the
+// RefusalText words why an order of a plan was refused. code is the
 // exchange's error class, "reauth", "nothing_filled" or "not_sent"; none of the
 // exchange's own text is carried.
 func RefusalText(code string, th bool) string {
@@ -214,7 +214,7 @@ func RunNotFinishedText(th, paper bool, p *Plan) string {
 	return out
 }
 
-// ReceiptText tells the owner what a scheduled run of a capped plan did.
+// ReceiptText tells the owner what a scheduled run of a plan did.
 func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
 	base, _, _ := strings.Cut(r.Symbol, "/")
 	order := func(en, thai string) string {
@@ -226,6 +226,8 @@ func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
 	id := order("no order id", "ไม่มีหมายเลขคำสั่ง")
 	left := max(p.MaxTotalExec-r.Execution, 0)
 	var what, progress string
+	// Only a run that took a claim has a place in the plan's total.
+	capped := r.Execution > 0
 	if th {
 		side := sideThai(r.Side)
 		switch {
@@ -239,6 +241,9 @@ func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
 		default:
 			what = fmt.Sprintf("แผน DCA %d (%s %s): ยืนยันผลของคำสั่งไม่ได้ อาจจับคู่ไปแล้วก็ได้ กรุณาตรวจคำสั่งและยอดคงเหลือที่ exchange (%s) ระบบจะไม่ส่งซ้ำสำหรับครั้งนี้",
 				p.ID, side, r.Symbol, id)
+		}
+		if !capped {
+			return paperTag(r.Paper) + what + receiptNotes(th, r)
 		}
 		progress = fmt.Sprintf("ครั้งที่ %d จาก %d", r.Execution, p.MaxTotalExec)
 		if left == 0 {
@@ -264,6 +269,9 @@ func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
 		what = fmt.Sprintf("DCA plan %d (%s %s): the outcome of the order is unknown and it may have filled. Check the exchange's orders and balances (%s). It will not be sent again for this execution.",
 			p.ID, r.Side, r.Symbol, id)
 	}
+	if !capped {
+		return paperTag(r.Paper) + what + receiptNotes(th, r)
+	}
 	progress = fmt.Sprintf("Execution %d of %d.", r.Execution, p.MaxTotalExec)
 	if left == 0 {
 		progress += " The plan is finished and has turned itself off."
@@ -271,4 +279,21 @@ func ReceiptText(th bool, p *Plan, r PendingReceipt) string {
 		progress += fmt.Sprintf(" %d left.", left)
 	}
 	return paperTag(r.Paper) + what + " " + progress
+}
+
+// receiptNotes is what a receipt without a claim adds: that a run whose order may be
+// open does not stop the next one, when it was, and that nothing was written down.
+func receiptNotes(th bool, r PendingReceipt) string {
+	out := ""
+	if r.Kind == "pending" || r.Kind == "unknown" {
+		out += pickText(th, " The plan stays on its schedule.", " แผนยังทำงานตามเวลาเดิม")
+	}
+	if !r.Late.IsZero() {
+		out += fmt.Sprintf(pickText(th, " This was the run of %s.", " เป็นผลของรอบเมื่อ %s"), r.Late.UTC().Format(noticeTimeLayout))
+	}
+	if r.Unrecorded {
+		out += pickText(th, " It could not be recorded, so the plan's history, totals and limits do not count it.",
+			" บันทึกรอบนี้ไม่ได้ ประวัติ ยอดรวม และขีดจำกัดของแผนจึงไม่นับรอบนี้")
+	}
+	return out
 }

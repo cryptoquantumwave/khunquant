@@ -99,7 +99,8 @@ type Execution struct {
 	ReleaseClaim bool
 	ClaimFailure string
 	TurnedOff    bool
-	// Receipt, on a claim that is kept, is what the owner is still to be sent.
+	// Receipt, on a claim that is kept or a run without one, is what the owner is
+	// still to be sent.
 	Receipt *Receipt
 }
 

@@ -340,11 +340,15 @@ func TestLeanOption_DoesNotTouchOtherPrompts(t *testing.T) {
 func TestSweepTurn_FlagIsIgnoredByCandidateTurns(t *testing.T) {
 	prov := script(respondResponse(map[string]any{"decision": "silent"}))
 	al, _ := defaultWorkspaceLoopWith(t, prov, ownerFixture)
+	// The prompt tells the time to the minute: the two turns must read the same one.
+	now := func() time.Time { return time.Date(2026, 12, 25, 8, 44, 59, 0, time.UTC) }
+	al.SetClock(now)
 	req := candidateTurnRequest()
 	req.Sweep = true
 	mustRun(t, al, req)
 	prov2 := script(respondResponse(map[string]any{"decision": "silent"}))
 	al2, _ := defaultWorkspaceLoopWith(t, prov2, ownerFixture)
+	al2.SetClock(now)
 	req.Sweep = false
 	mustRun(t, al2, req)
 	if a, b := systemPromptOf(t, prov, 0), systemPromptOf(t, prov2, 0); a != b {

@@ -45,6 +45,11 @@ Web tools are used for web search and fetching.
 | `enabled`     | bool | true    | Enable DuckDuckGo search  |
 | `max_results` | int  | 5       | Maximum number of results |
 
+DuckDuckGo needs no key, but it refuses automated searches from some networks (HTTP 202 and a bot
+check). A refused search is reported as an error, never as "no results", and KhunQuant does not try
+to get past the check. If that happens, enable another provider, such as Brave or Tavily: it is used
+before DuckDuckGo.
+
 ### Perplexity
 
 | Config        | Type   | Default | Description               |

@@ -117,15 +117,19 @@ type Judgement struct {
 	Snapshot Snapshot
 }
 
-// EvaluatePlanTrigger judges a plan's condition. A plan with no total cap is
+// EvaluatePlanTrigger judges a plan's condition, on the candles of its
+// ConditionSymbol and no other market's. A plan with no total cap is
 // judged by EvaluateTrigger. A capped one is judged only on bars that have ended
 // by now, and not at all when the newest of them ended longer ago than two bars
 // or an hour, whichever is more. It does not wait for a later bar to appear: an
 // exchange may leave out every bar without a trade.
 func EvaluatePlanTrigger(ctx context.Context, p *Plan, md broker.MarketDataProvider, now time.Time) (Judgement, error) {
-	t := p.Trigger
+	t, symbol := p.Trigger, p.ConditionSymbol()
+	if t.Unreadable() {
+		return Judgement{}, errUnreadable
+	}
 	if !p.ClosedBarsOnly() {
-		met, snap, err := EvaluateTrigger(ctx, t, md, p.Symbol)
+		met, snap, err := EvaluateTrigger(ctx, t, md, symbol)
 		return Judgement{Judged: err == nil, Met: met, Snapshot: snap}, err
 	}
 	bar := TimeframeDuration(t.Timeframe)
@@ -134,9 +138,9 @@ func EvaluatePlanTrigger(ctx context.Context, p *Plan, md broker.MarketDataProvi
 	}
 	lookback := GateLookback(t)
 	// One more than the lookback, to make up for the bar still forming.
-	candles, err := md.FetchOHLCV(ctx, p.Symbol, t.Timeframe, nil, lookback+1)
+	candles, err := md.FetchOHLCV(ctx, symbol, t.Timeframe, nil, lookback+1)
 	if err != nil {
-		return Judgement{}, fmt.Errorf("FetchOHLCV: %w", err)
+		return Judgement{}, fmt.Errorf("candles of %s: %w", symbol, err)
 	}
 	closed := make([]ccxt.OHLCV, 0, len(candles))
 	for _, c := range candles {

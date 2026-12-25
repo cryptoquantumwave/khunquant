@@ -1,0 +1,222 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/bus"
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/cron"
+	"github.com/cryptoquantumwave/khunquant/pkg/dca"
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
+	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+)
+
+// This file tells the owner of a capped plan that no order is coming when nothing
+// else would: a run that was due ended without one, or the condition cannot be
+// checked. It speaks only when it is certain that no order exists.
+
+const (
+	// dcaSilenceRepeat is how long one reason is not told again for one plan.
+	dcaSilenceRepeat = 24 * time.Hour
+	// A condition that cannot be read is told after this long and this many checks in
+	// a row. A schedule checks each candle twice, so by the third a whole candle went
+	// unjudged and the next is failing too; an exchange's short outage is over by
+	// then. After dcaUncheckedLong the number of checks no longer matters.
+	dcaUncheckedAfter  = time.Hour
+	dcaUncheckedChecks = 3
+	dcaUncheckedLong   = 24 * time.Hour
+	// A market without a new candle for this long has stopped rather than paused. A
+	// thin pair can go hours without a trade, a stock exchange closes for holidays.
+	dcaNoCandlesAfter      = 24 * time.Hour
+	dcaNoStockCandlesAfter = 7 * 24 * time.Hour
+)
+
+// dcaSilence remembers, for the life of the process, what was told and which plans'
+// conditions cannot be read.
+type dcaSilence struct {
+	mu        sync.Mutex
+	told      map[string]time.Time
+	unchecked map[int64]dcaUnchecked
+}
+
+type dcaUnchecked struct {
+	since  time.Time
+	checks int
+}
+
+func newDCASilence() *dcaSilence {
+	return &dcaSilence{told: map[string]time.Time{}, unchecked: map[int64]dcaUnchecked{}}
+}
+
+// dcaSilences is package-level because the dispatcher is rebuilt on every config
+// reload, which must not repeat a notice.
+var dcaSilences = newDCASilence()
+
+// take reserves the telling of a reason; it is false within dcaSilenceRepeat of the
+// last. forget gives it back.
+func (s *dcaSilence) take(key string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, at := range s.told {
+		if now.Sub(at) >= dcaSilenceRepeat {
+			delete(s.told, k)
+		}
+	}
+	if _, ok := s.told[key]; ok {
+		return false
+	}
+	s.told[key] = now
+	return true
+}
+
+func (s *dcaSilence) forget(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.told, key)
+}
+
+// failed counts one more check that could not be made, and returns since when that
+// is so and whether it has lasted long enough to be told.
+func (s *dcaSilence) failed(planID int64, now time.Time) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.unchecked[planID]
+	if !ok {
+		u.since = now
+	}
+	u.checks++
+	s.unchecked[planID] = u
+	lasted := now.Sub(u.since)
+	return u.since, lasted >= dcaUncheckedLong || lasted >= dcaUncheckedAfter && u.checks >= dcaUncheckedChecks
+}
+
+func (s *dcaSilence) checked(planID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.unchecked, planID)
+}
+
+// tellNoOrder sends one notice about a plan that is on, unless the reason was told
+// in the last day or an order may exist that the owner has not been told about.
+func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64,
+	class string, text func(thai, paper bool, p *dca.Plan) string,
+) {
+	if d.silence == nil || !d.canTell(job) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	now := processNow()
+	plan, err := store.GetPlan(ctx, planID)
+	if err != nil || plan.MaxTotalExec == 0 || !plan.Enabled || plan.Finished() || (plan.EndDate != nil && now.After(*plan.EndDate)) {
+		return
+	}
+	if n, err := store.OwedMessages(ctx, planID); err != nil || n != 0 {
+		return
+	}
+	key := fmt.Sprintf("%d:%s", planID, class)
+	if !d.silence.take(key, now) {
+		return
+	}
+	if err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{
+		Channel: job.Payload.Channel, ChatID: job.Payload.To,
+		Content: text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan),
+	}); err != nil {
+		d.silence.forget(key)
+		logger.WarnCF("dca-gate", "failed to publish a no-order notice", map[string]any{
+			"plan_id": planID, "reason": class, "error": err.Error(),
+		})
+	}
+}
+
+// notPlaced tells why a due run placed no order. code is one of pkg/dca's reasons.
+func (d dcaGateDeps) notPlaced(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64, code string) {
+	if code == dca.NotDue {
+		return
+	}
+	d.tellNoOrder(ctx, job, cfg, store, planID, code, func(th, paper bool, p *dca.Plan) string {
+		return dca.NotPlacedText(th, paper, p, code)
+	})
+}
+
+// notChecked tells, once it has lasted, that the condition could not be checked:
+// account when the exchange account could not be opened.
+func (d dcaGateDeps) notChecked(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, plan *dca.Plan, account bool) {
+	if d.silence == nil || plan.MaxTotalExec == 0 || errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	if plan.Trigger.Unreadable() {
+		d.tellNoOrder(ctx, job, cfg, store, plan.ID, "unreadable", dca.ConditionUnreadableText)
+		return
+	}
+	since, lasted := d.silence.failed(plan.ID, processNow())
+	if !lasted {
+		return
+	}
+	class := "candles"
+	if account {
+		class = "account"
+	}
+	d.tellNoOrder(ctx, job, cfg, store, plan.ID, class, func(th, paper bool, p *dca.Plan) string {
+		return dca.NotCheckedText(th, paper, account, p, since)
+	})
+}
+
+// noNewCandles tells that the condition's market stopped at last.
+func (d dcaGateDeps) noNewCandles(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, plan *dca.Plan,
+	category broker.AssetCategory, last time.Time,
+) {
+	limit := dcaNoCandlesAfter
+	if category == broker.CategoryStock {
+		limit = dcaNoStockCandlesAfter
+	}
+	if processNow().Sub(last) < limit {
+		return
+	}
+	d.tellNoOrder(ctx, job, cfg, store, plan.ID, "stopped", func(th, paper bool, p *dca.Plan) string {
+		return dca.NoNewCandlesText(th, paper, p, last)
+	})
+}
+
+// runReported runs a capped plan's turn and tells the owner what it did, from code
+// alone: its receipt, that the plan turned itself off, or that no order was placed.
+func (d dcaGateDeps) runReported(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, cronTool *tools.CronTool, planID int64) (string, error) {
+	keptBefore, known := lastKeptClaim(ctx, store, planID)
+	refusal := &tools.DCARefusal{}
+	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID, Quiet: true, Refusal: refusal}
+	res, err := cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
+	d.report(ctx, job, cfg, store, planID)
+	// A run that took an execution may have an order, whatever became of the run.
+	if kept, ok := lastKeptClaim(ctx, store, planID); !known || !ok || kept != keptBefore {
+		return res, err
+	}
+	code := refusal.Code()
+	switch {
+	case code != "":
+	case !cfg.Tools.IsToolEnabled(tools.NameExecuteDCAOrder):
+		code = dca.ToolOff
+	case err != nil:
+		code = dca.RunFailed
+	default:
+		code = dca.OrderNotSent
+	}
+	d.notPlaced(ctx, job, cfg, store, planID, code)
+	return res, err
+}
+
+func lastKeptClaim(ctx context.Context, store *dca.Store, planID int64) (int64, bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	id, err := store.LastKeptClaim(ctx, planID)
+	if err != nil {
+		logger.WarnCF("dca-gate", "Could not read a plan's claims; the owner is not told whether an order was placed", map[string]any{
+			"plan_id": planID, "error": err.Error(),
+		})
+	}
+	return id, err == nil
+}

@@ -5,6 +5,9 @@ import "time"
 // Trigger defines an indicator-based condition that must be true for an order to be placed.
 // When Trigger is nil the plan executes unconditionally on its cron schedule.
 type Trigger struct {
+	// Symbol is the market whose candles the condition is about, on the plan's
+	// provider and account. "" is the plan's own symbol; see Plan.ConditionSymbol.
+	Symbol     string          `json:"symbol,omitempty"`
 	Timeframe  string          `json:"timeframe"`
 	Lookback   int             `json:"lookback,omitempty"` // OHLCV bars to fetch; default 200, min 30, max 1000
 	Indicators []IndicatorSpec `json:"indicators,omitempty"`
@@ -56,6 +59,15 @@ type Plan struct {
 
 // Finished reports whether a capped plan has no execution left.
 func (p *Plan) Finished() bool { return p.MaxTotalExec > 0 && p.Done >= p.MaxTotalExec }
+
+// ConditionSymbol is the market the plan's condition is judged on. The order is
+// always placed on Symbol.
+func (p *Plan) ConditionSymbol() string {
+	if p.Trigger != nil && p.Trigger.Symbol != "" {
+		return p.Trigger.Symbol
+	}
+	return p.Symbol
+}
 
 // ClosedBarsOnly reports whether the plan's condition is judged on closed bars
 // only: a capped plan with a condition.

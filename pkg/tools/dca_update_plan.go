@@ -32,6 +32,7 @@ func (t *UpdateDCAPlanTool) Description() string {
 		"end_date, side (buy/sell), amount_per_order, amount_unit, trigger (replace the whole sub-object), " +
 		"guardrails (max_executions_per_period / period), and notification routing. " +
 		"When trigger is supplied the expression is compiled at update time — typos cause an immediate error. " +
+		"trigger.symbol is the market the condition is about, the plan's own symbol when left out; it must be the one the user named, so ask when unsure. " +
 		"When schedule.cron changes the cron job is recreated automatically. " +
 		"A change that lets a plan with a total cap trade by itself in a new or larger way returns a preview and changes nothing: " +
 		"show it to the owner and call again with confirm=true only after they agree. " +
@@ -79,6 +80,7 @@ func (t *UpdateDCAPlanTool) Parameters() map[string]any {
 				"description": "Replace the entire trigger. Set to null (omit the key) to keep current trigger, or pass an empty object {} to remove it. " +
 					"When present, requires timeframe and expression.",
 				"properties": map[string]any{
+					"symbol": map[string]any{"type": "string", "description": dcaTriggerSymbolHelp},
 					"timeframe": map[string]any{
 						"type": "string",
 						"enum": []string{"1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"},
@@ -173,6 +175,7 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	// job that is gone (see the swap after the check).
 	enabledArg, hasEnabledArg := args["enabled"].(bool)
 	newSchedule := ""
+	newCondition := false
 
 	if v, ok := args["name"].(string); ok && v != "" {
 		plan.Name = v
@@ -270,7 +273,15 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 				if errResult != nil {
 					return errResult
 				}
-				plan.Trigger = tc
+				// Leaving the market out must not move the condition to the order's.
+				if old := plan.Trigger; tc.Symbol == "" && old != nil && (old.Symbol != "" || old.Unreadable()) {
+					return ErrorResult(fmt.Sprintf("a new trigger replaces the whole condition, which is now: %s. The plan's own symbol is %s. "+
+						"Say which market the new one is about in trigger.symbol. Nothing was changed.", dcaConditionText(plan, false), plan.Symbol))
+				}
+				if tc.Symbol == plan.Symbol {
+					tc.Symbol = ""
+				}
+				plan.Trigger, newCondition = tc, true
 			}
 			changed = true
 		}
@@ -328,6 +339,11 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	if !changed {
 		return UserResult("No changes specified.")
 	}
+	if newCondition && plan.ConditionSymbol() != plan.Symbol {
+		if msg := dcaConditionMarketRefusal(ctx, dcaMarketData(plan), plan); msg != "" {
+			return ErrorResult(msg)
+		}
+	}
 
 	// A plan that now judges closed candles gets an end date and, unless the
 	// owner chose one, the schedule that follows each close.
@@ -339,15 +355,15 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 			plan.EndDate = &end
 			becameNote += " Expires " + dcaExpiryText(end, true, false) + "."
 		}
-		if newSchedule == "" && (!wasClosedBars || tf != oldTimeframe) {
+		if newSchedule == "" && (!wasClosedBars || tf != oldTimeframe || plan.ConditionSymbol() != before.ConditionSymbol()) {
 			md := dcaMarketData(plan)
 			derived := dcaDerivedSchedule(plan.FrequencyExpr, oldTimeframe, tf)
 			if !derived && oldTimeframe != "" {
-				old, _, err := dca.VenueCloseCron(ctx, md, plan.Symbol, oldTimeframe)
+				old, _, err := dca.VenueCloseCron(ctx, md, before.ConditionSymbol(), oldTimeframe)
 				derived = err == nil && old == plan.FrequencyExpr
 			}
 			if derived {
-				next, _, err := dca.VenueCloseCron(ctx, md, plan.Symbol, tf)
+				next, _, err := dca.VenueCloseCron(ctx, md, plan.ConditionSymbol(), tf)
 				if err != nil {
 					return ErrorResult(fmt.Sprintf("cannot derive schedule from timeframe: %v", err))
 				}
@@ -456,7 +472,7 @@ func (t *UpdateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		plan.AmountPerOrder, amountUnitLabel(plan.AmountUnit, plan.Symbol),
 		plan.FrequencyExpr, plan.Timezone, guardrail)
 	if plan.Trigger != nil {
-		out += fmt.Sprintf(", trigger=%s @ %s", plan.Trigger.Expression, plan.Trigger.Timeframe)
+		out += ", trigger: " + dcaConditionText(plan, false)
 	}
 	if plan.MaxTotalExec > 0 {
 		out += fmt.Sprintf(". Total cap: %d of %d done", plan.Done, plan.MaxTotalExec)
@@ -631,7 +647,7 @@ func (t *UpdateDCAPlanTool) askAgreement(ctx context.Context, args map[string]an
 		defaultedEnd: before.EndDate == nil && plan.EndDate != nil && endDate == "",
 	}
 	if cron, _ := sched["cron"].(string); cron == "" && shown.Trigger != nil {
-		venue, known, err := dca.VenueCloseCron(ctx, md, shown.Symbol, shown.Trigger.Timeframe)
+		venue, known, err := dca.VenueCloseCron(ctx, md, shown.ConditionSymbol(), shown.Trigger.Timeframe)
 		in.derived = err == nil && (shown.FrequencyExpr == venue || dcaDerivedSchedule(shown.FrequencyExpr, shown.Trigger.Timeframe))
 		in.gridKnown = known
 	}

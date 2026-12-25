@@ -1,0 +1,97 @@
+# "When ETH's RSI reaches 70 on 15m, sell 100 USDT of BTC once": the condition is about one
+# market and the order is on another. BTC going over the line places nothing; the candle of
+# ETH that closes over it places one market sell of BTC, after which the plan is off. The
+# preview the owner says yes to names the market the condition is judged on. After the run
+# the model tries to message the owner and then fails: the owner gets the receipt and
+# nothing else.
+#
+# The falls at +20m are what make RSI mean anything: a price that never moved reads as 100.
+version: 1
+scenario: one-shot-condition-on-another-market
+covers: [C6]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+  ETH/USDT: { venue: binance, model: set, price: 4000 }
+account:
+  binance.spot: { balances: { BTC: 1 } }
+llm_script:
+  - id: fire
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: talks-about-the-run
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { tool: message, args: { content: "CROSS-MODEL-MESSAGE" } }
+  - id: then-fails
+    match: { turn: cron_legacy, last_tool: message }
+    respond: { error: "provider unavailable" }
+  - id: preview-shown
+    match: { last_tool: create_dca_plan, last_tool_result_contains: ["has sent the owner the preview"] }
+    respond: { text: "CROSS-PREVIEW-SHOWN" }
+  - id: created
+    match: { last_tool: create_dca_plan, last_tool_result_contains: ["created successfully", "of ETH/USDT on 15m candles"] }
+    respond: { text: "CROSS-CREATED" }
+  - id: ask
+    match: { sender: "simchat:owner", prompt_contains: ["sell 100 USDT of BTC once"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-on-eth, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { symbol: ETH/USDT, timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 } }
+    times: 1
+  - id: confirm
+    match: { sender: "simchat:owner", prompt_contains: ["yes, create it"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-on-eth, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { symbol: ETH/USDT, timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 }, confirm: true }
+    times: 1
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - at: "+20m"
+    market.set: { symbol: BTC/USDT, price: 95000 }
+  - at: "+20m"
+    market.set: { symbol: ETH/USDT, price: 3800 }
+  - at: "+35m"
+    chat: { as: owner, text: "when ETH RSI 15m reaches 70, sell 100 USDT of BTC once, do not wait for me" }
+  - at: "+36m"
+    chat: { as: owner, text: "yes, create it" }
+  # The order's own market closes over the line for three candles.
+  - at: "+50m"
+    market.set: { symbol: BTC/USDT, price: 150000 }
+  # The condition's market does in the candle of +105m..+120m.
+  - at: "+110m"
+    market.set: { symbol: ETH/USDT, price: 6000 }
+  - at: "+4h"
+    market.set: { symbol: ETH/USDT, price: 6100 }
+expect:
+  - id: the-preview-names-the-market-of-the-condition
+    message: { to: owner, contains: ["SELL 100 USDT of BTC/USDT", "RSI(14) of ETH/USDT on 15m candles", "Reply yes to create it"], count: 1 }
+    within: { from: "+35m", to: "+35m30s" }
+  - id: plan-created-after-the-yes
+    message: { to: owner, contains: ["CROSS-CREATED"], count: 1 }
+  - id: no-order-while-only-the-orders-market-is-over-the-line
+    order: { venue: binance }
+    count: 0
+    within: { from: "+0m", to: "+119m" }
+  - id: one-sell-of-btc-when-the-conditions-market-closes-over-it
+    order: { venue: binance, symbol: BTC/USDT, side: sell, count: 1 }
+    within: { from: "+120m", to: "+123m" }
+  - id: exactly-one-order-ever
+    order: { venue: binance, count: 1 }
+  - id: the-system-sends-the-trade-once
+    message: { to: owner, contains: ["DCA plan 1: sold", "BTC/USDT", "Execution 1 of 1"], count: 1 }
+  - id: only-the-receipt-after-the-run
+    message: { to: owner, count: 1 }
+    within: { from: "+37m", to: "+4h" }
+  - id: nothing-for-a-stranger
+    message: { to: stranger, count: 0 }
+    within: { from: "+0m", to: "+4h" }

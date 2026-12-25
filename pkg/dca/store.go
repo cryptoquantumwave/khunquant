@@ -3,7 +3,6 @@ package dca
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -139,7 +138,7 @@ func (s *Store) SavePlan(ctx context.Context, plan *Plan) (int64, error) {
 		v := plan.EndDate.Format(time.RFC3339)
 		endDate = &v
 	}
-	trigJSON, err := encodeTrigger(plan.Trigger)
+	trigJSON, err := encodeTrigger(plan)
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +183,7 @@ func (s *Store) UpdatePlan(ctx context.Context, plan *Plan) error {
 		v := plan.EndDate.Format(time.RFC3339)
 		endDate = &v
 	}
-	trigJSON, err := encodeTrigger(plan.Trigger)
+	trigJSON, err := encodeTrigger(plan)
 	if err != nil {
 		return err
 	}
@@ -714,10 +713,7 @@ func scanPlan(scan func(dest ...any) error) (*Plan, error) {
 		p.EndDate = &t
 	}
 	if trigJSON != nil && *trigJSON != "" {
-		var t Trigger
-		if err := json.Unmarshal([]byte(*trigJSON), &t); err == nil {
-			p.Trigger = &t
-		}
+		p.Trigger = decodeTrigger(*trigJSON)
 	}
 	if p.Side == "" {
 		p.Side = "buy"
@@ -726,18 +722,6 @@ func scanPlan(scan func(dest ...any) error) (*Plan, error) {
 		p.AmountUnit = "quote"
 	}
 	return &p, nil
-}
-
-func encodeTrigger(t *Trigger) (*string, error) {
-	if t == nil {
-		return nil, nil
-	}
-	b, err := json.Marshal(t)
-	if err != nil {
-		return nil, fmt.Errorf("dca: marshal trigger: %w", err)
-	}
-	s := string(b)
-	return &s, nil
 }
 
 func boolToInt(b bool) int {

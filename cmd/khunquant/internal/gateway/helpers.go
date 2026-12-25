@@ -756,6 +756,9 @@ func setupCronTool(
 			logger.Fatalf("Critical error during CronTool initialization: %v", err)
 		}
 
+		if len(hooks) > 0 {
+			cronTool.WithThai(hooks[0].Thai)
+		}
 		agentLoop.RegisterTool(cronTool)
 	}
 
@@ -803,7 +806,7 @@ func setupCronTool(
 			return handleIndicatorAlertJob(ctx, job, cfg, cronService, msgBus)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
-			gate := dcaGateDeps{jobs: cronService, thai: h.Thai}
+			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences}
 			if msgBus != nil {
 				gate.pub = msgBus
 			}

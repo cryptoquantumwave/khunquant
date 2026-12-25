@@ -107,8 +107,8 @@ type processOptions struct {
 	SkipInitialSteeringPoll bool                // If true, skip the steering poll at loop start (used by Continue)
 	SkipAddUserMessage      bool                // If true, skip adding UserMessage to session history
 
-	// The fields below are set by RunProactiveTurn only; their zero values are
-	// the behaviour of every other turn.
+	// The fields below are set by RunProactiveTurn only, but for NoOutbound; their
+	// zero values are the behaviour of every other turn.
 
 	// ExtraTools are registered for this turn only, on a clone of the agent's
 	// registry. Every registry use of the turn goes through the clone.
@@ -191,8 +191,8 @@ type continuationTarget struct {
 var errMalformedModelOutput = errors.New("model reply was tool-call markup, not a tool call or an answer")
 
 const (
-	defaultResponse          = "The model returned an empty response. This may indicate a provider error or token limit."
-	toolLimitResponse         = "I've reached `max_tool_iterations` without a final response. Increase `max_tool_iterations` in config.json if this task needs more tool steps."
+	defaultResponse           = tools.EmptyReply
+	toolLimitResponse         = tools.ToolLimitReply
 	sessionKeyAgentPrefix     = "agent:"
 	metadataKeyAccountID      = "account_id"
 	metadataKeyGuildID        = "guild_id"
@@ -1224,6 +1224,11 @@ func (al *AgentLoop) processMessage(ctx context.Context, msg bus.InboundMessage)
 		SendResponse:            false,
 		AllowInterimPicoPublish: true,
 		NoHistory:               msg.NoHistory,
+	}
+
+	// A scheduled run that code reports on sends nothing of its own.
+	if scope, ok := tools.AutomationScopeFrom(ctx); ok && scope.Quiet {
+		opts.NoOutbound = true
 	}
 
 	// context-dependent commands check their own Runtime fields and report

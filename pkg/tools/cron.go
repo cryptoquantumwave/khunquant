@@ -67,6 +67,13 @@ type CronTool struct {
 	msgBus      *bus.MessageBus
 	execTool    *ExecTool
 	cfg         *config.Config
+	thai        func() bool // the owner reads Thai; nil is English
+}
+
+// WithThai sets how the tool learns the owner's language for its own messages.
+func (t *CronTool) WithThai(thai func() bool) *CronTool {
+	t.thai = thai
+	return t
 }
 
 // NewCronTool creates a new CronTool
@@ -390,6 +397,41 @@ func (t *CronTool) enableJob(ctx context.Context, args map[string]any, enable bo
 	return SilentResult(fmt.Sprintf("Cron job '%s' %s", updatedJob.Name, status))
 }
 
+// What the agent loop answers with when a turn ended without an answer of the
+// model's: it said nothing, or it used every tool step it had.
+const (
+	EmptyReply     = "The model returned an empty response. This may indicate a provider error or token limit."
+	ToolLimitReply = "I've reached `max_tool_iterations` without a final response. Increase `max_tool_iterations` in config.json if this task needs more tool steps."
+)
+
+// noAnswerText tells the owner that a scheduled run ended without an answer, and
+// what they can do. limit: it used every tool step it had.
+func noAnswerText(th bool, jobName string, limit bool) string {
+	name := jobName
+	if parts := strings.SplitN(jobName, ":", 3); len(parts) == 3 { // "dca:<id>:<name>"
+		name = parts[2]
+	}
+	switch {
+	case strings.HasPrefix(jobName, JobPrefixDCA):
+		// The run may have placed an order before it went quiet.
+		return fmt.Sprintf(dcaSay(th,
+			"The scheduled run of DCA plan '%s' ended without a summary. An order may have been placed: ask me for the plan's history, or check the exchange, before you run it again.",
+			"รอบตามเวลาของแผน DCA '%s' จบโดยไม่มีสรุปผล อาจมีคำสั่งถูกส่งไปแล้ว ให้ถามฉันถึงประวัติของแผน หรือตรวจที่ exchange ก่อนสั่งซ้ำ"), name)
+	case strings.HasPrefix(jobName, JobPrefixDeltaNeutral):
+		// The alert itself was sent by code before the model was asked.
+		return fmt.Sprintf(dcaSay(th,
+			"The AI model gave no explanation for the alert of delta-neutral plan '%s'. The alert itself stands: ask me for the plan's status.",
+			"โมเดล AI ไม่ได้อธิบายการแจ้งเตือนของแผน delta-neutral '%s' แต่การแจ้งเตือนนั้นยังมีผล ให้ถามฉันถึงสถานะของแผน"), name)
+	case limit:
+		return fmt.Sprintf(dcaSay(th,
+			"Scheduled task '%s' stopped before it had an answer: it used all the steps one run may take. Ask me to split it into smaller tasks, or raise max_tool_iterations in the settings.",
+			"งานตามเวลา '%s' หยุดก่อนได้คำตอบ เพราะใช้ครบจำนวนขั้นตอนที่หนึ่งรอบทำได้ ให้ฉันแบ่งเป็นงานย่อย หรือเพิ่มค่า max_tool_iterations ในการตั้งค่า"), jobName)
+	}
+	return fmt.Sprintf(dcaSay(th,
+		"Scheduled task '%s' ran, but the AI model gave no answer, so there is no result this time. If you still need it, ask me for it now. If this keeps happening, check the model and its credit in the settings.",
+		"งานตามเวลา '%s' ทำงานแล้ว แต่โมเดล AI ไม่ได้ให้คำตอบ รอบนี้จึงไม่มีผล ถ้ายังต้องการ สั่งฉันทำตอนนี้ได้เลย ถ้าเกิดซ้ำบ่อย ให้ตรวจโมเดลและเครดิตในการตั้งค่า"), jobName)
+}
+
 // ExecuteJob executes a cron job through the agent. A non-nil error means the
 // run failed; the cron service records it as the job's LastError. Failures are
 // deliberately not pushed to the user's chat (see
@@ -526,6 +568,14 @@ func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) (string, e
 		return "", &jobError{msg: providers.FriendlyError(err), err: err}
 	}
 
+	if scope, ok := AutomationScopeFrom(ctx); ok && scope.Quiet {
+		// The model may say it did what it did not. Its words stay in the session.
+		logger.InfoCF("cron", "Answer of a reported run not sent", map[string]any{"job_id": job.ID, "chars": len(response)})
+		return "ok", nil
+	}
+	if response == EmptyReply || response == ToolLimitReply {
+		response = noAnswerText(t.thai != nil && t.thai(), job.Name, response == ToolLimitReply)
+	}
 	if response != "" {
 		t.executor.PublishResponseIfNeeded(ctx, channel, chatID, sessionKey, response)
 	}

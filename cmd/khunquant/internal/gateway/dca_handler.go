@@ -86,10 +86,17 @@ type dcaGateDeps struct {
 	jobs dcaJobs
 	pub  ceilingNoticePublisher
 	thai func() bool
+	// silence is what tells the owner that no order is coming; nil never does.
+	silence *dcaSilence
 }
 
 func thaiOwner(language func() string) func() bool {
 	return func() bool { return language() == intent.LanguageThai }
+}
+
+// canTell reports whether report has somewhere to send to.
+func (d dcaGateDeps) canTell(job *cron.CronJob) bool {
+	return d.pub != nil && job.Payload.Channel != "" && job.Payload.To != ""
 }
 
 // report tells the owner, from code, what a capped plan's runs could not: that one
@@ -98,7 +105,7 @@ func thaiOwner(language func() string) func() bool {
 func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
-	if d.pub == nil || job.Payload.Channel == "" || job.Payload.To == "" {
+	if !d.canTell(job) {
 		return
 	}
 	plan, err := store.GetPlan(ctx, planID)
@@ -230,6 +237,14 @@ func handleDCAAutoJob(
 		}
 	}
 
+	// Any check but one whose condition could not be read ends a run of those.
+	unchecked := false
+	defer func() {
+		if d.silence != nil && !unchecked {
+			d.silence.checked(planID)
+		}
+	}()
+
 	// A plan whose mandate took over (the sync switches this job off, and records it
 	// first) is executed by the dca.execute workflow; this job must not also buy.
 	if cfg.Proactive.Effective().Mandates {
@@ -271,19 +286,30 @@ func handleDCAAutoJob(
 	if plan.Trigger != nil {
 		p, err := broker.CreateProviderForAccount(plan.Provider, plan.Account, cfg)
 		if err != nil {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, true)
 			return "", fmt.Errorf("dca-gate: create provider %q: %w", plan.Provider, err)
 		}
 		md, ok := p.(broker.MarketDataProvider)
 		if !ok {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
 			return "", fmt.Errorf("dca-gate: provider %q does not support market data", plan.Provider)
 		}
 
 		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, processNow())
+		if err != nil || !j.Judged && j.BarEnd.IsZero() {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
+		}
 		if err != nil {
 			return "", fmt.Errorf("dca-gate: trigger evaluation for plan %d: %w", planID, err)
 		}
 		if !j.Judged {
 			logger.DebugCF("dca-gate", "No closed candle recent enough, not judged", map[string]any{"plan_id": planID})
+			if !j.BarEnd.IsZero() {
+				d.noNewCandles(ctx, job, cfg, dcaStore, plan, p.Category(), j.BarEnd)
+			}
 			return "condition not judged", nil
 		}
 		if j.BarMS > 0 {
@@ -295,6 +321,7 @@ func handleDCAAutoJob(
 		if !j.Met {
 			logger.DebugCF("dca-gate", "Trigger condition not met, skipping LLM", map[string]any{
 				"plan_id":    planID,
+				"market":     plan.ConditionSymbol(),
 				"expression": plan.Trigger.Expression,
 				"snapshot":   j.Snapshot.FormatSnapshot(),
 			})
@@ -307,15 +334,23 @@ func handleDCAAutoJob(
 	}
 
 	if cronTool == nil {
+		if plan.MaxTotalExec > 0 {
+			d.notPlaced(ctx, job, cfg, dcaStore, planID, dca.ToolOff)
+		}
 		return "", fmt.Errorf("dca-gate: no cronTool configured for plan %d", planID)
 	}
 	// The turn may execute this plan and no other: execute_dca_order checks the
 	// plan_id it is given against this scope.
-	ctx = tools.WithAutomationScope(ctx, tools.AutomationScope{JobName: job.Name, DCAPlanID: planID})
-	res, err := cronTool.ExecuteJob(ctx, job)
-	if plan.MaxTotalExec > 0 {
-		d.report(ctx, job, cfg, dcaStore, planID)
-		d.stopIfOver(ctx, job, dcaStore, planID)
+	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID}
+	if plan.MaxTotalExec == 0 {
+		return cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
 	}
+	var res string
+	if d.canTell(job) {
+		res, err = d.runReported(ctx, job, cfg, dcaStore, cronTool, planID)
+	} else {
+		res, err = cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
+	}
+	d.stopIfOver(ctx, job, dcaStore, planID)
 	return res, err
 }

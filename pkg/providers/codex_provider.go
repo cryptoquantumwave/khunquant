@@ -95,11 +95,7 @@ func (p *CodexProvider) Chat(
 		)
 	}
 
-	webSearch := p.enableWebSearch
-	if off, _ := options[OptionNoNativeTools].(bool); off {
-		webSearch = false // a tool-less one-shot (providers.Complete) gets no provider-side search either
-	}
-	params := buildCodexParams(messages, tools, resolvedModel, options, webSearch)
+	params := buildCodexParams(messages, tools, resolvedModel, options, p.enableWebSearch)
 
 	stream := p.client.Responses.NewStreaming(ctx, params, opts...)
 	defer stream.Close()
@@ -108,6 +104,7 @@ func (p *CodexProvider) Chat(
 	var streamedContent strings.Builder
 	var streamedToolCalls []ToolCall
 	streamedToolCallIDs := make(map[string]struct{})
+	var searches codexSearches
 	for stream.Next() {
 		evt := stream.Current()
 		switch evt.Type {
@@ -126,6 +123,9 @@ func (p *CodexProvider) Chat(
 					streamedToolCalls = appendUniqueCodexToolCall(streamedToolCalls, streamedToolCallIDs, tc)
 				}
 			}
+			searches.addItem(evt.Item)
+		case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+			searches.add(evt.ItemID, NativeSearch{})
 		case "response.completed", "response.failed", "response.incomplete":
 			evtResp := evt.Response
 			if evtResp.ID != "" {
@@ -185,7 +185,51 @@ func (p *CodexProvider) Chat(
 		parsed.ToolCalls = streamedToolCalls
 		parsed.FinishReason = "tool_calls"
 	}
+	for _, item := range resp.Output {
+		searches.addItem(item)
+	}
+	parsed.NativeSearches = searches.list
 	return parsed, nil
+}
+
+// codexSearches collects the backend's own web searches of one response. The same search
+// can be reported by progress events, by a stream item and in the completed response, so
+// it is kept once per id, with the fullest report.
+type codexSearches struct {
+	list []NativeSearch
+	byID map[string]int
+}
+
+func (c *codexSearches) addItem(item responses.ResponseOutputItemUnion) {
+	if item.Type != "web_search_call" {
+		return
+	}
+	a := item.AsWebSearchCall().Action
+	s := NativeSearch{Action: a.Type, Query: a.Query, URL: a.URL}
+	switch {
+	case a.Type == "find_in_page":
+		s.Query = a.Pattern
+	case len(a.Queries) > 0:
+		s.Query = strings.Join(a.Queries, "; ")
+	}
+	c.add(item.ID, s)
+}
+
+func (c *codexSearches) add(id string, s NativeSearch) {
+	if id == "" {
+		id = s.Action + "\n" + s.Query + "\n" + s.URL
+	}
+	if i, seen := c.byID[id]; seen {
+		if c.list[i] == (NativeSearch{}) {
+			c.list[i] = s
+		}
+		return
+	}
+	if c.byID == nil {
+		c.byID = map[string]int{}
+	}
+	c.byID[id] = len(c.list)
+	c.list = append(c.list, s)
 }
 
 func appendUniqueCodexToolCall(toolCalls []ToolCall, seen map[string]struct{}, tc ToolCall) []ToolCall {
@@ -348,8 +392,8 @@ func buildCodexParams(
 		params.PromptCacheKey = openai.Opt(cacheKey)
 	}
 
-	if len(tools) > 0 || enableWebSearch {
-		params.Tools = translateToolsForCodex(tools, enableWebSearch)
+	if len(tools) > 0 {
+		params.Tools = translateToolsForCodex(tools, enableWebSearch && WantsNativeSearch(tools, options))
 	}
 
 	return params
@@ -379,17 +423,15 @@ func resolveCodexToolCall(tc ToolCall) (name string, arguments string, ok bool) 
 	return name, "{}", true
 }
 
-func translateToolsForCodex(tools []ToolDefinition, enableWebSearch bool) []responses.ToolUnionParam {
-	capHint := len(tools)
-	if enableWebSearch {
-		capHint++
-	}
-	result := make([]responses.ToolUnionParam, 0, capHint)
+// translateToolsForCodex converts the tools; with nativeSearch the backend's own web
+// search takes the place of our web_search function.
+func translateToolsForCodex(tools []ToolDefinition, nativeSearch bool) []responses.ToolUnionParam {
+	result := make([]responses.ToolUnionParam, 0, len(tools))
 	for _, t := range tools {
 		if t.Type != "function" {
 			continue
 		}
-		if enableWebSearch && strings.EqualFold(t.Function.Name, "web_search") {
+		if nativeSearch && isWebSearchFunction(t) {
 			continue
 		}
 		ft := responses.FunctionToolParam{
@@ -402,7 +444,7 @@ func translateToolsForCodex(tools []ToolDefinition, enableWebSearch bool) []resp
 		}
 		result = append(result, responses.ToolUnionParam{OfFunction: &ft})
 	}
-	if enableWebSearch {
+	if nativeSearch {
 		result = append(result, responses.ToolParamOfWebSearch(responses.WebSearchToolTypeWebSearch))
 	}
 	return result

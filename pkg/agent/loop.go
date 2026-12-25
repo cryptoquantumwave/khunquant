@@ -2059,6 +2059,10 @@ func (al *AgentLoop) runLLMIteration(
 			}
 		}
 
+		if !tools.NativeSearchOpen(ctx) {
+			llmOpts[providers.OptionNoNativeTools] = true
+		}
+
 		// The model that answered: the candidate the fallback chain settled on,
 		// else the active one.
 		calledModel := activeModel
@@ -2265,6 +2269,9 @@ func (al *AgentLoop) runLLMIteration(
 			opts.Report.add(response.Usage, calledModel)
 		}
 		addTurnUsage(ctx, response.Usage)
+		tools.NoteNativeSearch(ctx, "agent", response, map[string]any{
+			"agent_id": agent.ID, "model": calledModel, "iteration": iteration,
+		})
 
 		// Save finishReason to turnState for SubTurn truncation detection
 		if ts := turnStateFromContext(ctx); ts != nil {

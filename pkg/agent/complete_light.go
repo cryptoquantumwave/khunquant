@@ -13,8 +13,8 @@ import (
 // message, no tools, no tool loop, no session and no memory. The reply is capped at
 // maxTokens and drawn at temperature 0.
 //
-// NoNativeTools keeps a provider from adding tools of its own (the Codex provider's
-// built-in web search), so the call is tool-less in fact and not only in what is passed.
+// NoNativeTools says that the provider may add no tool of its own (the Codex provider's
+// web search), so the call is tool-less in fact and not only in what is passed.
 //
 // It is for work that reads text somebody else wrote and must not be able to act on
 // it (the news source's article parser). The caller makes it a budgeted cognition job.

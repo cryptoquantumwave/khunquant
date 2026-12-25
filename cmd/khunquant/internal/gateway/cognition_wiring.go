@@ -7,7 +7,6 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/agent"
 	"github.com/cryptoquantumwave/khunquant/pkg/cognition"
-	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/control"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 )
@@ -64,10 +63,7 @@ func buildCognition(d assemblyDeps) *cognitionRuntime {
 			map[string]any{"error": err.Error()})
 		return nil
 	}
-	// Notices come from live triggers through live attention, and only in the agent's voice
-	// do they cost anything.
-	if eff.AttentionVoice == config.AttentionVoiceAgent && eff.AttentionMode == config.ProactiveModeLive &&
-		eff.TriggersMode == config.ProactiveModeLive {
+	if agentWritesNotices(d.Cfg) {
 		sched.ReserveForNotices()
 	}
 	ctx, cancel := context.WithCancel(context.Background())

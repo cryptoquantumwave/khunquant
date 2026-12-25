@@ -19,6 +19,7 @@ const (
 // allowedDirect are the module packages pkg/attention may import (A.4).
 var allowedDirect = map[string]bool{
 	"pkg/proactive": true,
+	"pkg/wording":   true,
 	"pkg/intent":    true,
 	"pkg/config":    true,
 	"pkg/sqlitex":   true,

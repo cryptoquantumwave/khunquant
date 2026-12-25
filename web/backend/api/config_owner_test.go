@@ -172,7 +172,7 @@ func TestHandleGetConfig_MaskedOwnerMatchesTheProactivePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := buildProactiveStatus(cfg.Proactive)
+	status := buildProactiveStatus(cfg)
 	owner := ownerOf(configDoc(t, h))
 	if owner["chat_id"] != status.Owner.ChatIDMasked || owner["sender_id"] != status.Owner.SenderIDMasked {
 		t.Errorf("config owner %v differs from the proactive page's %+v", owner, status.Owner)

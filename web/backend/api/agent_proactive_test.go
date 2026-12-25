@@ -445,8 +445,11 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 		{"bad heartbeat mode", `{"heartbeat_mode":"turbo"}`, "heartbeat.mode"},
 		{"bad attention mode", `{"attention_mode":"loud"}`, "attention.mode"},
 		{"empty mode", `{"attention_mode":""}`, "must not be empty"},
-		{"bad voice", `{"attention_voice":"llm"}`, "attention.voice"},
-		{"empty voice", `{"attention_voice":" "}`, "must not be empty"},
+		{"bad agentic mode", `{"agentic_mode":"turbo"}`, "agentic.mode"},
+		{"empty agentic mode", `{"agentic_mode":" "}`, "must not be empty"},
+		{"bad writer", `{"agentic_custom":{"news":"llm"}}`, "agentic.custom.news"},
+		{"unknown feature", `{"agentic_custom":{"horoscope":"agent"}}`, "agentic.custom.horoscope"},
+		{"not a choice", `{"agentic_custom":{"orders":"agent"}}`, "agentic.custom.orders"},
 		{"negative budget", `{"daily_budget":-1}`, "daily_budget"},
 		{"wrong type", `{"daily_budget":"three"}`, "invalid request body"},
 		{"fractional budget", `{"daily_budget":1.5}`, "invalid request body"},
@@ -499,38 +502,79 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 	}
 }
 
-// Who words the notices: a config without the field reports the agent, the page is told that
-// the template is what applies while cognition is off, and a saved choice changes nothing else.
-func TestProactiveModesPut_AttentionVoice(t *testing.T) {
+// Who writes the messages: the page is told, by feature, what is chosen, what is so now and why
+// not, and a save changes nothing else. Switching the mode keeps Custom.
+func TestProactiveModesPut_Agentic(t *testing.T) {
 	e := newProactiveEnv(t)
-	voices := func(rec *httptest.ResponseRecorder) (configured, effective string) {
+	view := func(rec *httptest.ResponseRecorder) (mode string, f map[string]agenticFeatureView) {
 		t.Helper()
 		var st proactiveStatusResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 			t.Fatal(err)
 		}
-		if st.VoiceTokensPerNotice != config.VoiceTokensPerNotice {
-			t.Errorf("voice_tokens_per_notice = %d", st.VoiceTokensPerNotice)
+		f = map[string]agenticFeatureView{}
+		for _, x := range st.Agentic.Features {
+			f[x.Feature] = x
 		}
-		return st.Configured.AttentionVoice, st.Effective.AttentionVoice
-	}
-	if c, eff := voices(e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK)); c != "agent" || eff != "template" {
-		t.Errorf("fresh install, cognition off: configured %q, effective %q", c, eff)
-	}
-	cfg := e.loadCfg(t)
-	cfg.Proactive.Enabled, cfg.Proactive.Cognition.Enabled = true, true
-	if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
-		t.Fatal(err)
-	}
-	want := e.loadCfg(t).Proactive
-	for _, v := range []string{"template", "agent"} {
-		if c, eff := voices(e.mustDo(t, http.MethodPut, "/api/agent/proactive/modes", `{"attention_voice":"`+v+`"}`, http.StatusOK)); c != v || eff != v {
-			t.Errorf("saved %q: configured %q, effective %q", v, c, eff)
+		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || f["digest"].Wired || f["dca"].Wired {
+			t.Fatalf("features %+v", f)
 		}
-		want.Attention.Voice = v
-		if got := e.loadCfg(t).Proactive; !reflect.DeepEqual(got, want) {
-			t.Errorf("saved %q: the section is %+v", v, got)
+		return st.Agentic.Mode, f
+	}
+	get := func() (string, map[string]agenticFeatureView) {
+		return view(e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK))
+	}
+	put := func(body string) (string, map[string]agenticFeatureView) {
+		return view(e.mustDo(t, http.MethodPut, "/api/agent/proactive/modes", body, http.StatusOK))
+	}
+	save := func(change func(*config.Config)) {
+		t.Helper()
+		cfg := e.loadCfg(t)
+		change(cfg)
+		if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
+			t.Fatal(err)
 		}
+	}
+	now := func(f agenticFeatureView, writer, now, why string) {
+		t.Helper()
+		if f.Writer != writer || f.Now != now || f.Why != why {
+			t.Errorf("%+v, want %s, now %s (%s)", f, writer, now, why)
+		}
+	}
+	mode, f := get()
+	if now(f["alerts"], "agent", "template", "no_owner"); mode != "full" {
+		t.Errorf("fresh install: mode %s", mode)
+	}
+	save(func(c *config.Config) {
+		c.Proactive.Enabled = true
+		c.Proactive.Owner = config.OwnerConfig{Channel: "telegram", ChatID: "123456789", SenderID: "telegram:123456789"}
+	})
+	_, f = get()
+	now(f["alerts"], "agent", "template", "cognition_off")
+	save(func(c *config.Config) {
+		c.Proactive.Cognition.Enabled = true
+		c.Agentic.Custom = map[string]string{"from_a_later_version": "agent"}
+	})
+	_, f = get()
+	now(f["alerts"], "agent", "agent", "")
+
+	want := e.loadCfg(t)
+	if mode, f = put(`{"agentic_mode":"custom","agentic_custom":{"news":"template","digest":"template"}}`); mode != "custom" {
+		t.Errorf("mode %s", mode)
+	}
+	now(f["alerts"], "agent", "agent", "")
+	now(f["news"], "template", "template", "")
+	mode, f = put(`{"agentic_mode":"low"}`)
+	now(f["alerts"], "template", "template", "")
+	if mode != "low" || f["alerts"].Custom != "agent" || f["news"].Custom != "template" {
+		t.Errorf("mode %s, %+v", mode, f)
+	}
+	put(`{"agentic_mode":"full"}`)
+	mode, f = put(`{"agentic_mode":"custom"}`)
+	now(f["news"], "template", "template", "")
+	got := e.loadCfg(t)
+	if mode != "custom" || got.Agentic.Custom["from_a_later_version"] != "agent" || !reflect.DeepEqual(got.Proactive, want.Proactive) {
+		t.Errorf("mode %s, saved %+v\n%+v", mode, got.Agentic, got.Proactive)
 	}
 }
 

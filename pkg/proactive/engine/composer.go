@@ -7,10 +7,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 const (
@@ -250,12 +252,14 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 				rule = again
 			}
 			c.logRefused(m, rule, "delivering the template message")
+			m.Why = wording.ReasonRefused
 			return m, nil
 		}
 	}
 	switch {
 	case errors.Is(err, errNothingToTell):
 		c.skipped.Add(1)
+		m.Why = wording.ReasonUnsuitable
 		return m, nil // there is nothing the model may be told: the template goes out
 	case errors.Is(err, proactive.ErrTurnSkipped):
 		c.skipped.Add(1)
@@ -265,6 +269,7 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		return m, fmt.Errorf("compose: %w", err)
 	case note == "":
 		c.silent.Add(1)
+		m.Why = wording.ReasonSilent
 		return m, nil // the template stands; see the type comment
 	}
 	// The note is handed back as Message.Note, with the title and body as rendered: the
@@ -313,6 +318,77 @@ func (c *Composer) ask(ctx context.Context, m attention.Message, items []attenti
 		return "", err
 	}
 	return note, attention.CheckVoice(note, items)
+}
+
+// maxFactLines and maxOutside bound a message of code's that the agent may write.
+const (
+	maxFactLines = 20
+	maxOutside   = 3
+)
+
+var _ wording.Writer = (*Composer)(nil)
+
+// Write implements wording.Writer: it is the agent as the writer of a message that is not made
+// of attention's candidates (the outbox asks Compose). It is the same turn, that may do
+// nothing but word the message, and the same check. The turn is given the lines of facts, one
+// candidate each; the message's text and its outside fields are not in the prompt. The owner
+// gets the agent's words, then the facts and the outside fields, laid out by code.
+//
+// An error is why there are no words, a wording.Reason where there is one.
+func (c *Composer) Write(ctx context.Context, m wording.Message) (wording.Written, error) {
+	items, ok := itemsOf(m)
+	if !ok {
+		return wording.Written{}, wording.ReasonUnsuitable
+	}
+	ctx, cancel := context.WithTimeout(ctx, proactive.VoiceTotal)
+	defer cancel()
+	out, err := c.Compose(ctx, attention.Message{InterventionID: proactive.NewID()}, items)
+	switch {
+	case err != nil:
+		return wording.Written{}, err
+	case out.Note == "":
+		return wording.Written{}, out.Why
+	}
+	under := []string{strings.TrimSpace(m.Facts)}
+	for _, f := range m.Outside {
+		if lines := attention.QuoteLines(f.Text); lines != "" {
+			under = append(under, f.Label+"\n"+lines)
+		}
+	}
+	return wording.Written{Text: attention.LayWords(out.Note, under...), Words: out.Note}, nil
+}
+
+// itemsOf is the facts of m as items for the composer, and nothing else of m. It is not ok
+// when the agent may not have the message: without facts, with facts or outside text that
+// cannot be shown whole, or with outside text inside the facts.
+func itemsOf(m wording.Message) ([]attention.Item, bool) {
+	facts := strings.TrimSpace(m.Facts)
+	lines := strings.Split(facts, "\n")
+	if facts == "" || len(lines) > maxFactLines || len(m.Outside) > maxOutside {
+		return nil, false
+	}
+	for _, f := range m.Outside {
+		t := strings.TrimSpace(f.Text)
+		if utf8.RuneCountInString(t) > proactive.MaxQuoteRunes || strings.Count(t, "\n") >= proactive.MaxQuoteLines ||
+			t != "" && strings.Contains(facts, t) {
+			return nil, false
+		}
+	}
+	items := make([]attention.Item, len(lines))
+	for i, l := range lines {
+		if utf8.RuneCountInString(l) > proactive.MaxFactsRunes {
+			return nil, false
+		}
+		ev := map[string]any{"direction": m.Direction}
+		if m.Already {
+			ev[proactive.EvidenceAlready] = true
+		}
+		items[i] = attention.Item{Candidate: proactive.Candidate{
+			ID: fmt.Sprintf("m%d", i+1), TriggerID: string(m.Kind), Severity: proactive.SeverityNotice,
+			Title: l, Facts: l, Evidence: ev, Trust: proactive.TrustExchange,
+		}}
+	}
+	return items, true
 }
 
 // forcedSkills is the union of the candidates' forced skills, in first-seen

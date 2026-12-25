@@ -162,7 +162,7 @@ func buildSubsystemsView(p config.ProactiveConfig) proactiveSubsystemsView {
 // (the web-search requirement of news, the paper-trading flag). It reads those two
 // as booleans and returns nothing else from outside the proactive section.
 func proactiveStatusFor(cfg *config.Config) proactiveStatusResponse {
-	resp := buildProactiveStatus(cfg.Proactive)
+	resp := buildProactiveStatus(cfg)
 	resp.PaperTradingMode = cfg.TradingRisk.PaperTradingMode
 	if cfg.Proactive.Enabled && cfg.Proactive.News.Enabled && !cfg.WebSearchAvailable() {
 		resp.Subsystems.Notes = append(resp.Subsystems.Notes, noteNewsNeedsWebSearch)

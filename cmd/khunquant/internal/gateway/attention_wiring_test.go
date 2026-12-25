@@ -129,12 +129,12 @@ func TestAttention_LiveRunsAndReloadDoesNotLeak(t *testing.T) {
 		t.Fatalf("live outbox decided %s/%s", d.Disposition, d.Reason)
 	}
 
-	template := func(c *config.Config) { c.Proactive.Attention.Voice = config.AttentionVoiceTemplate }
-	if err := f.reload(compose(withOwner("1001"), withAttentionMode(config.ProactiveModeLive), template)); err != nil {
+	low := func(c *config.Config) { c.Agentic.Mode = config.AgenticLow }
+	if err := f.reload(compose(withOwner("1001"), withAttentionMode(config.ProactiveModeLive), low)); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
 	if f.services.Attention.Composer != nil {
-		t.Error("the template voice has a composer: a notice can still call the model")
+		t.Error("mode low has a composer: a notice can still call the model")
 	}
 	second, run2 := f.services.Attention, f.services.attentionRun
 	if second == nil || second == first || run2 == nil || run2 == run1 {

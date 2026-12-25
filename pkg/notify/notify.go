@@ -404,19 +404,16 @@ func (s *Service) RecordSent(channel, chatID, text string) bool {
 
 // chatSessionKey is the session of one of the owner's chats, "" for any other chat.
 func (s *Service) chatSessionKey(channel, chatID string) string {
-	route, ok := s.OwnerRoute()
-	if !ok {
+	if !s.cfg.IsOwnerChat(channel, chatID) {
 		return ""
 	}
+	route, _ := s.OwnerRoute()
 	channel, chatID = strings.ToLower(strings.TrimSpace(channel)), strings.TrimSpace(chatID)
-	switch {
-	case channel == route.Channel && chatID == route.ChatID:
+	if channel == route.Channel && chatID == route.ChatID {
 		return s.ownerKey
-	case channel == config.WebChannel && chatID != "" && s.cfg.WebOwnerActive():
-		// The web chat's peer is the chat itself.
-		return OwnerSessionKey(s.cfg, proactive.OwnerRoute{Channel: channel, PeerID: chatID}, s.defaultAgentID)
 	}
-	return ""
+	// The web chat's peer is the chat itself.
+	return OwnerSessionKey(s.cfg, proactive.OwnerRoute{Channel: channel, PeerID: chatID}, s.defaultAgentID)
 }
 
 // LookupByPlatformMessageID maps the platform message ID a reply points at back

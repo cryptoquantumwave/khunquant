@@ -164,6 +164,23 @@ Scheduled agent jobs run in their own session (`agent:<default agent>:cron:<job 
 
 Known limitation: a config reload that lands while a scheduled agent job is running waits up to 10 seconds for it and then cancels that run; it is not retried until its next slot.
 
+## Recent Notices Tool
+
+`list_recent_notices` lists the alerts and notices the system raised by itself in the last 30 days, newest
+first: when, what kind, the title, and what became of each (sent, waiting for the digest, sent in a digest,
+muted, dropped), with the reason. The agent uses it to answer "what did you message me about?" and "why did
+my alert not come?", also in a chat the notice was not sent to. Notices that were not sent and say the same
+thing are one line.
+
+It exists only while `proactive.enabled` is on. With an owner configured (`proactive.owner`) only the owner's own
+messages can use it, in any of their chats. Scheduled and background turns never can.
+
+It does not list the results of DCA runs (`get_dca_history`), order approvals, or what scheduled tasks sent.
+
+| Config    | Type | Default | Description                  |
+|-----------|------|---------|------------------------------|
+| `enabled` | bool | true    | Offer `list_recent_notices`  |
+
 ## MCP Tool
 
 The MCP tool enables integration with external Model Context Protocol servers.

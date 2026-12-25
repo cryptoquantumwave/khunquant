@@ -74,6 +74,8 @@ type receiptRig struct {
 	cron  *tools.CronTool
 	dir   string // the workspace
 	sink  *noticeSink
+
+	copies *sentCopies
 }
 
 func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
@@ -115,7 +117,7 @@ func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
 func (r *receiptRig) tick(thai bool) {
 	// The model's error is the job's; the notices are what is under test.
 	_, _ = handleDCAAutoJob(context.Background(), r.job, r.cfg, r.store, r.cron,
-		dcaGateDeps{jobs: r.jobs, pub: r.sink, thai: func() bool { return thai }})
+		dcaGateDeps{jobs: r.jobs, pub: r.sink, thai: func() bool { return thai }, copies: r.copies})
 }
 
 func (r *receiptRig) enabled() bool { return r.jobs.GetJob(r.job.ID).Enabled }

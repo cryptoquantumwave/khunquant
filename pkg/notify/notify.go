@@ -130,7 +130,8 @@ type Service struct {
 	// ownerKey is the owner's session key when proactive output can be
 	// delivered, "" otherwise. cfg is not changed after construction, so it
 	// is computed once.
-	ownerKey string
+	ownerKey       string
+	defaultAgentID string
 
 	queue    chan writeBack
 	pending  atomic.Int32 // write-backs queued, taken or being applied and not yet finished (for Idle)
@@ -194,6 +195,8 @@ func New(
 		store:    st,
 		clock:    clock,
 		queue:    make(chan writeBack, writeBackQueueSize),
+
+		defaultAgentID: defaultAgentID,
 	}
 	if route, ok := svc.OwnerRoute(); ok {
 		svc.ownerKey = OwnerSessionKey(cfg, route, defaultAgentID)
@@ -374,6 +377,48 @@ func (s *Service) Deliver(ctx context.Context, n Notification) (Result, error) {
 	return res, nil
 }
 
+// RecordSent writes text that code has already sent to a chat, by a path other than
+// Deliver, into the session of that chat, in the form and through the queue a delivered
+// notification takes. It sends nothing. It reports whether the write was queued.
+//
+// Only a chat of the owner's is written to: the configured direct chat, and a chat of the
+// web launcher while that counts as the owner. A channel and a chat id do not say whose
+// chat any other one is, or whether it is a group, so there nothing is written.
+func (s *Service) RecordSent(channel, chatID, text string) bool {
+	if s == nil || s.appender == nil {
+		return false
+	}
+	key := s.chatSessionKey(channel, chatID)
+	if key == "" {
+		return false
+	}
+	text = cleanBody(text)
+	if text == "" {
+		return false
+	}
+	id := proactive.NewID()
+	return s.enqueueWriteBack(writeBack{
+		interventionID: id, sessionKey: key, content: sessionCopy(proactive.SeverityNotice, id, "", text),
+	})
+}
+
+// chatSessionKey is the session of one of the owner's chats, "" for any other chat.
+func (s *Service) chatSessionKey(channel, chatID string) string {
+	route, ok := s.OwnerRoute()
+	if !ok {
+		return ""
+	}
+	channel, chatID = strings.ToLower(strings.TrimSpace(channel)), strings.TrimSpace(chatID)
+	switch {
+	case channel == route.Channel && chatID == route.ChatID:
+		return s.ownerKey
+	case channel == config.WebChannel && chatID != "" && s.cfg.WebOwnerActive():
+		// The web chat's peer is the chat itself.
+		return OwnerSessionKey(s.cfg, proactive.OwnerRoute{Channel: channel, PeerID: chatID}, s.defaultAgentID)
+	}
+	return ""
+}
+
 // LookupByPlatformMessageID maps the platform message ID a reply points at back
 // to the intervention that sent it.
 func (s *Service) LookupByPlatformMessageID(
@@ -431,21 +476,24 @@ func (s *Service) warnNoRoute() bool {
 	return due
 }
 
-// enqueueWriteBack queues a session write without ever blocking the caller.
-func (s *Service) enqueueWriteBack(w writeBack) {
+// enqueueWriteBack queues a session write without ever blocking the caller, and
+// reports whether it did.
+func (s *Service) enqueueWriteBack(w writeBack) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return
+		return false
 	}
 	s.pending.Add(1) // before the send: a write the worker has taken is still counted
 	select {
 	case s.queue <- w:
+		return true
 	default:
 		s.pending.Add(-1)
 		n := s.droppedWrite.Add(1)
 		logger.WarnCF("notify", "Session write-back queue full; message delivered but not added to the session",
 			map[string]any{"dropped_total": n})
+		return false
 	}
 }
 

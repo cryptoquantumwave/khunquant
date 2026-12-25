@@ -108,6 +108,10 @@ type sharedResources struct {
 	// dcaMute tells the owner of a buy a mute skipped (set with dcaStart).
 	dcaMute atomic.Pointer[dcaMuteNotifier]
 
+	// copies writes what code sends about a DCA plan into the session of the chat it
+	// went to. Per process: a job runs while no notify service does (sent_copies.go).
+	copies sentCopies
+
 	// portfolioStats are the portfolio triggers' counters, per process
 	// (portfolio_triggers_wiring.go).
 	portfolioStats *triggers.PortfolioStats
@@ -377,7 +381,7 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		execTimeout,
 		cfg,
 		cronHooks{Alerts: s.Alerts.resolver(), DNSync: s.Alerts.requestDNSync, Clock: d.Shared.simClock(),
-			Thai: thaiOwner(ownerLanguage(d))},
+			Thai: thaiOwner(ownerLanguage(d)), Copies: &d.Shared.copies},
 	)
 	d.DNStore = s.DNStore
 	s.Alerts.dn.configure(s.DNStore)
@@ -470,6 +474,8 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	// loop (to write the message into the owner's session), so it comes after
 	// both. A failure to build it leaves delivery disabled and the gateway up.
 	s.NotifyService = buildNotifyService(d, s.ChannelManager)
+	s.copies = &d.Shared.copies
+	s.copies.attach(s.NotifyService)
 
 	// Attention: the governor and the outbox that turns its decisions into
 	// messages. After notify, which it delivers through.
@@ -777,7 +783,9 @@ func stopServices(s *gatewayServices, shutdownTimeout time.Duration) {
 	if s.DeviceService != nil {
 		s.DeviceService.Stop()
 	}
-	// After the device service, its last caller. Drains queued session writes.
+	// After the device service, its last caller. Drains queued session writes. What a
+	// job sends from here on waits for the next generation's service.
+	s.copies.detach()
 	stopNotifyService(s.NotifyService)
 	s.NotifyService = nil
 	if s.CronService != nil {

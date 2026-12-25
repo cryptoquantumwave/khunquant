@@ -123,7 +123,7 @@ func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *co
 	if !d.silence.take(key, now) {
 		return
 	}
-	if err := d.publish(ctx, job, text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan)); err != nil {
+	if err := d.publish(ctx, job, "", text(d.thai != nil && d.thai(), cfg.TradingRisk.PaperTradingMode, plan)); err != nil {
 		d.silence.forget(key)
 		logger.WarnCF("dca-gate", "failed to publish a no-order notice", map[string]any{
 			"plan_id": planID, "reason": class, "error": err.Error(),
@@ -215,7 +215,7 @@ func (d dcaGateDeps) unrecorded(ctx context.Context, job *cron.CronJob, plan *dc
 	defer cancel()
 	for _, r := range receipts {
 		text := dca.ReceiptText(d.thai != nil && d.thai(), plan, dca.PendingReceipt{Unrecorded: true, Receipt: r})
-		if err := d.publish(ctx, job, text); err != nil {
+		if err := d.publish(ctx, job, "", text); err != nil {
 			logger.ErrorCF("dca-gate", "The owner was not told of an order that was not recorded", map[string]any{
 				"plan_id": plan.ID, "order_id": r.OrderID, "error": err.Error(),
 			})

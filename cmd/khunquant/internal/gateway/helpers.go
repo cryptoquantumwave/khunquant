@@ -77,6 +77,7 @@ type gatewayServices struct {
 	ChannelManager   *channels.Manager
 	DeviceService    *devices.Service
 	NotifyService    *notify.Service                    // nil when proactive is off or the service could not be built; nil means delivery is disabled
+	copies           *sentCopies                        // sharedResources.copies, attached to NotifyService while that runs
 	Attention        *attention.Outbox                  // nil when attention mode is off or the database is unavailable; submit candidates here
 	attentionRun     *attentionRunner                   // the outbox's Run loop; nil unless attention is live and can deliver
 	Perception       *perceptionRuntime                 // the sources, manager and engine; nil unless perception is on and the outbox exists
@@ -723,6 +724,8 @@ type cronHooks struct {
 	Clock simclock.Clock
 	// Thai says whether code-built notices are worded in Thai; nil is English.
 	Thai func() bool
+	// Copies writes what is sent about a DCA plan into the chat's session; nil does not.
+	Copies *sentCopies
 }
 
 func setupCronTool(
@@ -806,13 +809,13 @@ func setupCronTool(
 			return handleIndicatorAlertJob(ctx, job, cfg, cronService, msgBus)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
-			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences}
+			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences, copies: h.Copies}
 			if msgBus != nil {
 				gate.pub = msgBus
 			}
 			res, err := handleDCAAutoJob(ctx, job, cfg, dcaStore, cronTool, gate)
 			if msgBus != nil {
-				notifyDCAJobNotPlanOwned(msgBus, job, err)
+				notifyDCAJobNotPlanOwned(msgBus, h.Copies, job, err)
 			}
 			return res, err
 		}

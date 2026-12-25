@@ -38,7 +38,9 @@ import (
 // Neither does a queue that holds only outages nobody was told of that have ended
 // since, and their recoveries (see digest_ended.go). Those items are closed as
 // dropped, not as delivered, and the day is marked done. The recovery of an outage
-// the owner was told of is sent.
+// the owner was told of is sent. So are items that have ended when a source or an
+// account they name is known to be down again as the digest is due: that outage may
+// have come too soon after the last notice to make an item of its own.
 //
 // A digest handed out is not handed out again for digestRetry, whether or not
 // its send succeeded: that is both the retry spacing after a failed send and
@@ -98,6 +100,7 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	if !due {
 		return nil, nil
 	}
+	live := liveData(&g.dataView) // likewise: it takes the world model's locks
 
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -136,11 +139,15 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		}
 		return nil, commit(tx)
 	}
+	notices, err := dataNotices(ctx, tx, loc)
+	if err != nil {
+		return nil, err
+	}
 	over, err := onlyEnded(ctx, tx, items)
 	if err != nil {
 		return nil, err
 	}
-	if over {
+	if over && !newKnownData(withItems(notices, items), live).down(items) {
 		if err := closeEnded(ctx, tx, items, now); err != nil {
 			return nil, err
 		}
@@ -148,10 +155,6 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 			return nil, err
 		}
 		return nil, commit(tx)
-	}
-	notices, err := dataNotices(ctx, tx, loc)
-	if err != nil {
-		return nil, err
 	}
 	if err := setMeta(ctx, tx, metaDigestAttempt, strconv.FormatInt(now.UnixMilli(), 10)); err != nil {
 		return nil, err

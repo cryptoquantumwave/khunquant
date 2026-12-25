@@ -146,6 +146,8 @@ type Governor struct {
 	learning       atomic.Pointer[Learning]
 	acceptanceWarn sync.Once
 
+	dataView atomic.Pointer[func() proactive.DataView] // see SetDataView
+
 	mu              sync.Mutex
 	lastPrune       time.Time
 	lastProfileWarn time.Time

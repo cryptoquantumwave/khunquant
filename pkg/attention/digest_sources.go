@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
@@ -30,6 +31,19 @@ const (
 
 	portfolioSource = "portfolio" // the source whose accounts are named
 )
+
+// liveData is what the view says now; nothing is known without one.
+func liveData(view *atomic.Pointer[func() proactive.DataView]) proactive.DataView {
+	if f := view.Load(); f != nil {
+		return (*f)()
+	}
+	return proactive.DataView{}
+}
+
+// SetDataView gives the governor the live state of the data sources and the accounts, by
+// which PendingDigest tells whether items that have ended are about something that is down
+// again. Outbox.SetDataView passes on what it is given.
+func (g *Governor) SetDataView(f func() proactive.DataView) { g.dataView.Store(&f) }
 
 // dataNotices reads the last decisions about data sources, oldest first, whatever became of
 // them.
@@ -145,6 +159,24 @@ func (k *knownData) stillOut(d Decision) []string {
 func stillLine(d Decision) string {
 	s, _ := d.Candidate.Evidence["still_line"].(string)
 	return oneLine(s, maxDigestLineRune)
+}
+
+// down reports whether a source or an account that items name is known to be down now.
+func (k *knownData) down(items []Decision) bool {
+	for _, d := range items {
+		if name, _, ok := staleItem(d); ok {
+			if s := k.source(name); s.bad && s.current {
+				return true
+			}
+		}
+		ev := d.Candidate.Evidence
+		for _, a := range slices.Concat(stringList(ev["accounts_out"]), stringList(ev["accounts_back"]), k.stillOut(d)) {
+			if f := k.account(a); f.current && f.health == proactive.DataUnreadable {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (k *knownData) labelOf(key string) string {

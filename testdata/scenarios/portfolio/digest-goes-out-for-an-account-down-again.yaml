@@ -1,0 +1,54 @@
+# In the night OKX fails, comes back and fails again. The first two are queued for the digest
+# and cancel each other out, and the third comes too soon after the first to be said at all.
+# At 08:00 OKX is down and the owner has heard nothing: the digest goes out and says so. (The run
+# starts before the quiet hours, so that the day before has had its digest, an empty one.)
+version: 1
+scenario: digest-goes-out-for-an-account-down-again
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T21:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+timeline:
+  - run_until: "+2h12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "+4h"
+  - fault.clear: {}
+  - run_until: "+8h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-failure-and-the-return-are-queued
+    event: { kind: trigger.candidate, trigger: data_stale }
+    count: 2
+    within: { from: "+2h12m", to: "+5h" }
+  - id: the-second-failure-makes-no-notice
+    event: { kind: trigger.candidate, trigger: data_stale }
+    count: 0
+    within: { from: "+5h", to: "+11h" }
+  - id: the-digest-says-okx-is-down
+    message: { to: owner, contains: ["Daily digest", "Can't read: main (OKX) since 05:"], count: 1 }
+    within: { from: "+10h59m", to: "+11h15m" }
+  - id: one-message-in-all
+    message: { to: owner, count: 1 }
+    within: { from: "+0m", to: "+11h15m" }

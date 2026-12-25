@@ -256,7 +256,16 @@ func NewOutbox(g Gate, d Deliverer, groupWindow time.Duration, clock func() time
 // SetDataView gives the outbox what the digest asks, at the moment it is written, about the
 // data sources and the accounts. Without it the digest says what the notices last said, as
 // last known. f must be cheap and do no I/O. It may be set while Run is running.
-func (o *Outbox) SetDataView(f func() proactive.DataView) { o.dataView.Store(&f) }
+//
+// The gate is given it too, when it takes one: *Governor asks it whether a digest is due.
+func (o *Outbox) SetDataView(f func() proactive.DataView) {
+	o.dataView.Store(&f)
+	if g, ok := o.g.(interface {
+		SetDataView(f func() proactive.DataView)
+	}); ok {
+		g.SetDataView(f)
+	}
+}
 
 // Submit asks the governor to decide it and, for a notify or escalate decision,
 // buffers it for the next message. Other decisions are returned as they are (a
@@ -660,11 +669,7 @@ func (o *Outbox) digestDone() {
 
 // sendDigest delivers dg and reports the outcome to the governor.
 func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
-	var live proactive.DataView
-	if view := o.dataView.Load(); view != nil {
-		live = (*view)()
-	}
-	title, body, sessionBody := dg.render(live)
+	title, body, sessionBody := dg.render(liveData(&o.dataView))
 	m := Message{
 		InterventionID: proactive.NewID(),
 		Severity:       proactive.SeverityInfo,

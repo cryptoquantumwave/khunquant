@@ -367,8 +367,9 @@ func (r *Registry) AutoDisabled(id string) bool {
 // already fired: a price_cross or indicator_cross whose line was crossed once
 // (state.done), or a time_at that has fired at least once. The state is the one
 // adopted when attention recorded the decision, and one that attention dropped unheard does
-// not count (State.Unheard), so a true answer means the owner was told or has it queued,
-// whatever became of the count in the intent ledger. It is false for a spec it
+// not count (State.Unheard), so for a crossing a true answer means the owner was told or has
+// it queued, whatever became of the count in the intent ledger. A reminder's moment passes
+// whether or not it was heard. It is false for a spec it
 // cannot read, for a recurring crossing and for any other kind. It reads the state
 // row when the trigger has not been evaluated since the start; it never blocks the
 // pipeline (it takes only the entry's own mutex, briefly).

@@ -120,7 +120,7 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	if err := queueLostAlerts(ctx, tx, now); err != nil {
 		return nil, err
 	}
-	items, err := queuedDigestItems(ctx, tx, ownerOnly)
+	items, err := queuedDigestItems(ctx, tx, ownerOnly, now)
 	if err != nil {
 		return nil, err
 	}
@@ -327,18 +327,20 @@ func digestClock(s string) (hour, minute int) {
 
 // queuedDigestItems reads the unflushed digest decisions, oldest first. A row
 // whose stored candidate no longer parses still yields an item, carrying only
-// what the columns say. ownerOnly leaves out all but the alerts the owner set.
-func queuedDigestItems(ctx context.Context, tx *sql.Tx, ownerOnly bool) ([]Decision, error) {
-	only := ""
+// what the columns say. ownerOnly leaves out all but the alerts the owner set, and those
+// too once they are older than pendingDigestKeep: with the digest off none was ever sent.
+func queuedDigestItems(ctx context.Context, tx *sql.Tx, ownerOnly bool, now time.Time) ([]Decision, error) {
+	only, args := "", []any{}
 	if ownerOnly {
-		only = ` AND ` + ownerMark + ` = 1`
+		only = ` AND d.at_ms > ? AND ` + ownerMark + ` = 1`
+		args = append(args, now.Add(-pendingDigestKeep).UnixMilli())
 	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT d.id, d.at_ms, d.reason, d.dedup_key, d.trigger_id, d.severity, d.candidate_json
 		   FROM attention_digest_queue q
 		   JOIN attention_decisions d ON d.id = q.decision_id
 		  WHERE q.flushed_ms IS NULL AND d.delivered = 0 AND d.disposition = 'digest'`+only+`
-		  ORDER BY q.enqueued_ms, q.decision_id`)
+		  ORDER BY q.enqueued_ms, q.decision_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("attention: read digest queue: %w", err)
 	}

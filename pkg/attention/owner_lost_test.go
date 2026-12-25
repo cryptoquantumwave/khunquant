@@ -88,6 +88,22 @@ func TestOwnerAlert_ReachesTheOwnerWithTheDigestOff(t *testing.T) {
 	}
 }
 
+// With the digest off nothing in the queue was ever sent; what is a week old stays there.
+func TestOwnerAlert_DigestOffDoesNotSendOldItems(t *testing.T) {
+	cfg := digestCfg()
+	cfg.Digest = false
+	e := newEnvMode(t, "live", cfg)
+	for _, k := range []string{"old", "recent"} {
+		if err := e.g.DeferToDigest(context.Background(), e.decide(cand(k, notice, ownerRequested))); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Add(8 * 24 * time.Hour)
+	}
+	if got := keysOf(e.digestAt(bkkAt(9, 12, 0))); got != "recent" {
+		t.Fatalf("digest = %q, want the recent alert alone", got)
+	}
+}
+
 // An alert the owner set is listed before the system's items of its severity, so that a long
 // digest does not leave it among the "and N more".
 func TestOwnerAlert_IsListedInALongDigest(t *testing.T) {

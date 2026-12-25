@@ -39,6 +39,16 @@ func alertsToday(ctx context.Context, tx *sql.Tx, triggerID string, dayStartMs i
 	return n, nil
 }
 
+// limitQueued reports whether the digest already has an item that says triggerID went off
+// past its limit since dayStartMs. One says it for the rest of the day: the dedup window can
+// be a minute, and every firing of a reminder has a dedup key of its own.
+func limitQueued(ctx context.Context, tx *sql.Tx, triggerID string, dayStartMs int64) (bool, error) {
+	return exists(ctx, tx,
+		`SELECT 1 FROM attention_decisions
+		  WHERE at_ms >= ? AND trigger_id = ? AND disposition = 'digest' AND reason = ? AND delivered = 0
+		  LIMIT 1`, dayStartMs, triggerID, ReasonOwnerAlertLimit)
+}
+
 // lastAlertText tells the owner, in the last message of the day from one alert, that no
 // more will come today.
 func lastAlertText(thai bool) string {

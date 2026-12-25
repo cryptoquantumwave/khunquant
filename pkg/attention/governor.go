@@ -405,8 +405,7 @@ func (g *Governor) gather(ctx context.Context, tx *sql.Tx, c proactive.Candidate
 			return nil, err
 		}
 		if f.overAlertLimit(c) && !f.QueuedHit {
-			// One digest item says it for the rest of the day, whatever the dedup window.
-			if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, pf.dayStartMs-1); err != nil {
+			if f.QueuedHit, err = limitQueued(ctx, tx, c.TriggerID, pf.dayStartMs); err != nil {
 				return nil, err
 			}
 		}

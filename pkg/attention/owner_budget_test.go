@@ -136,6 +136,28 @@ func TestOwnerAlert_StormIsHeldAndToldOnce(t *testing.T) {
 	}
 }
 
+// Every firing of a repeating reminder has a dedup key of its own; past the limit the digest
+// still gets one line about it.
+func TestOwnerAlert_StormOfAReminderIsOneDigestItem(t *testing.T) {
+	e := newEnv(t)
+	e.clock.Set(bkkAt(0, 7, 0))
+	for i := range ownerAlertsPerDay + 30 {
+		e.clock.Add(time.Minute)
+		e.send(cand("time_at:r:"+strconv.Itoa(i), notice, ownerRequested, withTrigger("time_at:r")))
+	}
+	if n := e.count(`SELECT COUNT(*) FROM attention_digest_queue`); n != 1 {
+		t.Fatalf("%d digest items, want 1", n)
+	}
+	// Another reminder at its own limit is told of too.
+	for i := range ownerAlertsPerDay + 5 {
+		e.clock.Add(time.Minute)
+		e.send(cand("time_at:s:"+strconv.Itoa(i), notice, ownerRequested, withTrigger("time_at:s")))
+	}
+	if n := e.count(`SELECT COUNT(*) FROM attention_digest_queue`); n != 2 {
+		t.Fatalf("%d digest items, want 2", n)
+	}
+}
+
 // A message that was not delivered is no message: it does not count towards the limit.
 func TestOwnerAlert_FailedSendsDoNotCountTowardsTheLimit(t *testing.T) {
 	e := newEnv(t)

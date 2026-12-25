@@ -302,6 +302,8 @@ type portfolioState struct {
 	Missing        []string                           `json:",omitempty"`
 	MissingClasses map[string]perception.FailureClass `json:",omitempty"`
 	Read           []string                           `json:",omitempty"`
+	// Since is PortfolioView.AccountSince.
+	Since map[string]time.Time `json:",omitempty"`
 
 	DayDate         string
 	DayStartUSD     float64

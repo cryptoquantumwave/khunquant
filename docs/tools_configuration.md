@@ -38,6 +38,10 @@ page, a file or a skill); after that it can neither search nor open a page. Hear
 messages never use the model's own search, only a search provider configured below. The log has one line for
 each answer the model searched for ("The model searched the web itself").
 
+News (`proactive.news`) also searches with such a model first: one asset a run, in turn. The search
+providers below are its second way, so with a ChatGPT login it needs none of them. It always needs
+`web_fetch`, which reads the pages.
+
 ### Brave
 
 | Config        | Type   | Default | Description               |

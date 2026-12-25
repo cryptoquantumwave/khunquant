@@ -37,6 +37,9 @@ type LLMResponse struct {
 	// call. They ran before the response arrived, so nothing can refuse them any more;
 	// what the turn may still do after them is the tool loop's business.
 	NativeSearches []NativeSearch `json:"native_searches,omitempty"`
+	// Citations are the addresses of the pages the provider's own search says the answer
+	// rests on, from the API's citation data and never from the text, each once.
+	Citations []string `json:"citations,omitempty"`
 }
 
 // NativeSearch is one step of a provider's own web search, as the provider reports it.

@@ -303,7 +303,8 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			back := t.recoveredCandidate(src, cur.N, now)
 			back.Detail = t.stillMissing(src.Name, v)
 			if back.Detail != "" {
-				back.Evidence["still_line"] = back.Detail // the digest prints it
+				pf, _ := v.Portfolio()
+				back.Evidence["accounts_still"] = notClosed(pf.Missing, pf.MissingClasses)
 			}
 			recovery = back.Evidence
 			out = append(out, back)

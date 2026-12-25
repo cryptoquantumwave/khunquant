@@ -2,8 +2,10 @@ package attention
 
 import (
 	"testing"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
+	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 )
 
 func staleCand(key, title string, accountsKey string, accounts ...string) proactive.Candidate {
@@ -103,8 +105,11 @@ func TestRenderDigest_AnOldOutageShowsItsDate(t *testing.T) {
 	at, now := bkkAt(-1, 4, 59), bkkAt(0, 8, 0) // 9 March, seen on 10 March
 	source := Decision{Candidate: outage, At: at}
 	accounts := Decision{Candidate: staleCand("data_stale:accounts:out1", "I can't read OKX Main (OKX).", "accounts_out", "okx/OKX Main"), At: at}
-	thaiAccounts := accounts
-	thaiAccounts.Candidate.Title = "ผมอ่านบัญชี OKX Main (OKX) ไม่ได้ครับ"
+	live := dataView(src("portfolio", proactive.DataQuiet, at, at), acct("okx/OKX Main", proactive.DataUnreadable, at, now))
+	render := func(d Decision, thai bool) string {
+		_, body, _ := (&Digest{Items: []Decision{d}, Thai: thai, Now: now}).render(live)
+		return body
+	}
 	for _, tc := range []struct {
 		thai bool
 		d    Decision
@@ -112,16 +117,16 @@ func TestRenderDigest_AnOldOutageShowsItsDate(t *testing.T) {
 	}{
 		{false, source, "Data sources\n• Portfolio data: paused since 9 Mar 04:59"},
 		{true, source, "แหล่งข้อมูล\n• ข้อมูลพอร์ต: ไม่มีข้อมูลเข้าตั้งแต่ 9 มี.ค. 04:59"},
-		{false, accounts, "Data sources\n• I can't read OKX Main (OKX), since 9 Mar 04:59"},
-		{true, thaiAccounts, "แหล่งข้อมูล\n• ผมอ่านบัญชี OKX Main (OKX) ไม่ได้ครับ ตั้งแต่ 9 มี.ค. 04:59"},
+		{false, accounts, "Data sources\n• Can't read: OKX Main (OKX) since 9 Mar 04:59"},
+		{true, accounts, "แหล่งข้อมูล\n• อ่านไม่ได้: OKX Main (OKX) ตั้งแต่ 9 มี.ค. 04:59"},
 	} {
-		if _, body, _ := renderDigestAt([]Decision{tc.d}, tc.thai, now); body != tc.want {
+		if body := render(tc.d, tc.thai); body != tc.want {
 			t.Errorf("body %q\nwant %q", body, tc.want)
 		}
 	}
 	// Today's shows only the hour.
 	source.At = bkkAt(0, 4, 59)
-	if _, body, _ := renderDigestAt([]Decision{source}, false, now); body != "Data sources\n• Portfolio data: paused since 04:59" {
+	if body := render(source, false); body != "Data sources\n• Portfolio data: paused since 04:59" {
 		t.Errorf("body %q", body)
 	}
 }
@@ -183,29 +188,86 @@ func TestDigest_ARecoveryAlreadyToldIsNotToldAgain(t *testing.T) {
 	}
 }
 
-// A source's "is back" names the accounts that returned with it, and those it still
-// cannot read: without them the line says more than is true.
-func TestDigest_ASourceRecoveryNamesItsAccounts(t *testing.T) {
+// Items that have all ended are closed unless what they are about is down again when the
+// digest is due: an outage too soon after the last notice makes no item of its own.
+func TestDigest_EndedItemsAreSentWhenDownAgain(t *testing.T) {
+	const okx = "okx/OKX Main"
+	read, again := bkkAt(1, 7, 55), bkkAt(1, 5, 0)
+	old := func(s proactive.DataState) *proactive.DataState { s.Current = false; return &s }
+	state := func(s proactive.DataState) *proactive.DataState { return &s }
+	accounts := []proactive.Candidate{
+		staleCand("data_stale:accounts:out1", "I can't read OKX Main (OKX).", "accounts_out", okx),
+		staleCand("data_stale:accounts:back2", "I can read OKX Main (OKX) again.", "accounts_back", okx),
+	}
+	source := []proactive.Candidate{outage, restored}
 	for _, tc := range []struct {
-		thai              bool
-		back, still, body string
+		name  string
+		items []proactive.Candidate
+		live  *proactive.DataState // nil: no view at all
+		want  string               // "": nothing is sent
 	}{
-		{
-			false, "I can read OKX Main (OKX) again.", "Still can't read: b (OKX).",
-			"Data sources\n• Portfolio data: back to normal at 12:00\n• I can read OKX Main (OKX) again.\n" +
-				"• Still can't read: b (OKX).",
-		},
-		{
-			true, "ผมกลับมาอ่านบัญชี OKX Main (OKX) ได้แล้วครับ", "ยังอ่านไม่ได้: b (OKX) ครับ",
-			"แหล่งข้อมูล\n• ข้อมูลพอร์ต: กลับมาปกติตอน 12:00\n• ผมกลับมาอ่านบัญชี OKX Main (OKX) ได้แล้วครับ\n" +
-				"• ยังอ่านไม่ได้: b (OKX) ครับ",
-		},
+		{"the account is down again", accounts, state(acct(okx, proactive.DataUnreadable, again, read)), "• Can't read: OKX Main (OKX) since 05:00"},
+		{"the source is down again", source, state(src("portfolio", proactive.DataUnreadable, again, read)), "• Portfolio data: paused 23:00–01:00; unreadable since 05:00"},
+		{"readable", accounts, state(acct(okx, proactive.DataOK, bkkAt(1, 1, 0), read)), ""},
+		{"the source works", source, state(src("portfolio", proactive.DataOK, again, read)), ""},
+		{"market closed", accounts, state(acct(okx, proactive.DataClosed, again, read)), ""},
+		{"not current", accounts, old(acct(okx, proactive.DataUnreadable, again, read)), ""},
+		{"the source, not current", source, old(src("portfolio", proactive.DataUnreadable, again, read)), ""},
+		{"silence nobody announced", source, state(src("portfolio", proactive.DataQuiet, again, again)), ""},
+		{"another account", accounts, state(acct("webull/main", proactive.DataUnreadable, again, read)), ""},
+		{"no view", accounts, nil, ""},
 	} {
-		c := staleCand("data_stale:portfolio:ok1", "Portfolio data is back.", "accounts_back", "okx/OKX Main")
-		c.Evidence["back_line"], c.Evidence["still_line"] = tc.back, tc.still
-		_, body, _ := renderDigestAt([]Decision{{Candidate: c, At: bkkAt(0, 12, 0)}}, tc.thai, bkkAt(0, 13, 0))
-		if body != tc.body {
-			t.Errorf("thai=%v: body %q\nwant %q", tc.thai, body, tc.body)
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPrimed(t)
+			if tc.live != nil {
+				e.ob.SetDataView(func() proactive.DataView { return dataView(*tc.live) })
+			}
+			for i, at := range []time.Time{bkkAt(0, 23, 0), bkkAt(1, 1, 0)} {
+				e.clock.Set(at)
+				c := tc.items[i]
+				c.At = at
+				expectDigest(t, e.submit(c))
+			}
+			e.tickAt(bkkAt(1, 8, 0))
+			dgs := e.digests()
+			if tc.want == "" {
+				if len(dgs) != 0 || e.count(`SELECT COUNT(*) FROM attention_digest_queue WHERE flushed_ms IS NULL`) != 0 {
+					t.Fatalf("sent or left queued: %+v", dgs)
+				}
+				return
+			}
+			if len(dgs) != 1 || dgs[0].Body != "Data sources\n"+tc.want {
+				t.Fatalf("digests = %+v\nwant one with %q", dgs, tc.want)
+			}
+			// Once: neither again that day, nor the next day with nothing new queued.
+			e.tickAt(bkkAt(1, 9, 0))
+			e.tickAt(bkkAt(2, 8, 0))
+			if n := len(e.digests()); n != 1 {
+				t.Fatalf("%d digests", n)
+			}
+		})
+	}
+}
+
+// A second notice of the outage that is on says the same thing: the account is there once.
+func TestDigest_ASecondOutageNoticeIsNotSaidTwice(t *testing.T) {
+	const okx = "okx/OKX Main"
+	e := newPrimed(t)
+	e.ob.SetDataView(func() proactive.DataView {
+		return dataView(acct(okx, proactive.DataUnreadable, bkkAt(1, 5, 0), bkkAt(1, 7, 55)))
+	})
+	for i, at := range []time.Time{bkkAt(0, 23, 0), bkkAt(1, 1, 0), bkkAt(1, 5, 1)} {
+		e.clock.Set(at)
+		c := staleCand(triggers.StaleAccountsKey(i+1), "I can't read OKX Main (OKX).", "accounts_out", okx)
+		if i == 1 {
+			c = staleCand(triggers.StaleAccountsBackKey(i+1), "I can read OKX Main (OKX) again.", "accounts_back", okx)
 		}
+		c.At = at
+		expectDigest(t, e.submit(c))
+	}
+	e.tickAt(bkkAt(1, 8, 0))
+	dgs := e.digests()
+	if len(dgs) != 1 || dgs[0].Body != "Data sources\n• Can't read: OKX Main (OKX) since 05:00" {
+		t.Fatalf("digests = %+v", dgs)
 	}
 }

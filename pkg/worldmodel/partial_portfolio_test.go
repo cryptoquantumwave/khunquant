@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 )
 
 // A model stored before snapshots could name missing accounts loads, and the next
@@ -46,4 +48,42 @@ func TestApply_MissingAccountSetChanges(t *testing.T) {
 	if d = ev(t0.Add(2*time.Minute), "okx/b"); s.Stats().SnapshotsRebased != 1 {
 		t.Fatalf("an unchanged set re-based: %+v", d.Changes)
 	}
+}
+
+// AccountSince dates the changes that were seen, survives a restart and claims nothing else.
+func TestPortfolio_AccountSince(t *testing.T) {
+	db, clk := openDB(t), newClock()
+	s := newDBStore(t, db, clk)
+	snap := func(min int, read, missing []string, classes map[string]perception.FailureClass) map[string]time.Time {
+		e := snapshotEvent(t0.Add(time.Duration(min)*time.Minute), 1000)
+		p := e.Payload.(PortfolioPayload)
+		p.ReadAccounts, p.MissingAccounts, p.MissingClasses = read, missing, classes
+		e.Payload = p
+		apply(t, s, e)
+		pf, _ := s.View().Portfolio()
+		return pf.AccountSince
+	}
+	want := func(got map[string]time.Time, mins map[string]int) {
+		t.Helper()
+		if len(got) != len(mins) {
+			t.Fatalf("since = %v, want %v", got, mins)
+		}
+		for a, m := range mins {
+			if !got[a].Equal(t0.Add(time.Duration(m) * time.Minute)) {
+				t.Fatalf("since[%s] = %v, want +%dm", a, got[a], m)
+			}
+		}
+	}
+	a, b := "okx/a", "settrade/b"
+	want(snap(0, []string{a, b}, nil, nil), nil) // nobody saw them begin
+	want(snap(1, []string{b}, []string{a}, nil), map[string]int{a: 1})
+	want(snap(2, []string{b}, []string{a}, nil), map[string]int{a: 1})
+	want(snap(3, []string{a}, []string{b}, map[string]perception.FailureClass{b: perception.FailMarketClosed}), map[string]int{a: 3, b: 3})
+	want(snap(4, []string{a}, []string{b}, nil), map[string]int{a: 3, b: 4})
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s = newDBStore(t, db, clk)
+	want(snap(5, []string{a}, []string{b}, nil), map[string]int{a: 3, b: 4})
+	want(snap(6, []string{a}, nil, nil), map[string]int{a: 3}) // b is no longer configured
 }

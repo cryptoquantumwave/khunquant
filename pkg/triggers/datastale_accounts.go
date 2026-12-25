@@ -82,8 +82,7 @@ func (t *dataStale) accountNotices(
 		}
 	}
 	if recovery != nil && len(back) > 0 {
-		// The digest prints the sentence with the source's "is back".
-		recovery["back_line"], _ = t.accountsBackText(back)
+		// The digest names them with the source's "is back".
 		recovery["accounts_back"], back = back, nil
 	}
 	var out []proactive.Candidate

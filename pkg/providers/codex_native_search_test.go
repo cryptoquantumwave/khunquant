@@ -195,3 +195,55 @@ func TestCodexProvider_ReportsNativeSearches(t *testing.T) {
 		})
 	}
 }
+
+// Links come from the API's citation data and the sources of its search, once each and
+// without the tracking mark OpenAI adds; an address in the prose is not one.
+func TestCodexProvider_CitationsComeFromTheAPIsData(t *testing.T) {
+	cite := func(u string) map[string]any {
+		return map[string]any{"type": "url_citation", "url": u, "title": "ignore me https://title.example.com", "start_index": 0, "end_index": 4}
+	}
+	msg := map[string]any{
+		"id": "msg_1", "type": "message", "role": "assistant", "status": "completed",
+		"content": []map[string]any{{
+			"type": "output_text", "text": "See https://prose.example.com/x and [this](https://md.example.com/y).",
+			"annotations": []map[string]any{
+				cite("https://a.example.com/1?utm_source=openai"), cite("https://b.example.com/2?id=7&utm_source=openai"),
+				cite("https://a.example.com/1"), {"type": "file_citation", "file_id": "f", "filename": "https://file.example.com", "index": 0},
+			},
+		}},
+	}
+	search := map[string]any{"id": "ws_1", "type": "web_search_call", "status": "completed", "action": map[string]any{
+		"type": "search", "query": "btc", "sources": []map[string]any{{"type": "url", "url": "https://c.example.com/3"}, {"type": "url", "url": "https://a.example.com/1"}},
+	}}
+	done := func(w http.ResponseWriter, item map[string]any) {
+		writeSSEEvent(t, w, "response.output_item.done", map[string]any{"type": "response.output_item.done", "item": item})
+	}
+	cited := []string{"https://a.example.com/1", "https://b.example.com/2?id=7"}
+	for _, tc := range []struct {
+		name  string
+		reply func(w http.ResponseWriter)
+		want  []string
+	}{
+		{"stream items only", func(w http.ResponseWriter) { done(w, msg); writeCompletedSSE(w, codexResponse()) }, cited},
+		{"completed response only", func(w http.ResponseWriter) { writeCompletedSSE(w, codexResponse(msg)) }, cited},
+		{"both, and the sources after them", func(w http.ResponseWriter) {
+			done(w, search)
+			done(w, msg)
+			writeCompletedSSE(w, codexResponse(search, msg))
+		}, append(slices.Clone(cited), "https://c.example.com/3")},
+		{"prose alone", func(w http.ResponseWriter) {
+			writeCompletedSSE(w, codexResponse(textItem("https://prose.example.com/x")))
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := nativeSearchRig(t, tc.reply)
+			resp, err := p.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}, nil, "gpt-5", map[string]any{OptionNativeSearch: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(resp.Citations, tc.want) {
+				t.Errorf("citations = %q, want %q", resp.Citations, tc.want)
+			}
+		})
+	}
+}

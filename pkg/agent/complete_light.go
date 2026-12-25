@@ -28,10 +28,18 @@ func (al *AgentLoop) CompleteLight(ctx context.Context, system, prompt string, m
 		return "", providers.UsageInfo{}, errors.New("agent: no default agent")
 	}
 	provider, model := agent.Provider, resolvedCandidateModel(agent.Candidates, agent.Model)
-	if len(agent.LightCandidates) > 0 && agent.LightProvider != nil && agent.Router != nil {
-		provider, model = agent.LightProvider, resolvedCandidateModel(agent.LightCandidates, agent.Router.LightModel())
+	if p, m, ok := agent.lightModel(); ok {
+		provider, model = p, m
 	}
 	return providers.Complete(ctx, provider, model, prompt, providers.CompleteOptions{
 		MaxTokens: maxTokens, Temperature: 0, System: system, NoNativeTools: true,
 	})
+}
+
+// lightModel is the agent's routing light model and its provider, when it has one.
+func (a *AgentInstance) lightModel() (providers.LLMProvider, string, bool) {
+	if len(a.LightCandidates) == 0 || a.LightProvider == nil || a.Router == nil {
+		return nil, "", false
+	}
+	return a.LightProvider, resolvedCandidateModel(a.LightCandidates, a.Router.LightModel()), true
 }

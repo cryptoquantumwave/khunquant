@@ -28,8 +28,11 @@ type newsRun struct {
 	tr     triggers.Trigger
 	state  []byte
 	thai   bool
-	answer *tools.ToolResult // of every search
+	answer *tools.ToolResult // of every search by our engine; nil: there is no engine
+	model  *newsRunModel     // the owner's model, when it can search
 	cands  []proactive.Candidate
+
+	searches int // the day's limit, 1 when unset
 }
 
 func newsOnConfig(t *testing.T) *config.Config {
@@ -70,12 +73,22 @@ func (r *newsRun) restart() {
 		r.t.Fatal(err)
 	}
 	r.src = sources.NewNews(sources.NewsOptions{
-		Search: newsSearcher{t: r}, Fetch: newsFetcher{}, Complete: &recordingCompleter{},
+		Model: r.model, Search: newsSearcher{t: r}, Fetch: newsFetcher{}, Complete: &recordingCompleter{},
 		Seen: &memNewsSeen{seen: map[string]bool{}}, Clock: r.clock,
 		Assets:          func(context.Context) []sources.NewsAsset { return []sources.NewsAsset{{Symbol: "BTC", Weight: 1}} },
-		MaxParsesPerRun: 1, MaxParsesPerDay: 1,
+		MaxParsesPerRun: 1, MaxParsesPerDay: max(r.searches, 1),
 	})
 }
+
+// newsRunModel answers every news search of the owner's model; nil cannot search.
+type newsRunModel struct {
+	links []string
+	err   error
+}
+
+func (m *newsRunModel) Available() bool { return m != nil }
+
+func (m *newsRunModel) SearchNews(context.Context, string) ([]string, error) { return m.links, m.err }
 
 // Execute is the web_search tool.
 func (r *newsRun) Execute(context.Context, map[string]any) *tools.ToolResult { return r.answer }
@@ -179,6 +192,43 @@ func TestNewsNotice_OtherReasons(t *testing.T) {
 				c.title, "No news search has worked since I started." + newsStep + check +
 					"\nYou won't get news about your assets until it works again.",
 			})
+		})
+	}
+}
+
+// With a model that searches by itself, a refused engine is no outage while the model works
+// or was not asked, and the advice when nothing works does not send the owner for a key.
+func TestNewsNotice_WithAModelThatSearches(t *testing.T) {
+	const lost = "\nYou won't get news about your assets until it works again."
+	r := newNewsRun(t)
+	r.model = &newsRunModel{links: []string{"http://10.0.0.1/refused-by-the-source"}}
+	r.restart()
+	r.answer = searchRefused
+	wantNotices(t, r.runs(1)) // one search a day is all this rig allows
+	r.clock.Advance(24 * time.Hour)
+	wantNotices(t, r.runs(4))
+
+	for name, c := range map[string]struct {
+		model newsRunModel
+		after int
+		title string
+		step  string
+	}{
+		"it fails": {newsRunModel{err: errors.New("SECRET")}, 2, "News isn't working: your model's own web search keeps failing.",
+			"The search runs on the model account I answer you with, so it needs no search key. Check that I still answer in chat; " +
+				"if I don't, check that account's usage limit, and its login in the console under Credentials."},
+		"it names no links": {newsRunModel{}, 3, "News isn't working: your model searches the web but names no links for any of your assets.",
+			"Your model needs no search key, but a search provider can serve as a second way: set one up, such as Brave or Tavily, " +
+				"in the console under Config, Raw Config (tools.web)."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newNewsRun(t)
+			r.model = &c.model
+			r.searches = 100
+			r.restart()
+			r.answer = searchRefused
+			wantNotices(t, r.runs(c.after-1))
+			wantNotices(t, r.runs(4), golden{c.title, "No news search has worked since I started." + newsStep + c.step + lost})
 		})
 	}
 }

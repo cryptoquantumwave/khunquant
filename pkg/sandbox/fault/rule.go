@@ -65,7 +65,7 @@ type Match struct {
 	Side       string `json:"side,omitempty"`
 	ReduceOnly *bool  `json:"reduce_only,omitempty"`
 	Turn       string `json:"turn,omitempty"`   // llm only: a turn kind, or "complete"
-	Caller     string `json:"caller,omitempty"` // llm only: news|seahorse|complete
+	Caller     string `json:"caller,omitempty"` // llm only: news|news_search|seahorse|complete
 }
 
 // Effect is what a rule does. Set exactly one of: status/body, error, timeout, latency,
@@ -208,8 +208,8 @@ func (i *Injector) validateMatch(m Match, llm bool, kind string) error {
 		if m.Method != "" || m.PathPrefix != "" || m.Order != "" || m.Market != "" || m.Symbol != "" || m.Side != "" || m.ReduceOnly != nil {
 			return errors.New("an llm rule matches on turn and caller only")
 		}
-		if (m.Turn != "" && !turnRE.MatchString(m.Turn)) || (m.Caller != "" && !oneOf(m.Caller, "news", "seahorse", "complete")) {
-			return errors.New("match.turn is a turn kind such as proactive or complete; match.caller is news|seahorse|complete")
+		if (m.Turn != "" && !turnRE.MatchString(m.Turn)) || (m.Caller != "" && !oneOf(m.Caller, "news", "news_search", "seahorse", "complete")) {
+			return errors.New("match.turn is a turn kind such as proactive or complete; match.caller is news|news_search|seahorse|complete")
 		}
 		return nil
 	}

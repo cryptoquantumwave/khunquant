@@ -615,7 +615,7 @@
         "agentic": {
           "title": "Agentic LLM mode: who writes the messages",
           "mode_full": "Full",
-          "mode_full_hint": "The agent tells you in its own words, in the character of SOUL.md, with the facts under them. A message uses about {{tokens}} tokens, or twice that when its first words are refused.",
+          "mode_full_hint": "The agent tells you in its own words, in the character of SOUL.md, with the facts under them. A message uses about {{tokens}} tokens or more, and twice that when its first words are refused.",
           "mode_low": "Low",
           "mode_low_hint": "Fixed sentences with the same facts. No tokens go into wording them. No model explains a warning either, so none can suggest an order along with it.",
           "mode_custom": "Custom",
@@ -626,6 +626,7 @@
           "feature_market": "Market and portfolio: moves, drawdown, drift, goals",
           "feature_news": "News about what you hold",
           "feature_connection": "Accounts and data that can't be read",
+          "feature_digest": "Daily digest",
           "now_cognition_off": "Sent from the template now, because cognition is off. Turn it on under Sub-systems. Only a warning that needs explaining may still call the model.",
           "now_no_owner": "Sent from the template now, because no owner chat is set up or proactive is off.",
           "now_budget": "The last one came from the template, because the budget was used up.",
@@ -641,8 +642,9 @@
           "reason_refused": "words refused",
           "reason_silent": "nothing to add",
           "reason_unsuitable": "outside text only",
+          "reason_at_once": "could not wait",
           "budget_skips": "Budget used up: {{notices}} times today the agent's words were given up for a message, and {{heartbeats}} heartbeats were skipped. Raise the limits under Cognition in Sub-systems, or run the heartbeat less often.",
-          "always": "Always written by the agent: answers in the chat, trade requests, and scheduled tasks you gave it. Always written by code: protective alerts, order previews, approval cards, receipts, the daily digest and results of commands.",
+          "always": "Always written by the agent: answers in the chat, trade requests, and scheduled tasks you gave it. Always written by code: protective alerts, order previews, approval cards, receipts and results of commands.",
           "fallback": "A message waits at most 20 seconds for the agent's words, or 90 when a warning is explained. When the agent's words are late, over budget or don't match the facts, the template is sent."
         },
         "modes": {

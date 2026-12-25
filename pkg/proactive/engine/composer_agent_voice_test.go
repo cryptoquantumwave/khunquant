@@ -176,11 +176,37 @@ func TestComposer_ARefusedTextGetsOneMoreTry(t *testing.T) {
 	}
 }
 
+// The daily digest has a task of its own, and is asked for as every message is: a turn that may
+// do nothing but word it, a refused text asked for once more.
+func TestComposer_TheDigestIsAVoiceTurnWithItsOwnTask(t *testing.T) {
+	run := &scriptedRunner{res: []TurnResult{notifyText("All is well."), notifyText("I have had no market data since 04:59.")}}
+	c := NewComposer(run)
+	m := attention.Message{InterventionID: "IV", Digest: true, Title: "Daily digest", Body: "• secret", Decisions: []attention.Decision{
+		{Disposition: proactive.DispDigest, Candidate: proactive.Candidate{Title: "raw candidate"}}}}
+	items := []attention.Item{{Say: [][]string{{"market"}}, Candidate: proactive.Candidate{
+		ID: "d1", Subject: "Market data", Facts: "Market data: paused since 04:59", Trust: proactive.TrustSystem}}}
+	out, err := c.Compose(context.Background(), m, items)
+	if err != nil || out.Note != "I have had no market data since 04:59." || out.Body != m.Body || len(run.reqs) != 2 {
+		t.Fatalf("message %+v, %v, %d turns", out, err, len(run.reqs))
+	}
+	for i, r := range run.reqs {
+		if !r.Voice || r.DeliverNow || !strings.HasPrefix(r.Prompt, digestPrompt) || strings.Contains(r.Prompt, attention.RuleLeftOut.Phrase()) != (i == 1) {
+			t.Errorf("request %d: %+v", i, r)
+		}
+		if s := fmt.Sprintf("%+v", r); strings.Contains(s, "secret") || strings.Contains(s, "raw candidate") || len(r.Candidates) != 1 {
+			t.Errorf("request %d has more than the lines: %s", i, s)
+		}
+	}
+}
+
 // The task is part of what every notice costs (config.VoiceTokensPerNotice).
 func TestVoicePrompt_IsShort(t *testing.T) {
 	for _, tail := range []string{voiceInThai, voiceInEnglish} {
 		if n := len(voicePrompt + tail); n > 1200 || n < 800 {
 			t.Errorf("the task is %d bytes; pkg/agent measures the turn's cost with about 1000", n)
+		}
+		if n := len(digestPrompt + tail); n > 1800 {
+			t.Errorf("the task of the digest is %d bytes", n)
 		}
 	}
 }

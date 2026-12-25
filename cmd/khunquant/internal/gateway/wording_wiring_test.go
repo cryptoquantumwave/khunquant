@@ -72,14 +72,14 @@ func TestWhoWritesWhat(t *testing.T) {
 			}
 			byAgent := mode == config.AgenticFull || mode == config.AgenticCustom && custom[string(spec.Kind)] == ""
 			for state, st := range states {
-				check := func(path, text string, r *wordingRig, sent int) { // sent: what the outbox delivered
+				check := func(path, text, template string, r *wordingRig, sent int) { // sent: what the outbox delivered
 					t.Helper()
 					name := fmt.Sprintf("%s, %s, %s, %s", path, mode, spec.Kind, state)
 					turns, wantAgent := 0, byAgent && st.why == ""
 					if byAgent {
 						turns = st.turns
 					}
-					if sent != 1 || strings.HasPrefix(text, agentSaid) != wantAgent || !wantAgent && text != "the template" {
+					if sent != 1 || strings.HasPrefix(text, agentSaid) != wantAgent || !wantAgent && text != template {
 						t.Errorf("%s: %d messages, %q", name, sent, text)
 					}
 					if n := len(r.runner.requests()); n != turns {
@@ -105,22 +105,27 @@ func TestWhoWritesWhat(t *testing.T) {
 					t.Fatal(err)
 				}
 				r.desk.Sent(w, spec.Kind)
-				check("plain", w.Text, r, 1)
+				check("plain", w.Text, "the template", r, 1)
 
 				// One that attention decided on. It goes to the owner and nowhere else.
 				trigger, ok := onOutbox[spec.Kind]
-				if !ok || st.set == nil {
+				if !ok && spec.Kind != wording.Digest || st.set == nil {
 					continue
 				}
 				r = newWordingRig(mode, custom)
 				st.set(r)
 				clk := perceptiontest.NewClock(time.Date(2026, 3, 10, 12, 0, 0, 0, sweepBKK))
 				svc := &notifytest.Service{Enabled: true}
-				ob := attention.NewOutbox(&attentiontest.Fake{}, attentionDeliverer{svc: svc}, 0, clk.Now)
+				gate := &attentiontest.Fake{}
+				ob := attention.NewOutbox(gate, attentionDeliverer{svc: svc}, 0, clk.Now)
 				ob.Desk, ob.Composer = r.desk, r.desk.Agent.(attention.Composer)
-				if _, err := ob.Submit(context.Background(), attention.Item{Candidate: proactive.Candidate{
+				cand, template := proactive.Candidate{
 					TriggerID: trigger, DedupKey: trigger + ":x", Severity: proactive.SeverityNotice, Title: "the template", Trust: proactive.TrustExchange,
-				}}); err != nil {
+				}, "the template"
+				if spec.Kind == wording.Digest {
+					cand.TriggerID, template = "price_cross:1", "Daily digest — 1 itemGeneral\n• 12:00 · the template"
+					gate.SetDigest(&attention.Digest{Day: "2026-03-10", Items: []attention.Decision{{ID: "1", At: clk.Now(), Candidate: cand}}})
+				} else if _, err := ob.Submit(context.Background(), attention.Item{Candidate: cand}); err != nil {
 					t.Fatal(err)
 				}
 				for range 3 {
@@ -134,7 +139,7 @@ func TestWhoWritesWhat(t *testing.T) {
 				if len(got) > 0 {
 					text = got[0].Title + got[0].Body
 				}
-				check("outbox", text, r, len(got))
+				check("outbox", text, template, r, len(got))
 			}
 		}
 	}
@@ -143,9 +148,6 @@ func TestWhoWritesWhat(t *testing.T) {
 // The share of the budget kept for notices follows the setting: with live triggers for any kind
 // the agent writes, without them for the alerts of the cron path.
 func TestAgentWritesNotices(t *testing.T) {
-	live := func(c *config.Config) {
-		c.Proactive.Attention.Mode, c.Proactive.Triggers.Mode = config.ProactiveModeLive, config.ProactiveModeLive
-	}
 	all := map[string]string{}
 	for _, s := range wording.Kinds() {
 		if s.Choice == wording.Switchable {
@@ -153,28 +155,30 @@ func TestAgentWritesNotices(t *testing.T) {
 		}
 	}
 	noAlerts := map[string]string{"alerts": "template"}
+	const shadow, live = config.ProactiveModeShadow, config.ProactiveModeLive
 	for name, tc := range map[string]struct {
-		owner, live bool
-		mode        string
-		custom      map[string]string
-		want        bool
+		owner               bool
+		attention, triggers string
+		mode                string
+		custom              map[string]string
+		want                bool
 	}{
-		"full":                              {true, true, config.AgenticFull, nil, true},
-		"low":                               {true, true, config.AgenticLow, nil, false},
-		"custom, one of them":               {true, true, config.AgenticCustom, noAlerts, true},
-		"custom, none":                      {true, true, config.AgenticCustom, all, false},
-		"no owner":                          {false, true, config.AgenticFull, nil, false},
-		"no live triggers":                  {true, false, config.AgenticFull, nil, true},
-		"no live triggers, alerts in Low":   {true, false, config.AgenticLow, nil, false},
-		"no live triggers, alerts template": {true, false, config.AgenticCustom, noAlerts, false},
+		"full":                              {true, live, live, config.AgenticFull, nil, true},
+		"low":                               {true, live, live, config.AgenticLow, nil, false},
+		"custom, one of them":               {true, live, live, config.AgenticCustom, noAlerts, true},
+		"custom, none":                      {true, live, live, config.AgenticCustom, all, false},
+		"no owner":                          {false, live, live, config.AgenticFull, nil, false},
+		"no live triggers":                  {true, shadow, shadow, config.AgenticFull, nil, true},
+		"no live triggers, alerts in Low":   {true, shadow, shadow, config.AgenticLow, nil, false},
+		"no live triggers, alerts template": {true, shadow, shadow, config.AgenticCustom, noAlerts, false},
+		"a digest without triggers":         {true, live, shadow, config.AgenticCustom, noAlerts, true},
+		"no digest without triggers":        {true, live, shadow, config.AgenticCustom, all, false},
 	} {
 		cfg := config.DefaultConfig()
 		if tc.owner {
 			withOwner("1001")(cfg)
 		}
-		if tc.live {
-			live(cfg)
-		}
+		cfg.Proactive.Attention.Mode, cfg.Proactive.Triggers.Mode = tc.attention, tc.triggers
 		cfg.SetAgentic(&tc.mode, tc.custom)
 		if got := agentWritesNotices(cfg); got != tc.want {
 			t.Errorf("%s: %v", name, got)

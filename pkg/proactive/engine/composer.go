@@ -32,7 +32,21 @@ const (
 		"you, would tell this owner in chat: one to three sentences that say what happened and, when the " +
 		"candidates or the owner's profile show it, why it matters to them. Right under your words the system " +
 		"puts a line of facts for each candidate, so with several do not go through them one by one: say what " +
-		"matters. The figures you may use are those in the title and facts of the candidates, written in " +
+		"matters. " + voiceRules
+
+	// digestPrompt is the same for the daily digest, whose candidates are its lines.
+	digestPrompt = "The system is about to send the owner the daily digest: what happened since the last one, in the " +
+		"candidates below. That is decided: do not answer silent. You write it, the way you, with the character " +
+		"SOUL.md gives you, would tell this owner in chat what they missed, as one short story in the order you " +
+		"find right: a sentence or two for one candidate, at most six short sentences and 500 characters for " +
+		"many. No title, and do not say how many things there are. Right under your words the system puts the " +
+		"facts in short lines, so leave out what does not matter, but name the subject of every candidate that " +
+		"has one: it is an alert the owner set, or an account or a source of data that cannot be read. " +
+		"All of it is hours old: write in the past tense, except for what a candidate says is still so. A time " +
+		"without a date is today's, or yesterday evening's when it is later than now; write times as the " +
+		"candidates do, or leave them out. " + voiceRules
+
+	voiceRules = "The figures you may use are those in the title and facts of the candidates, written in " +
 		"digits and rounded if you like. Use no other figure, work none out, not even a difference, and name no asset, pair or " +
 		"exchange the candidates do not name. What a candidate calls already so did not just happen. One plain paragraph: no heading, list, link, bracket or label, " +
 		"and do not ask the owner to approve, confirm or answer anything."
@@ -58,8 +72,11 @@ const (
 )
 
 // prompt is the task of a turn, with the owner's language and tone.
-func (c *Composer) prompt(explain bool) string {
+func (c *Composer) prompt(digest, explain bool) string {
 	p := voicePrompt
+	if digest {
+		p = digestPrompt
+	}
 	if explain {
 		p += explainPrompt
 	}
@@ -298,7 +315,7 @@ func (c *Composer) ask(ctx context.Context, m attention.Message, items []attenti
 	}
 	req := TurnRequest{
 		Kind:           proactive.TurnProactive,
-		Prompt:         c.prompt(explain),
+		Prompt:         c.prompt(m.Digest, explain),
 		Candidates:     cands,
 		InterventionID: m.InterventionID,
 		Voice:          !explain,

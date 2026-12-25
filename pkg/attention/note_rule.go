@@ -22,6 +22,8 @@ const (
 	RuleName      Rule = "name"
 	RuleAlready   Rule = "already_so"
 	RuleDirection Rule = "direction"
+	RuleTime      Rule = "time"
+	RuleLeftOut   Rule = "left_out"
 )
 
 // rulePhrases tell a model which rule its words broke. They are fixed, so that nothing of the
@@ -39,6 +41,8 @@ var rulePhrases = map[Rule]string{
 	RuleName:      "it named an asset, a pair or an exchange the candidates do not name",
 	RuleAlready:   "it told as new what was so already",
 	RuleDirection: "it said the opposite of the direction in the candidates",
+	RuleTime:      "it had a time or a date that is not in the candidates, or a time in words; write one the way they do, such as 04:59, or leave it out",
+	RuleLeftOut:   "it left out something that has to be in it; name the subject of every candidate that has one",
 }
 
 // Phrase says what was wrong, for the model that is asked once more.

@@ -68,6 +68,7 @@ const (
 	ReasonRefused    Reason = "refused" // the words broke a rule, twice
 	ReasonSilent     Reason = "silent"  // the model had nothing to say
 	ReasonUnsuitable Reason = "unsuitable" // nothing in it may be told to a model
+	ReasonAtOnce     Reason = "at_once"    // it could not wait: an earlier try failed, or nothing else would send it
 )
 
 func (r Reason) Error() string { return "the agent did not write it: " + string(r) }

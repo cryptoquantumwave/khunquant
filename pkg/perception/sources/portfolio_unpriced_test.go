@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/events"
@@ -110,5 +111,31 @@ func TestPortfolioSource_TheUnpricedListRoundTripsThroughTheStore(t *testing.T) 
 	}
 	if other, _ := store.QuerySnapshots(context.Background(), snapshot.QueryFilter{}); len(other) != 0 {
 		t.Fatalf("the row shows in the owner's listing: %+v", other)
+	}
+}
+
+// An account whose only problem is an unpriced holding was read: while another account is
+// down it is not reported as failed, and its own rows stay in the snapshot.
+func TestPortfolioSource_UnpricedAccountIsNotReportedAsFailed(t *testing.T) {
+	res := completeResult()
+	res.Errors = []string{"bitkub/1: could not price: DUST", "okx/main: get wallet balances: timeout"}
+	res.ErrorsByAccount = map[string]string{"bitkub/1": "could not price: DUST", "okx/main": "get wallet balances: timeout"}
+	res.UnpricedByAccount = map[string][]string{"bitkub/1": {"DUST"}}
+	r := newPortfolioRig(t, ok(res))
+	waitFor(t, "first report", func() bool { return len(r.out.events()) == 1 })
+	r.next(t, time.Hour)
+	waitFor(t, "second report", func() bool { return len(r.out.events()) == 2 })
+	r.next(t, time.Hour)
+	waitFor(t, "snapshot and report", func() bool { return len(r.out.events()) == 4 })
+	evs := r.out.events()
+	for _, i := range []int{0, 1, 3} {
+		p := evs[i].Payload.(sources.SourceHealthPayload)
+		if !reflect.DeepEqual(p.FailedAccounts, []string{"okx/main"}) || len(p.FailureClasses) != 1 {
+			t.Errorf("report %d names %v (%v), want okx/main alone", i, p.FailedAccounts, p.FailureClasses)
+		}
+	}
+	p := evs[2].Payload.(sources.PortfolioSnapshotPayload)
+	if !reflect.DeepEqual(p.MissingAccounts, []string{"okx/main"}) || !reflect.DeepEqual(p.Unpriced, []string{"bitkub/1:DUST"}) || p.TotalValueUSD != 1036 {
+		t.Errorf("snapshot = %+v, want bitkub's cash in it and DUST unpriced", p)
 	}
 }

@@ -538,22 +538,18 @@ func withoutAccounts(res *snapshot.CollectResult, accounts []string) *snapshot.C
 }
 
 // logFailedAccounts writes the exchange's messages to the log, as the loss guard's
-// do; they go nowhere else.
+// do; they go nowhere else. It returns the accounts that could not be read. An account
+// whose only problem is unpriced assets was read, and is not one of them.
 func logFailedAccounts(res *snapshot.CollectResult) []string {
-	names := map[string]bool{}
-	for label, msg := range res.ErrorsByAccount {
-		names[label] = true
-		logger.WarnCF("perception", "Portfolio snapshot: account failed", map[string]any{"account": label, "error": msg})
+	failed, _ := res.UnreadAccounts()
+	for _, label := range failed {
+		if msg, ok := res.ErrorsByAccount[label]; ok {
+			logger.WarnCF("perception", "Portfolio snapshot: account failed", map[string]any{"account": label, "error": msg})
+		}
+		if msg, ok := res.WalletErrorsByAccount[label]; ok {
+			logger.WarnCF("perception", "Portfolio snapshot: wallet failed", map[string]any{"account": label, "error": msg})
+		}
 	}
-	for label, msg := range res.WalletErrorsByAccount {
-		names[label] = true
-		logger.WarnCF("perception", "Portfolio snapshot: wallet failed", map[string]any{"account": label, "error": msg})
-	}
-	failed := make([]string, 0, len(names))
-	for n := range names {
-		failed = append(failed, n)
-	}
-	sort.Strings(failed)
 	return failed
 }
 

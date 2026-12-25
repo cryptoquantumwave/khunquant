@@ -153,7 +153,7 @@ func TestDCANotPlaced_ASilentRunIsTold(t *testing.T) {
 				want = tc.th
 			}
 			assertText(t, name, r.got(), want...)
-			// The same candle and the next ones: once a day for one reason.
+			// The same candle and the next ones: once for one reason.
 			r.now = r.now.Add(15 * time.Minute)
 			r.check()
 			if got := r.got(); strings.Contains(got, want[0]) {

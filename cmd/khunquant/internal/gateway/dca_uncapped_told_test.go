@@ -172,6 +172,35 @@ func TestDCAUncapped_ADueRunWithoutAnOrderIsTold(t *testing.T) {
 	}
 }
 
+// A daily plan that is refused every day is told every day, also when the second run
+// is a little shorter or the clocks went forward between the two.
+func TestDCANotPlaced_ADailyPlanIsToldEveryDay(t *testing.T) {
+	for _, total := range []int{0, 2} {
+		for _, day := range []time.Duration{24*time.Hour - 5*time.Second, 23*time.Hour - 5*time.Second} {
+			r := newQuietRigOf(t, "told-daily", total)
+			r.edit(t, func(p *dca.Plan) { p.FrequencyExpr, p.Trigger = "0 10 * * *", nil })
+			r.cfg.TradingRisk.MaxDCAAmountPerOrderUSD = 1
+			for _, run := range []string{"the first day", "the second day"} {
+				r.check()
+				assertText(t, run, r.got(), "more than your USD limit")
+				r.now = r.now.Add(day)
+			}
+		}
+
+		// Every five minutes, it is told once in the same time.
+		r := newQuietRigOf(t, "told-often", total)
+		r.edit(t, func(p *dca.Plan) { p.FrequencyExpr, p.Trigger = "*/5 * * * *", nil })
+		r.cfg.TradingRisk.MaxDCAAmountPerOrderUSD = 1
+		for range 21 * 12 {
+			r.check()
+			r.now = r.now.Add(5 * time.Minute)
+		}
+		if len(r.sink.texts) != 1 {
+			t.Errorf("total cap %d: %d notices in 21 hours", total, len(r.sink.texts))
+		}
+	}
+}
+
 func TestDCAUncapped_SilentWhenThereWasNothingToDo(t *testing.T) {
 	for name, set := range map[string]func(*testing.T, *quietRig){
 		"the condition is not met": func(t *testing.T, r *quietRig) {

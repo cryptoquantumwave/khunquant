@@ -21,7 +21,8 @@ import (
 
 const (
 	// dcaSilenceRepeat is how long one reason is not told again for one plan.
-	dcaSilenceRepeat = 24 * time.Hour
+	// Under a day, so that a daily plan is told each day after a shorter run or a 23-hour day.
+	dcaSilenceRepeat = 22 * time.Hour
 	// A condition that cannot be read is told after this long and this many checks in
 	// a row. A schedule checks each candle twice, so by the third a whole candle went
 	// unjudged and the next is failing too; an exchange's short outage is over by
@@ -101,7 +102,7 @@ func (s *dcaSilence) checked(planID int64) {
 }
 
 // tellNoOrder sends one notice about a plan that is on, unless the reason was told
-// in the last day or an order may exist that the owner has not been told about.
+// within dcaSilenceRepeat or an order may exist that the owner has not been told about.
 func (d dcaGateDeps) tellNoOrder(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64,
 	class string, text func(thai, paper bool, p *dca.Plan) string,
 ) {

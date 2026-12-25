@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/heartbeat"
 	"github.com/cryptoquantumwave/khunquant/pkg/identity"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
@@ -373,6 +374,12 @@ type proactiveConfiguredView struct {
 type agenticView struct {
 	Mode     string               `json:"mode"` // full | low | custom, the one in effect
 	Features []agenticFeatureView `json:"features"`
+	// Heartbeat is what the background check does without the agent: nothing unless Sweep, and
+	// never what the owner wrote in HEARTBEAT.md (OwnTasks; what they wrote is not sent).
+	Heartbeat struct {
+		Sweep    bool `json:"sweep"`
+		OwnTasks bool `json:"own_tasks"`
+	} `json:"heartbeat"`
 }
 
 type agenticFeatureView struct {
@@ -407,10 +414,15 @@ func buildAgenticView(cfg *config.Config) agenticView {
 			Feature: string(k.Kind), Wired: k.Wired,
 			Custom: string(custom.WhoWrites(k.Kind)), Writer: string(cfg.WhoWrites(k.Kind)),
 		}
-		if f.Now = f.Writer; why != "" && f.Writer == string(wording.ByAgent) {
+		// The background check is a turn of its own: it needs neither an owner nor a budget.
+		if f.Now = f.Writer; why != "" && f.Writer == string(wording.ByAgent) && k.Kind != wording.BackgroundCheck {
 			f.Now, f.Why = string(wording.ByTemplate), string(why)
 		}
 		out.Features = append(out.Features, f)
+	}
+	out.Heartbeat.Sweep = cfg.Proactive.Effective().HeartbeatMode == config.HeartbeatModeSweep
+	if data, err := os.ReadFile(filepath.Join(cfg.WorkspacePath(), "HEARTBEAT.md")); err == nil {
+		out.Heartbeat.OwnTasks = heartbeat.HasOwnTasks(string(data))
 	}
 	return out
 }

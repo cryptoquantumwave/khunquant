@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import type {
   AgenticFeature,
   AgenticMode,
+  AgenticSettings,
   ProactiveStatus,
   Writer,
 } from "@/api/proactive"
@@ -41,6 +42,24 @@ function FeatureNow({ saved, count }: { saved: AgenticFeature; count?: WriterCou
               template: fromTemplate,
               reasons: reasons.map(([r, n]) => `${reason(r)} ${n}`).join(", "),
             })}
+        </span>
+      )}
+    </>
+  )
+}
+
+// CheckWithoutModel says what the background check does while the template writes it, so that
+// nobody finds out from a heartbeat that is missing.
+function CheckWithoutModel({ sweep, own_tasks }: AgenticSettings["heartbeat"]) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <span className="text-muted-foreground block text-xs">
+        {t(`pages.agent.proactive.agentic.check_${sweep ? "by_code" : "not_run"}`)}
+      </span>
+      {own_tasks && (
+        <span className="block text-xs text-amber-600 dark:text-amber-400">
+          {t("pages.agent.proactive.agentic.check_own_tasks")}
         </span>
       )}
     </>
@@ -113,6 +132,9 @@ export function AgenticField({
                       saved={f}
                       count={metrics.data?.writers_today?.[f.feature]}
                     />
+                  )}
+                  {f.feature === "background_check" && writer === "template" && (
+                    <CheckWithoutModel {...status.agentic.heartbeat} />
                   )}
                 </div>
                 <div

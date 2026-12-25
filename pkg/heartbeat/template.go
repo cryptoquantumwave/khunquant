@@ -166,3 +166,13 @@ var (
 	warnLog = func(msg string, fields map[string]any) { logger.WarnCF("heartbeat", msg, fields) }
 	infoLog = func(msg string, fields map[string]any) { logger.InfoCF("heartbeat", msg, fields) }
 )
+
+// HasOwnTasks reports whether content asks for something that no shipped HEARTBEAT.md does: a
+// task the owner added, or a text they changed. Only a model can carry that out.
+func HasOwnTasks(content string) bool {
+	if IsV2Template(content) {
+		return SweepContent(content) != ""
+	}
+	_, outcome := UpgradeToV2(content)
+	return outcome == TasksKept || outcome == TasksWholeFile
+}

@@ -27,6 +27,10 @@
 //     or interrupted turn leaves it, so the next sweep sees the same changes; after
 //     several failures over the same range the sweep moves past it and says which.
 //
+// Step 4 is code's when the owner has the background check written by the template
+// (Config.ByCode): summary.go writes one message at most about what clears a bar, and no model
+// is called. HEARTBEAT.md is not read for it: nobody could carry out what it says.
+//
 // The package decides nothing about delivery and runs no tool: the model turn and
 // the hand-over to attention are functions the gateway gives it.
 //

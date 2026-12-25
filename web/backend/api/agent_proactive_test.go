@@ -19,6 +19,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/agent"
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/heartbeat"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
@@ -516,7 +517,7 @@ func TestProactiveModesPut_Agentic(t *testing.T) {
 		for _, x := range st.Agentic.Features {
 			f[x.Feature] = x
 		}
-		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || !f["digest"].Wired || !f["dca"].Wired || !f["delta_neutral"].Wired || !f["system"].Wired || f["background_check"].Wired {
+		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || !f["digest"].Wired || !f["dca"].Wired || !f["delta_neutral"].Wired || !f["system"].Wired || !f["background_check"].Wired {
 			t.Fatalf("features %+v", f)
 		}
 		return st.Agentic.Mode, f
@@ -576,6 +577,50 @@ func TestProactiveModesPut_Agentic(t *testing.T) {
 	if mode != "custom" || got.Agentic.Custom["from_a_later_version"] != "agent" || !reflect.DeepEqual(got.Proactive, want.Proactive) {
 		t.Errorf("mode %s, saved %+v\n%+v", mode, got.Agentic, got.Proactive)
 	}
+}
+
+// The page is told what the background check does without a model, and that the owner has tasks
+// of their own which it would not carry out. It is not told what they are.
+func TestProactiveStatus_BackgroundCheckWithoutAModel(t *testing.T) {
+	e := newProactiveEnv(t)
+	want := func(sweep, own bool) {
+		t.Helper()
+		rec := e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK)
+		var st proactiveStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		if h := st.Agentic.Heartbeat; h.Sweep != sweep || h.OwnTasks != own {
+			t.Errorf("%+v, want sweep %v, own tasks %v", h, sweep, own)
+		}
+		if strings.Contains(rec.Body.String(), "MY-OWN-TASK") {
+			t.Error("the owner's list was sent")
+		}
+	}
+	want(false, false)
+	cfg := e.loadCfg(t)
+	file := filepath.Join(cfg.WorkspacePath(), "HEARTBEAT.md")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(heartbeat.TemplateV2())
+	want(false, false)
+	write("# Heartbeat tasks\n- MY-OWN-TASK\n")
+	cfg.Proactive.Enabled = true
+	cfg.Proactive.Owner = config.OwnerConfig{Channel: "telegram", ChatID: "123456789", SenderID: "telegram:123456789"}
+	cfg.Proactive.Attention.Mode = config.ProactiveModeLive
+	cfg.Proactive.Perception.Enabled = true
+	cfg.Proactive.Heartbeat.Mode = config.HeartbeatModeSweep
+	if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want(true, true)
 }
 
 // The heartbeat model tier is reported (effective, normalised, never an

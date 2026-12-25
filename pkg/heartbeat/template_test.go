@@ -298,3 +298,24 @@ func TestGoverned_IgnoresLastChannelAndNeverPublishes(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// Only what the owner wrote counts as theirs: no shipped file does, of either version.
+func TestHasOwnTasks(t *testing.T) {
+	v1 := "# Heartbeat\n## " + V1Marker + "\n" + userTasksMarker + "\n\n" + v1DefaultTask + "\n"
+	for name, tc := range map[string]struct {
+		content string
+		want    bool
+	}{
+		"v2 as shipped":  {TemplateV2(), false},
+		"v2 idle":        {idleTemplateV2(), false},
+		"v1 as shipped":  {v1, false},
+		"empty":          {"", false},
+		"own list":       {"# Heartbeat tasks\n- If SOL moved 5%, tell me.\n", true},
+		"v2 with a task": {strings.TrimRight(TemplateV2(), "\n") + "\n- Tell me when gold moves.\n", true},
+		"v1 with a task": {strings.TrimRight(v1, "\n") + "\n- Tell me when gold moves.\n", true},
+	} {
+		if got := HasOwnTasks(tc.content); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

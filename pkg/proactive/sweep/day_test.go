@@ -3,6 +3,7 @@ package sweep
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,18 +83,60 @@ func (r *dayRig) hourlyCloses(wob float64) {
 }
 
 func TestSweep_QuietDay_AtMostTwoModelCalls(t *testing.T) {
+	turn, emptyOrNoise, withChanges := &fakeTurn{}, 0, 0
+	quietDay(t, Config{Turn: turn.run}, func(res Result, changed bool) {
+		if changed {
+			withChanges++
+		}
+		if res.Outcome == ResultNoChanges || res.Outcome == ResultNoise {
+			emptyOrNoise++
+		}
+	})
+	if turn.calls() > 2 {
+		t.Fatalf("%d model calls on a quiet day, want at most 2 (a heartbeat that asks every half hour makes 48)", turn.calls())
+	}
+	if turn.calls() == 0 {
+		t.Fatal("the one real event of the day (a new holding) never reached the model")
+	}
+	if withChanges < 40 {
+		t.Fatalf("the change log was non-empty at only %d of 48 sweeps: the day is not realistic noise", withChanges)
+	}
+	if emptyOrNoise < 46 {
+		t.Fatalf("only %d of 48 sweeps skipped the model", emptyOrNoise)
+	}
+	t.Logf("quiet day: %d model calls in 48 sweeps; the log held changes at %d of them (synthetic data)", turn.calls(), withChanges)
+}
+
+// The same day with no model: one message, about the one real event.
+func TestSummary_QuietDaySpeaksOnce(t *testing.T) {
+	var told []Summary
+	turn, below := &fakeTurn{}, 0
+	quietDay(t, Config{
+		Turn: turn.run, ByCode: func() bool { return true },
+		Tell: func(_ context.Context, s Summary) string { told = append(told, s); return "" },
+	}, func(res Result, _ bool) {
+		if res.Outcome == ResultBelowBar {
+			below++
+		}
+	})
+	if len(told) != 1 || turn.calls() != 0 || !strings.Contains(told[0].Title+told[0].Detail, "a new holding appeared, 100 SOL at binance") {
+		t.Fatalf("%d messages, %d model calls: %+v", len(told), turn.calls(), told)
+	}
+	t.Logf("quiet day in Low: %d message, %d sweeps under the bar (synthetic data):\n%s\n%s", len(told), below, told[0].Title, told[0].Detail)
+}
+
+// quietDay runs the 48 sweeps of a synthetic quiet day.
+func quietDay(t *testing.T, cfg Config, each func(res Result, changed bool)) {
+	t.Helper()
 	rig := newDayRig(t)
 	ctx := context.Background()
 	if err := rig.store.EnsureMark(ctx, Mark); err != nil {
 		t.Fatal(err)
 	}
-	turn := &fakeTurn{}
-	topics := &fakeTopics{}
-	run := New(Config{
-		World: rig.store, Topics: topics, Turn: turn.run, Now: rig.clk.Now, State: &State{},
-	})
+	cfg.World, cfg.Topics, cfg.Now, cfg.State = rig.store, &fakeTopics{}, rig.clk.Now, &State{}
+	cfg.Portfolio = rig.store.View().Portfolio
+	run := New(cfg)
 
-	emptyOrNoise, withChanges := 0, 0
 	for sweep := 0; sweep < 48; sweep++ {
 		// Two portfolio snapshots and (on the hour) four closes between sweeps, all
 		// small wobbles around a quiet market.
@@ -113,28 +156,10 @@ func TestSweep_QuietDay_AtMostTwoModelCalls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !d.Empty() {
-			withChanges++
-		}
 		res := run.Run(ctx, "hb")
-		if res.Outcome == ResultNoChanges || res.Outcome == ResultNoise {
-			emptyOrNoise++
-		}
 		if res.Err != nil {
 			t.Fatalf("sweep %d: %+v", sweep, res)
 		}
+		each(res, !d.Empty())
 	}
-	if turn.calls() > 2 {
-		t.Fatalf("%d model calls on a quiet day, want at most 2 (a heartbeat that asks every half hour makes 48)", turn.calls())
-	}
-	if turn.calls() == 0 {
-		t.Fatal("the one real event of the day (a new holding) never reached the model")
-	}
-	if withChanges < 40 {
-		t.Fatalf("the change log was non-empty at only %d of 48 sweeps: the day is not realistic noise", withChanges)
-	}
-	if emptyOrNoise < 46 {
-		t.Fatalf("only %d of 48 sweeps skipped the model", emptyOrNoise)
-	}
-	t.Logf("quiet day: %d model calls in 48 sweeps; the log held changes at %d of them (synthetic data)", turn.calls(), withChanges)
 }

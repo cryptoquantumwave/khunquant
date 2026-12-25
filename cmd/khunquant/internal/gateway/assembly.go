@@ -580,12 +580,15 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 			s.HeartbeatService.SetSweepPrompt(true)
 			s.HeartbeatService.SetContextHandler(h)
 		} else {
-			s.HeartbeatService.SetContextHandler(newGovernedHandler(
-				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools))
+			s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, newGovernedHandler(
+				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools)))
 		}
 	} else {
 		s.HeartbeatService.SetBus(msgBus)
-		s.HeartbeatService.SetHandler(heartbeatHandler(al))
+		legacy := heartbeatHandler(al)
+		s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, func(_ context.Context, prompt, channel, chatID string) *tools.ToolResult {
+			return legacy(prompt, channel, chatID)
+		}))
 		observeHeartbeatSends(al, s.HeartbeatService)
 	}
 	if err := s.HeartbeatService.Start(); err != nil {
@@ -620,6 +623,20 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	}
 
 	return s, nil
+}
+
+// unlessByCode is h while the background check is the agent's. A heartbeat that is not a sweep is
+// a model's scan of the portfolio and nothing else: it has no list of changes that code could tell
+// instead, so where the owner has the check written by the template it does not run.
+func unlessByCode(desk *wording.Desk, h heartbeat.ContextHandler) heartbeat.ContextHandler {
+	return func(ctx context.Context, prompt, channel, chatID string) *tools.ToolResult {
+		if !desk.AgentWrites(wording.BackgroundCheck) {
+			const why = "not run: the background check is set to the template, and only a heartbeat in sweep mode can do it without a model"
+			logger.InfoCF("heartbeat", "Heartbeat "+why, nil)
+			return tools.SilentResult(why)
+		}
+		return h(ctx, prompt, channel, chatID)
+	}
 }
 
 // heartbeatHandler runs a heartbeat prompt through the agent loop.

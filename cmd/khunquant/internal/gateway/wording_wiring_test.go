@@ -70,6 +70,9 @@ func TestWhoWritesWhat(t *testing.T) {
 			if spec.Choice != wording.Switchable {
 				continue
 			}
+			if !spec.Wired {
+				t.Errorf("%s does not follow the setting yet", spec.Kind)
+			}
 			byAgent := mode == config.AgenticFull || mode == config.AgenticCustom && custom[string(spec.Kind)] == ""
 			for state, st := range states {
 				check := func(path, text, template string, r *wordingRig, sent int) { // sent: what the outbox delivered

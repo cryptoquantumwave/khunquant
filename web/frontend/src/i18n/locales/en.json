@@ -626,7 +626,7 @@
           "feature_market": "Market and portfolio: moves, drawdown, drift, goals",
           "feature_news": "News about what you hold",
           "feature_connection": "Accounts and data that can't be read",
-          "now_cognition_off": "Sent from the template now, because cognition is off. Turn it on under Sub-systems.",
+          "now_cognition_off": "Sent from the template now, because cognition is off. Turn it on under Sub-systems. Only a warning that needs explaining may still call the model.",
           "now_no_owner": "Sent from the template now, because no owner chat is set up or proactive is off.",
           "now_budget": "The last one came from the template, because the budget was used up.",
           "today": "Today: {{agent}} in the agent's words",
@@ -643,7 +643,7 @@
           "reason_unsuitable": "outside text only",
           "budget_skips": "Budget used up: {{notices}} times today the agent's words were given up for a message, and {{heartbeats}} heartbeats were skipped. Raise the limits under Cognition in Sub-systems, or run the heartbeat less often.",
           "always": "Always written by the agent: answers in the chat, trade requests, and scheduled tasks you gave it. Always written by code: protective alerts, order previews, approval cards, receipts, the daily digest and results of commands.",
-          "fallback": "No message waits on the model for more than 20 seconds. When the agent's words are late, over budget or don't match the facts, the template is sent."
+          "fallback": "A message waits at most 20 seconds for the agent's words, or 90 when a warning is explained. When the agent's words are late, over budget or don't match the facts, the template is sent."
         },
         "modes": {
           "title": "Modes",

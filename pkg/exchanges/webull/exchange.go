@@ -42,6 +42,8 @@ func (e *WebullExchange) GetWalletBalances(ctx context.Context, walletType strin
 			Balance:    exchanges.Balance{Asset: b.Asset, Free: b.Free, Locked: b.Locked},
 			WalletType: b.WalletType,
 			Extra:      b.Extra,
+
+			LastPriceValue: b.LastPriceValue,
 		}
 	}
 	return out, nil

@@ -143,6 +143,7 @@ func (t *ExchangeBalanceTool) Execute(ctx context.Context, args map[string]any) 
 	}
 
 	result := formatWalletBalances(exchangeName, accountName, walletType, balances)
+	result += noMarketValueNote(positionCurrency(ex), balances)
 
 	// Append wallet failure warnings if any
 	if len(failures) > 0 {
@@ -150,6 +151,30 @@ func (t *ExchangeBalanceTool) Execute(ctx context.Context, args map[string]any) 
 	}
 
 	return UserResult(result)
+}
+
+// noMarketValueNote names the holdings whose broker gives no market value, which the table
+// shows as the broker sent it (usually 0), and what is known of their value. Brokers that
+// never give one are left alone.
+func noMarketValueNote(currency string, balances []exchanges.WalletBalance) string {
+	var sb strings.Builder
+	for _, b := range balances {
+		if _, given := b.Extra["market_value"]; !given || b.WalletType == "cash" || b.Free+b.Locked == 0 {
+			continue
+		}
+		if _, ok := b.MarketValue(); ok {
+			continue
+		}
+		if v, ok := b.PositionValue(); ok {
+			fmt.Fprintf(&sb, "- %s: %.2f %s at the last price in the broker's position data, not a live quote\n", b.Asset, v, currency)
+		} else {
+			fmt.Fprintf(&sb, "- %s: value unknown\n", b.Asset)
+		}
+	}
+	if sb.Len() == 0 {
+		return ""
+	}
+	return "\nThe broker gives no market value for these holdings; a market value of 0 above means unknown:\n" + sb.String()
 }
 
 // fallbackGetBalances handles exchanges that only implement the basic Exchange interface.

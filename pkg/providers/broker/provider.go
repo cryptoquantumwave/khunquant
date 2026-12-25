@@ -230,6 +230,12 @@ type WalletBalance struct {
 	Balance
 	WalletType string
 	Extra      map[string]string
+
+	// LastPriceValue is what the holding is worth at the last price in the broker's
+	// own position data, in the broker's currency. It is set only when the position
+	// has no market value; 0 means unknown. That price is not a quote and carries no
+	// time: use it to show what is held, never to place an order or check a cap.
+	LastPriceValue float64
 }
 
 // --- Options (Market Data + Trading) ---

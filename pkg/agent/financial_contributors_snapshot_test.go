@@ -227,3 +227,23 @@ func TestFormatSnapshotAge(t *testing.T) {
 		}
 	}
 }
+
+// A price from the broker's position data may be old: the row says it is not a quote.
+func TestPortfolioContributor_PriceFromThePositionIsNamed(t *testing.T) {
+	s := newPortfolioStore(t)
+	saveAutoRow(t, s, snapNow.Add(-time.Minute), snapshot.AutoNote,
+		snapshot.Position{
+			Source: "webull", Account: "main", Asset: "NVII", Quantity: 8, Quote: "USD", Value: 100,
+			Meta: map[string]string{snapshot.MetaPriceSource: snapshot.PriceSourceLastPrice},
+		},
+		snapshot.Position{Source: "binance", Asset: "SOL", Quantity: 3, Quote: "USDT", Value: 90},
+	)
+	got := sectionAt(t, s)
+	for _, want := range []string{
+		"- main NVII: 8 (100.00 USDT, from the broker's position data, not a live quote)", "- SOL: 3 (90.00 USDT)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("section lacks %q:\n%s", want, got)
+		}
+	}
+}

@@ -191,8 +191,12 @@ func (p *portfolioContributor) Section(ctx context.Context) (string, error) {
 		if pos.Account != "" {
 			accountPart = sanitizeInline(pos.Account, maxPortfolioAccountRunes) + " "
 		}
-		fmt.Fprintf(&sb, "- %s%s: %.6g (%.2f %s)\n",
-			accountPart, sanitizeInline(pos.Asset, maxPortfolioAssetRunes), pos.Quantity, pos.Value, quote)
+		source := ""
+		if pos.Meta[snapshot.MetaPriceSource] != "" {
+			source = ", from the broker's position data, not a live quote"
+		}
+		fmt.Fprintf(&sb, "- %s%s: %.6g (%.2f %s%s)\n",
+			accountPart, sanitizeInline(pos.Asset, maxPortfolioAssetRunes), pos.Quantity, pos.Value, quote, source)
 	}
 
 	return strings.TrimRight(sb.String(), "\n"), nil

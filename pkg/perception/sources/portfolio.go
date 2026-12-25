@@ -343,7 +343,9 @@ func (p *Portfolio) collectOnce(ctx context.Context, out perception.Emitter) err
 	defer p.pruneIfDue(ctx)
 
 	cctx, cancel := context.WithTimeout(ctx, p.timeout)
-	res, err := p.collect(cctx, p.cfg, snapshot.CollectOptions{Quote: "USDT", Label: snapshot.LabelAuto})
+	res, err := p.collect(cctx, p.cfg, snapshot.CollectOptions{
+		Quote: "USDT", Label: snapshot.LabelAuto, LastPriceFallback: true,
+	})
 	cancel()
 	if ctx.Err() != nil {
 		return nil // stopping: whatever came back may be cut short, and is not reported

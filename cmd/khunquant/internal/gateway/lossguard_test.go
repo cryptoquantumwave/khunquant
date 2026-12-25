@@ -232,3 +232,17 @@ func TestApplyLossDayLocation(t *testing.T) {
 		t.Errorf("empty zone: location = %q, want UTC", got)
 	}
 }
+
+// The guard takes an account it cannot value as unknown and refuses orders. A broker's last
+// price, which may be old, must not turn that into a known equity.
+func TestSampler_DoesNotAskForTheBrokersLastPrice(t *testing.T) {
+	var got []snapshot.CollectOptions
+	s := newTestSampler(newTestTracker(), func(_ context.Context, _ *config.Config, o snapshot.CollectOptions) (*snapshot.CollectResult, error) {
+		got = append(got, o)
+		return &snapshot.CollectResult{}, nil
+	})
+	s.sampleOnce(context.Background())
+	if len(got) != 1 || got[0] != (snapshot.CollectOptions{Quote: "USDT"}) {
+		t.Errorf("options = %+v, want only the quote", got)
+	}
+}

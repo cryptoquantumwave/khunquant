@@ -139,3 +139,20 @@ func TestPortfolioSource_UnpricedAccountIsNotReportedAsFailed(t *testing.T) {
 		t.Errorf("snapshot = %+v, want bitkub's cash in it and DUST unpriced", p)
 	}
 }
+
+func TestPortfolioSource_AsksForTheBrokersLastPrice(t *testing.T) {
+	var got snapshot.CollectOptions
+	src := sources.NewPortfolio(sources.PortfolioOptions{
+		Cfg: &config.Config{}, Store: &fakeStore{}, Clock: perceptiontest.NewClock(epoch),
+		Collect: func(_ context.Context, _ *config.Config, o snapshot.CollectOptions) (*snapshot.CollectResult, error) {
+			got = o
+			return completeResult(), nil
+		},
+	})
+	if err := src.Reconcile(context.Background(), &collector{}); err != nil {
+		t.Fatal(err)
+	}
+	if !got.LastPriceFallback {
+		t.Errorf("options = %+v, want LastPriceFallback", got)
+	}
+}

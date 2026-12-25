@@ -139,6 +139,9 @@ func (t *QuerySnapshotsTool) Execute(ctx context.Context, args map[string]any) *
 				sb.WriteString(fmt.Sprintf("%-12s  %-10s  %-12s  %16s  %14s  %-6s  %14.2f\n",
 					p.Source, p.Account, p.Asset, formatAmount(p.Quantity), formatAmount(p.Price), p.Quote, p.Value))
 			}
+			if held := full.BrokerPriced(); len(held) > 0 {
+				sb.WriteString(brokerPricedNote + strings.Join(held, ", ") + "\n")
+			}
 		}
 	}
 

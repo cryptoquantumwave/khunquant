@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +19,12 @@ type CollectOptions struct {
 	Quote   string // default "USDT"
 	Label   string
 	Note    string
+
+	// LastPriceFallback values a holding that has neither a quote nor a market value
+	// at the last price in the broker's position data (WalletBalance.LastPriceValue).
+	// The daily loss guard's sampler leaves it off: that price may be old, and an
+	// account valued with it would count as known and let orders through.
+	LastPriceFallback bool
 }
 
 // exchangeAccount pairs an exchange name with an account name for iteration.
@@ -395,9 +400,16 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 				// Fall back to the provider's own valuation (e.g. Webull
 				// positions carry market_value even when live market data is
 				// unavailable or subscription-gated).
-				if mv, err := strconv.ParseFloat(b.Extra["market_value"], 64); err == nil && mv > 0 {
-					pos.Value = mv
-					pos.Price = mv / qty
+				value, source := 0.0, ""
+				if mv, ok := b.MarketValue(); ok {
+					value, source = mv, PriceSourceMarketValue
+				} else if v, ok := b.PositionValue(); ok && opts.LastPriceFallback {
+					value, source = v, PriceSourceLastPrice
+				}
+				if source != "" {
+					pos.Value = value
+					pos.Price = value / qty
+					pos.Meta = map[string]string{MetaPriceSource: source}
 					priced = true
 				}
 			}

@@ -3,6 +3,8 @@ package exchanges
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"time"
 )
 
@@ -18,6 +20,30 @@ type WalletBalance struct {
 	Balance
 	WalletType string
 	Extra      map[string]string // additional fields (e.g. "unrealized_pnl", "borrowed")
+
+	// LastPriceValue is broker.WalletBalance.LastPriceValue.
+	LastPriceValue float64
+}
+
+// MarketValue is the broker's own valuation of the holding (Extra "market_value"). ok is
+// false when it is missing, zero, negative or not finite: the value is then unknown.
+func (b WalletBalance) MarketValue() (value float64, ok bool) {
+	v, err := strconv.ParseFloat(b.Extra["market_value"], 64)
+	return v, err == nil && v > 0 && !math.IsInf(v, 0)
+}
+
+// PositionValue is what the broker's position data says the holding is worth, in the
+// broker's currency: its market value, else LastPriceValue. It is not made from a quote. A
+// cash row has none: its "market_value" is that of the holdings in that currency.
+func (b WalletBalance) PositionValue() (value float64, ok bool) {
+	if b.WalletType == "cash" {
+		return 0, false
+	}
+	if v, ok := b.MarketValue(); ok {
+		return v, true
+	}
+	v := b.LastPriceValue
+	return v, v > 0 && !math.IsInf(v, 0)
 }
 
 // WalletFailure records a wallet type that could not be fetched during an

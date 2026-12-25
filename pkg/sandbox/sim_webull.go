@@ -337,9 +337,13 @@ func (sim *StatefulSimulator) webullPositions() *Response {
 		if h.avg > 0 {
 			pct = (h.mark - h.avg) / h.avg
 		}
+		mv := h.mark * h.qty
+		if sim.options["webull"].ZeroMarketValue {
+			mv = 0
+		}
 		out = append(out, map[string]string{"currency": "USD", "quantity": num(h.qty), "cost": num(h.avg * h.qty), "cost_price": num(h.avg),
 			"position_id": "sbx-" + h.symbol, "symbol": h.symbol, "instrument_type": "EQUITY", "last_price": num(h.mark),
-			"market_value": num(h.mark * h.qty), "unrealized_profit_loss": num((h.mark - h.avg) * h.qty),
+			"market_value": num(mv), "unrealized_profit_loss": num((h.mark - h.avg) * h.qty),
 			"unrealized_profit_loss_rate": num(pct), "day_profit_loss": "0", "day_realized_profit_loss": "0"})
 	}
 	return jsonResponse(200, out)

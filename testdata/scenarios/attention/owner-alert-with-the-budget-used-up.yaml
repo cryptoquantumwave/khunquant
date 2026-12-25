@@ -1,0 +1,64 @@
+# What the owner got on 2026-12-24: the alert they had set in chat met its condition after the
+# day's messages were used up, went to the digest and was marked done. They were never told, and
+# it did not fire again.
+#
+# Here the owner allows one message a day of the assistant's own accord. ETH rises and uses it.
+# Then BTC crosses the line of the owner's one-shot alert, and later ETH falls back. The alert
+# arrives when it fires; the notice about the fall waits for the digest. ETH is a small holding, so
+# that its moves are Notices (a Warning has a message more) and the portfolio's own alerts stay
+# quiet. A move needs a price an hour old, hence the flat start.
+version: 1
+scenario: owner-alert-with-the-budget-used-up
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+  notification_budget_per_day: 1
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+  ETH/USDT: { venue: binance, model: set, price: 3500 }
+account:
+  # The lab account holds 100000 USD more besides.
+  binance.spot: { balances: { USDT: 0, ETH: 1 } }
+setup:
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
+timeline:
+  - run_until: "+75m"
+  - market.set: { symbol: ETH/USDT, price: 3710 }
+  - run_until: "+100m"
+  - market.set: { symbol: BTC/USDT, price: 98600 }
+  - run_until: "+140m"
+  - market.set: { symbol: ETH/USDT, price: 3500 }
+  - run_until: "+180m"
+expect:
+  - id: a-notice-of-the-systems-uses-the-budget
+    message: { to: owner, severity: notice, contains: ["ETH rose 6.0%"], count: 1 }
+    within: { from: "+75m", to: "+100m" }
+  - id: the-owners-alert-still-arrives
+    message: { to: owner, contains: ["BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now."], count: 1 }
+    within: { from: "+100m", to: "+105m" }
+  - id: the-next-notice-is-over-the-budget
+    decision: { trigger: move_vs_vol, disposition: digest, reason: budget }
+    count: 1
+    within: { from: "+140m", to: "+180m" }
+  - id: and-does-not-arrive
+    message: { to: owner, contains: ["ETH fell"], count: 0 }
+    within: { from: "+0m", to: "+180m" }
+  - id: nothing-else
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+180m" }

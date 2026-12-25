@@ -314,6 +314,7 @@ func registerSharedTools(
 		}
 
 		if cfg.Tools.IsToolEnabled("web") {
+			agent.Tools.AllowWebSearch()
 			searchTool, err := tools.NewWebSearchTool(tools.WebSearchToolOptions{
 				BraveAPIKeys:         config.MergeAPIKeys(cfg.Tools.Web.Brave.APIKey, cfg.Tools.Web.Brave.APIKeys),
 				BraveMaxResults:      cfg.Tools.Web.Brave.MaxResults,
@@ -2121,6 +2122,8 @@ func (al *AgentLoop) runLLMIteration(
 			}
 		}
 
+		tools.SetNativeSearch(tools.WithToolContext(ctx, opts.Channel, opts.ChatID), agent.Tools, llmOpts)
+
 		// The model that answered: the candidate the fallback chain settled on,
 		// else the active one.
 		calledModel := activeModel
@@ -2327,6 +2330,9 @@ func (al *AgentLoop) runLLMIteration(
 			opts.Report.add(response.Usage, calledModel)
 		}
 		addTurnUsage(ctx, response.Usage)
+		tools.NoteNativeSearch(ctx, "agent", response, map[string]any{
+			"agent_id": agent.ID, "model": calledModel, "iteration": iteration,
+		})
 
 		// Save finishReason to turnState for SubTurn truncation detection
 		if ts := turnStateFromContext(ctx); ts != nil {

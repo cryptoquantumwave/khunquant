@@ -142,20 +142,10 @@ func TestBuildCodexParams_StoreIsFalse(t *testing.T) {
 	}
 }
 
-func TestBuildCodexParams_DefaultWebSearchEnabled(t *testing.T) {
+func TestBuildCodexParams_NoToolsNoWebSearch(t *testing.T) {
 	params := buildCodexParams([]Message{{Role: "user", Content: "Hi"}}, nil, "gpt-4o", map[string]any{}, true)
-	if len(params.Tools) != 1 {
-		t.Fatalf("len(Tools) = %d, want 1", len(params.Tools))
-	}
-	if params.Tools[0].OfWebSearch == nil {
-		t.Fatal("Tool should include built-in web_search")
-	}
-	if params.Tools[0].OfWebSearch.Type != responses.WebSearchToolTypeWebSearch {
-		t.Errorf(
-			"Web search tool type = %q, want %q",
-			params.Tools[0].OfWebSearch.Type,
-			responses.WebSearchToolTypeWebSearch,
-		)
+	if len(params.Tools) != 0 {
+		t.Fatalf("Tools = %+v, want none: a call without tools gets no web search", params.Tools)
 	}
 }
 
@@ -315,7 +305,7 @@ func TestCodexProvider_ChatRoundTrip(t *testing.T) {
 		}
 		toolsAny, ok := reqBody["tools"].([]any)
 		if !ok || len(toolsAny) != 1 {
-			http.Error(w, "missing default web search tool", http.StatusBadRequest)
+			http.Error(w, "missing web search tool", http.StatusBadRequest)
 			return
 		}
 		toolObj, ok := toolsAny[0].(map[string]any)
@@ -355,7 +345,7 @@ func TestCodexProvider_ChatRoundTrip(t *testing.T) {
 	provider.client = createOpenAITestClient(server.URL, "test-token", "acc-123")
 
 	messages := []Message{{Role: "user", Content: "Hello"}}
-	resp, err := provider.Chat(t.Context(), messages, nil, "gpt-4o", map[string]any{"max_tokens": 1024})
+	resp, err := provider.Chat(t.Context(), messages, []ToolDefinition{fnDef("web_search")}, "gpt-4o", map[string]any{"max_tokens": 1024})
 	if err != nil {
 		t.Fatalf("Chat() error: %v", err)
 	}
@@ -874,9 +864,8 @@ func TestCodexMessageContent_Empty(t *testing.T) {
 	}
 }
 
-// A one-shot completion that asks for no native tools reaches the Codex backend with
-// no tools at all, the provider's built-in web search included; the same provider
-// asked as a normal chat still sends it.
+// A one-shot completion reaches the Codex backend with no tools at all, the provider's
+// built-in web search included, whether or not it asks for that.
 func TestCodexProvider_NoNativeToolsOption(t *testing.T) {
 	var sawTools []bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -911,7 +900,7 @@ func TestCodexProvider_NoNativeToolsOption(t *testing.T) {
 	if _, _, err := Complete(t.Context(), provider, "gpt-4o", "hi", CompleteOptions{MaxTokens: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if len(sawTools) != 2 || sawTools[0] || !sawTools[1] {
-		t.Errorf("tools present per request = %v, want [false true]", sawTools)
+	if len(sawTools) != 2 || sawTools[0] || sawTools[1] {
+		t.Errorf("tools present per request = %v, want [false false]", sawTools)
 	}
 }

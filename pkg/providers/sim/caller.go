@@ -11,14 +11,15 @@ import (
 // pkg/agent have tests that pin each against the code that sets it.
 const (
 	OptionCacheKey      = "prompt_cache_key" // agent turns send the agent id, the seahorse summarizer "seahorse"
-	OptionNoNativeTools = "no_native_tools"  // providers.OptionNoNativeTools, set by CompleteLight (the news parser)
+	OptionNoNativeTools = "no_native_tools"  // providers.OptionNoNativeTools, set by CompleteLight (the news parser) and by some agent turns
 	CacheKeySeahorse    = "seahorse"
 )
 
 // classify says what kind of call this is. A providers.Complete call has no tools and
 // is told apart by its options: the seahorse summarizer by its cache key, the news
 // parser (CompleteLight) by no_native_tools, any other tool-less call without a cache
-// key as a plain completion. Everything else is an agent turn, which the gateway's
+// key as a plain completion. An agent turn can carry no_native_tools too; it has tools or
+// a cache key. Everything else is an agent turn, which the gateway's
 // TurnInfo describes from the turn's context.
 func (e *Engine) classify(ctx context.Context, tools []protocoltypes.ToolDefinition, options map[string]any) CallInfo {
 	key, _ := options[OptionCacheKey].(string)
@@ -28,7 +29,7 @@ func (e *Engine) classify(ctx context.Context, tools []protocoltypes.ToolDefinit
 	switch {
 	case key == CacheKeySeahorse:
 		ci = CallInfo{Turn: turnComplete, Caller: callerSeahorse}
-	case noNative:
+	case noNative && len(tools) == 0 && key == "":
 		ci = CallInfo{Turn: turnComplete, Caller: callerNews}
 	case len(tools) == 0 && key == "":
 		ci = CallInfo{Turn: turnComplete, Caller: callerComplete}

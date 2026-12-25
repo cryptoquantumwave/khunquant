@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"runtime/debug"
 	"sync"
 
@@ -60,10 +61,11 @@ func RunToolLoop(
 		}
 
 		// 2. Set default LLM options
-		llmOpts := config.LLMOptions
+		llmOpts := maps.Clone(config.LLMOptions)
 		if llmOpts == nil {
 			llmOpts = map[string]any{}
 		}
+		SetNativeSearch(ctx, config.Tools, llmOpts)
 		// 3. Call LLM
 		response, err := config.Provider.Chat(ctx, messages, providerToolDefs, config.Model, llmOpts)
 		if err != nil {
@@ -74,6 +76,7 @@ func RunToolLoop(
 				})
 			return nil, fmt.Errorf("LLM call failed: %w", err)
 		}
+		NoteNativeSearch(ctx, "toolloop", response, map[string]any{"model": config.Model, "iteration": iteration})
 
 		// 4. If no tool calls, we're done
 		if len(response.ToolCalls) == 0 {

@@ -18,13 +18,16 @@ type CompleteOptions struct {
 	CacheKey string
 	// System, when non-empty, is sent as a leading system message.
 	System string
-	// NoNativeTools asks the provider not to add tools of its own (a provider-side web
-	// search). With no tools passed, a reply is then pure text. A caller that reads
-	// text somebody else wrote sets it; a provider without native tools ignores it.
+	// NoNativeTools asks the provider not to use tools of its own (a provider-side web
+	// search). A provider adds none to a call without tools anyway (WantsNativeSearch);
+	// a caller that reads text somebody else wrote says it as well. A provider without
+	// native tools ignores it.
 	NoNativeTools bool
 }
 
-// OptionNoNativeTools is the Chat option CompleteOptions.NoNativeTools sets.
+// OptionNoNativeTools is the Chat option CompleteOptions.NoNativeTools sets. The tool
+// loops set it too, for a turn whose egress rule closes the provider's own web search
+// (tools.SetNativeSearch); web_search is then sent as the agent's own function.
 const OptionNoNativeTools = "no_native_tools"
 
 // Complete is the plain "prompt in, text out" LLM call: one user message (plus

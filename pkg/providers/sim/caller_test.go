@@ -34,6 +34,11 @@ func TestClassifyCallers(t *testing.T) {
 		{"nil options", nil, nil, CallInfo{Turn: "complete", Caller: "complete", Tools: []string{}}},
 		{"agent turn", []protocoltypes.ToolDefinition{tool("a"), tool("b")}, map[string]any{"prompt_cache_key": "main"},
 			CallInfo{Turn: "proactive", Origin: "proactive", TurnID: "t9", Sender: "s", Tools: []string{"a", "b"}}},
+		{"agent turn without the model's own search", []protocoltypes.ToolDefinition{tool("a")},
+			map[string]any{"prompt_cache_key": "main", "no_native_tools": true},
+			CallInfo{Turn: "proactive", Origin: "proactive", TurnID: "t9", Sender: "s", Tools: []string{"a"}}},
+		{"sub-agent turn without the model's own search", []protocoltypes.ToolDefinition{tool("a")}, map[string]any{"no_native_tools": true},
+			CallInfo{Turn: "proactive", Origin: "proactive", TurnID: "t9", Sender: "s", Tools: []string{"a"}}},
 		{"agent turn without tools", nil, map[string]any{"prompt_cache_key": "main"},
 			CallInfo{Turn: "proactive", Origin: "proactive", TurnID: "t9", Sender: "s", Tools: []string{}}},
 	} {

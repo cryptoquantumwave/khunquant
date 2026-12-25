@@ -112,6 +112,31 @@ func (t *Taint) ClaimEgress() bool {
 	return true
 }
 
+// ReadOutside records that outside text has reached the model without a tool call: the
+// provider's own web search ran inside the model call. The floor drops, and no egress is
+// granted from here on, the calls of the response that searched included, because the
+// model may have written them after it read the results.
+func (t *Taint) ReadOutside() {
+	if t == nil {
+		return
+	}
+	t.Lower(TrustUntrusted)
+	t.mu.Lock()
+	t.seenOutside, t.baseSeen = true, true
+	t.mu.Unlock()
+}
+
+// SeenOutside reports whether some call of the turn has read outside text. A nil taint
+// has: it lost its ledger.
+func (t *Taint) SeenOutside() bool {
+	if t == nil {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.seenOutside
+}
+
 type taintKey struct{}
 
 // WithTaint returns a context carrying t. A turn has one taint; sub-turns started

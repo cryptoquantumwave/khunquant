@@ -1,0 +1,67 @@
+# A daily DCA buy: the system sends the receipt, and the model's own words are not sent. The
+# receipt is also in the session of that chat, which is what the model reads when the owner
+# then asks about the run. A rule of the scripted model cannot match earlier messages, so the
+# model reads the session's file, which holds the owner's question too.
+# dm_scope is main because the simulated chat names a direct chat by its chat id and a real
+# channel by the person's id: with a scope per person the owner's question and what the
+# system sent would be in two sessions here, and in one on Telegram.
+version: 1
+scenario: receipt-is-known-in-the-chat
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    session: { dm_scope: main }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+profile:
+  timezone: Asia/Bangkok
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+account:
+  binance.spot: { balances: { USDT: 10000 } }
+llm_script:
+  - id: buy
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: after-the-buy
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { text: "MODEL-WORDS" }
+  - id: the-receipt-is-in-the-session
+    match:
+      sender: "simchat:owner"
+      last_tool: read_file
+      last_tool_result_contains: ["did my DCA run", "[proactive · notice · ", "DCA plan 1: bought 0.001 BTC (BTC/USDT) at 100000"]
+    respond: { text: "RECEIPT-KNOWN" }
+  - id: it-is-not
+    match: { sender: "simchat:owner", last_tool: read_file }
+    respond: { text: "RECEIPT-UNKNOWN" }
+  - id: look
+    match: { sender: "simchat:owner", prompt_contains: ["did my DCA run"], last_tool: "" }
+    respond: { tool: read_file, args: { path: "sessions/agent_main_main.jsonl" } }
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+setup:
+  - call_tool:
+      as: owner
+      name: create_dca_plan
+      args: { plan_name: btc-daily, provider: binance, symbol: BTC/USDT, amount_per_order: 100, schedule: { cron: "0 10 * * *", timezone: Asia/Bangkok } }
+timeline:
+  - run_until: "+70m"
+  - chat: { as: owner, text: "did my DCA run?" }
+  - run_until: "+75m"
+expect:
+  - id: the-receipt-was-sent
+    message: { to: owner, contains: ["DCA plan 1: bought 0.001 BTC (BTC/USDT) at 100000"], count: 1 }
+    within: { from: "+1h", to: "+70m" }
+  - id: the-model-knows-of-it
+    message: { to: owner, contains: ["RECEIPT-KNOWN"], count: 1 }
+    within: { from: "+70m", to: "+75m" }
+  - id: nothing-else-is-sent
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+75m" }

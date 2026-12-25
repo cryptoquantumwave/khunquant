@@ -1,8 +1,6 @@
 package attention
 
 import (
-	"errors"
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -145,7 +143,7 @@ func checkFigures(note, facts string, n int) error {
 	note, facts = asciiDigits(note), asciiDigits(facts)
 	for _, r := range note {
 		if unicode.IsNumber(r) && (r < '0' || r > '9') {
-			return fmt.Errorf("note writes a number with %q, which cannot be checked", r)
+			return refuse(RuleWords, "note writes a number with %q, which cannot be checked", r)
 		}
 	}
 	have := figures(facts)
@@ -154,11 +152,11 @@ func checkFigures(note, facts string, n int) error {
 			continue
 		}
 		if !slices.ContainsFunc(have, f.from) {
-			return fmt.Errorf("note holds a number that is not in the facts (%s)", f.text)
+			return refuse(RuleFigure, "note holds a number that is not in the facts (%s)", f.text)
 		}
 	}
 	if w := reNumberWords.FindString(reFigure.ReplaceAllString(note, " ")); w != "" {
-		return fmt.Errorf("note writes a number in words (%s)", w)
+		return refuse(RuleWords, "note writes a number in words (%s)", w)
 	}
 	return nil
 }
@@ -232,7 +230,7 @@ func checkNames(note, facts string) error {
 	upper, lower := strings.ToUpper(facts), strings.ToLower(facts)
 	for _, p := range rePair.FindAllString(note, -1) {
 		if !strings.Contains(upper, p) {
-			return fmt.Errorf("note names %s, which is not in the facts", p)
+			return refuse(RuleName, "note names %s, which is not in the facts", p)
 		}
 	}
 	known := map[string]bool{}
@@ -241,12 +239,12 @@ func checkNames(note, facts string) error {
 	}
 	for _, t := range reTicker.FindAllString(note, -1) {
 		if !known[t] && !plainCapitals[t] {
-			return fmt.Errorf("note names %s, which is not in the facts", t)
+			return refuse(RuleName, "note names %s, which is not in the facts", t)
 		}
 	}
 	for _, n := range knownNames {
 		if w := n.re.FindString(note); w != "" && !slices.ContainsFunc(n.have, func(s string) bool { return strings.Contains(lower, s) }) {
-			return fmt.Errorf("note names %s, which is not in the facts", w)
+			return refuse(RuleName, "note names %s, which is not in the facts", w)
 		}
 	}
 	return nil
@@ -274,7 +272,7 @@ func checkDirection(note string, items []Item) error {
 	}
 	up, down := reUp.MatchString(note), reDown.MatchString(note)
 	if dir > 0 && down && !up || dir < 0 && up && !down {
-		return errors.New("note says the opposite of the direction in the facts")
+		return refuse(RuleDirection, "note says the opposite of the direction in the facts")
 	}
 	return nil
 }
@@ -282,7 +280,10 @@ func checkDirection(note string, items []Item) error {
 // reJustNow is a claim that a value went over its line a moment ago. "Just above" is where
 // it stands, and "เพิ่งตั้ง" is about the alert, so the word needs a verb of moving.
 var reJustNow = regexp.MustCompile(`(?i)\b(?:just|newly|freshly)(?:\s+now)?\s+(?:crossed|broke|broken|moved|gone|went|passed|pushed|climbed|risen|rose|jumped|hit|reached|touched|fell|fallen|dropped|slipped|slid|dipped|sank|come|came)\b|` +
-	`เพิ่ง(?:จะ|ได้)?\s*(?:ขึ้น|ทะลุ|ข้าม|พุ่ง|แตะ|ผ่าน|เกิน|ลง|หลุด|ร่วง|ตก|ต่ำ|เหนือ)|เมื่อกี้|เมื่อสักครู่`)
+	`เพิ่ง(?:จะ|ได้)?\s*(?:ขึ้น|ตัด|ทะลุ|ข้าม|พุ่ง|แตะ|ผ่าน|เกิน|ลง|หลุด|ร่วง|ตก|ต่ำ|เหนือ)|เมื่อกี้|เมื่อสักครู่`)
+
+// reNotJustNow is the same said not to be so.
+var reNotJustNow = regexp.MustCompile(`(?i)\b(?:not|n['\x{2019}]t|has not|did not)\s+just\b|(?:ไม่ได้|ไม่ใช่)\s*เพิ่ง`)
 
 // checkAlready refuses a note that says it has just happened when the condition of every
 // item held before anybody looked (proactive.EvidenceAlready). Next to an item that did just
@@ -293,8 +294,8 @@ func checkAlready(note string, items []Item) error {
 			return nil
 		}
 	}
-	if w := reJustNow.FindString(note); w != "" {
-		return fmt.Errorf("note says it just happened (%s), and it was so already", w)
+	if w := reJustNow.FindString(reNotJustNow.ReplaceAllString(note, " ")); w != "" {
+		return refuse(RuleAlready, "note says it just happened (%s), and it was so already", w)
 	}
 	return nil
 }

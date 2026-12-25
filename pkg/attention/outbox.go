@@ -540,7 +540,7 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing)
 				// facts do not, never reaches the owner, whatever the composer was: the
 				// message goes out as the code wrote it.
 				logger.WarnCF("attention", "composer note refused; delivering the template message",
-					map[string]any{"intervention_id": m.InterventionID, "reason": err.Error()})
+					map[string]any{"intervention_id": m.InterventionID, "rule": string(BrokenRule(err))})
 				composed, note = m, ""
 			}
 			if note != "" {

@@ -31,7 +31,7 @@ const (
 		"candidates or the owner's profile show it, why it matters to them. Right under your words the system " +
 		"puts a line of facts for each candidate, so with several do not go through them one by one: say what " +
 		"matters. The figures you may use are those in the title and facts of the candidates, written in " +
-		"digits and rounded if you like. Use no other figure, work none out, and name no asset, pair or " +
+		"digits and rounded if you like. Use no other figure, work none out, not even a difference, and name no asset, pair or " +
 		"exchange the candidates do not name. What a candidate calls already so did not just happen. One plain paragraph: no heading, list, link, bracket or label, " +
 		"and do not ask the owner to approve, confirm or answer anything."
 
@@ -46,6 +46,9 @@ const (
 		"use. The owner's profile is already in your context; you do not need get_profile for the language or tone."
 	voiceInEnglish = " Write it in English, in a calm, plain, personal tone. The owner's profile is already in " +
 		"your context; you do not need get_profile for the language or tone."
+
+	// againPrompt is added for the second try, with the phrase of the rule the first broke.
+	againPrompt = " You have written this message once and it was not sent: %s. Write it again without that."
 
 	// Titles that stand for a candidate's own when its text may not be given to a model.
 	withheldOutside = "(something from an outside source; its text is shown to the owner and not to you)"
@@ -155,7 +158,8 @@ type ComposerStats struct {
 	Composed uint64 // the message went out in the model's words
 	Silent   uint64 // the model had nothing to add: the template went out as it was
 	Failed   uint64 // the turn failed: the template went out as it was
-	Refused  uint64 // the model's words failed validation: the template went out as it was
+	Refused  uint64 // the model's words failed validation twice: the template went out as it was
+	Retried  uint64 // the model was asked a second time, because its words failed validation
 	Skipped  uint64 // no turn was run: no budget, cognition off, or nothing it may be told
 	// Protective counts groups with a protective Critical, handed over without a turn.
 	Protective uint64
@@ -172,6 +176,9 @@ type ComposerStats struct {
 // label, and so it must not be able to pass for system or product text or for an approval
 // card, nor say what the facts do not. It is validated by attention.CheckVoice and refused,
 // not repaired, when it fails; the outbox checks it again before it lays the message out.
+// A refused text gets one more turn, in the same time limit and out of the same budget: a turn
+// for the words alone (Voice), whatever the first one was, that is told by a fixed phrase
+// which rule was broken and never sees the refused text.
 //
 // Every way the turn can fail leaves the template message to be delivered, so
 // nothing is lost: an error, a timeout, a cancelled context, a turn the budget skipped, a
@@ -196,7 +203,7 @@ type Composer struct {
 	run TurnRunner
 	sem chan struct{}
 
-	composed, silent, failed, refused, skipped, protective atomic.Uint64
+	composed, silent, failed, refused, retried, skipped, protective atomic.Uint64
 }
 
 var _ attention.Composer = (*Composer)(nil)
@@ -208,7 +215,7 @@ func NewComposer(run TurnRunner) *Composer {
 
 // Stats returns the counters.
 func (c *Composer) Stats() ComposerStats {
-	return ComposerStats{Composed: c.composed.Load(), Silent: c.silent.Load(), Failed: c.failed.Load(), Refused: c.refused.Load(), Skipped: c.skipped.Load(), Protective: c.protective.Load()}
+	return ComposerStats{Composed: c.composed.Load(), Silent: c.silent.Load(), Failed: c.failed.Load(), Refused: c.refused.Load(), Retried: c.retried.Load(), Skipped: c.skipped.Load(), Protective: c.protective.Load()}
 }
 
 // Compose implements attention.Composer.
@@ -230,11 +237,59 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		return m, fmt.Errorf("compose: waiting for the previous turn: %w", ctx.Err())
 	}
 
-	explain := wantsExplanation(m)
-	cands, told := forModel(items, explain)
-	if told == 0 {
+	note, err := c.ask(ctx, m, items, wantsExplanation(m), "")
+	if rule := attention.BrokenRule(err); rule != "" {
+		// Refused, not repaired: what the owner reads is exactly what the model wrote, or
+		// nothing of it. It is asked once more, for the words alone, in what is left of ctx.
+		c.logRefused(m, rule, "asking once more")
+		c.retried.Add(1)
+		note, err = c.ask(ctx, m, items, false, rule)
+		if err != nil {
+			c.refused.Add(1)
+			if again := attention.BrokenRule(err); again != "" {
+				rule = again
+			}
+			c.logRefused(m, rule, "delivering the template message")
+			return m, nil
+		}
+	}
+	switch {
+	case errors.Is(err, errNothingToTell):
 		c.skipped.Add(1)
 		return m, nil // there is nothing the model may be told: the template goes out
+	case errors.Is(err, proactive.ErrTurnSkipped):
+		c.skipped.Add(1)
+		return m, fmt.Errorf("compose: %w", err)
+	case err != nil:
+		c.failed.Add(1)
+		return m, fmt.Errorf("compose: %w", err)
+	case note == "":
+		c.silent.Add(1)
+		return m, nil // the template stands; see the type comment
+	}
+	// The note is handed back as Message.Note, with the title and body as rendered: the
+	// outbox puts it first and the code's sentences under it (see attention.LeadWithNote).
+	out := m
+	out.Note = note
+	c.composed.Add(1)
+	return out, nil
+}
+
+// logRefused says which rule a text broke, and nothing of the text.
+func (c *Composer) logRefused(m attention.Message, rule attention.Rule, then string) {
+	logger.WarnCF("proactive", "model text refused; "+then,
+		map[string]any{"intervention_id": m.InterventionID, "rule": string(rule)})
+}
+
+var errNothingToTell = errors.New("nothing the model may be told")
+
+// ask runs one turn for the words of m and returns them checked, "" when the model has
+// none. broke is the rule the words of the turn before it broke, "" for the first turn. Only
+// a turn that explains (explain) is granted more than the words.
+func (c *Composer) ask(ctx context.Context, m attention.Message, items []attention.Item, explain bool, broke attention.Rule) (string, error) {
+	cands, told := forModel(items, explain)
+	if told == 0 {
+		return "", errNothingToTell
 	}
 	req := TurnRequest{
 		Kind:           proactive.TurnProactive,
@@ -243,41 +298,21 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		InterventionID: m.InterventionID,
 		Voice:          !explain,
 	}
+	if broke != "" {
+		req.Prompt += fmt.Sprintf(againPrompt, broke.Phrase())
+	}
 	if explain {
 		req.ForcedSkills, req.DeliverNow = forcedSkills(cands), deliveredNow(m)
 	}
 	res, err := c.run.RunProactiveTurn(ctx, req)
 	if err != nil {
-		if errors.Is(err, proactive.ErrTurnSkipped) {
-			c.skipped.Add(1)
-		} else {
-			c.failed.Add(1)
-		}
-		return m, fmt.Errorf("compose: %w", err)
+		return "", err
 	}
-
-	prose, perr := proseOf(res)
-	if perr == nil {
-		perr = attention.CheckVoice(prose, items)
+	note, err := proseOf(res)
+	if err != nil {
+		return "", err
 	}
-	if perr != nil {
-		// Refused, not repaired: what the owner reads is exactly what the model
-		// wrote, or nothing of it. The template goes out as it is.
-		c.refused.Add(1)
-		logger.WarnCF("proactive", "model text refused; delivering the template message",
-			map[string]any{"intervention_id": m.InterventionID, "reason": perr.Error()})
-		return m, nil
-	}
-	if prose == "" {
-		c.silent.Add(1)
-		return m, nil // the template stands; see the type comment
-	}
-	// The note is handed back as Message.Note, with the title and body as rendered: the
-	// outbox puts it first and the code's sentences under it (see attention.LeadWithNote).
-	out := m
-	out.Note = prose
-	c.composed.Add(1)
-	return out, nil
+	return note, attention.CheckVoice(note, items)
 }
 
 // forcedSkills is the union of the candidates' forced skills, in first-seen

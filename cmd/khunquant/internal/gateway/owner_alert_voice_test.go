@@ -192,7 +192,11 @@ func TestOwnerAlerts_FallBackToTheTemplate(t *testing.T) {
 			if chat != template || !strings.Contains(session, template) || strings.Contains(session, attention.SessionNoteMark) {
 				t.Errorf("chat:\n%s\nsession:\n%s", chat, session)
 			}
-			if len(runner.requests()) != 1 {
+			want := 1
+			if tc.err == nil {
+				want = 2 // refused words are asked for once more
+			}
+			if len(runner.requests()) != want {
 				t.Errorf("%d model turns", len(runner.requests()))
 			}
 		})

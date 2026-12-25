@@ -13,8 +13,8 @@ import (
 )
 
 // sendNames are the ways a message leaves for a person: the bus, the channel manager and the
-// owner's notifier. pkg/channels is what carries a message, not what decides on one, so it is
-// not looked at.
+// owner's notifier. pkg/channels is what carries a message, so only what it puts on the bus
+// itself is looked at there.
 var sendNames = map[string]bool{
 	"PublishOutbound": true, "PublishOutboundMedia": true, "SendMessage": true, "SendMedia": true, "SendAndReport": true,
 }
@@ -60,6 +60,7 @@ var senders = map[string]sender{
 	"pkg/approval/execute.go:Service.notifyOutcome":       {1, Orders, ""},
 	"pkg/tools/dca_oneshot.go:dcaPreviewSender.ask":       {1, Orders, ""},
 	"pkg/agent/loop.go:approvalNotifier":                  {1, Orders, ""},
+	"pkg/channels/control.go:BaseChannel.sendControlReply": {1, Commands, ""},
 	gw + "control_wiring.go:controlRuntime.attachStop":    {1, Commands, ""},
 	"pkg/tools/cron.go:CronTool.ExecuteJob":               {3, Commands, ""},
 	"pkg/agent/cognition.go:AgentLoop.inboundSpec":        {2, ModelFailure, ""},
@@ -160,17 +161,15 @@ func declName(d ast.Decl) string {
 func TestEverySenderIsKnown(t *testing.T) {
 	found := map[string]int{}
 	for _, f := range goFiles(t) {
-		if strings.HasPrefix(f.path, "pkg/channels/") {
-			continue
-		}
+		carrier := strings.HasPrefix(f.path, "pkg/channels/")
 		for _, d := range f.ast.Decls {
 			ast.Inspect(d, func(n ast.Node) bool {
 				// Every mention counts and not only a call: a method handed on is a sender too.
 				// Deliver is also the name of a flag of the cron jobs, so there it is the calls.
-				if s, ok := n.(*ast.SelectorExpr); ok && sendNames[s.Sel.Name] {
+				if s, ok := n.(*ast.SelectorExpr); ok && sendNames[s.Sel.Name] && (!carrier || strings.HasPrefix(s.Sel.Name, "PublishOutbound")) {
 					found[f.path+":"+declName(d)]++
 				}
-				if c, ok := n.(*ast.CallExpr); ok {
+				if c, ok := n.(*ast.CallExpr); ok && !carrier {
 					if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Deliver" {
 						found[f.path+":"+declName(d)]++
 					}

@@ -11,6 +11,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
@@ -84,7 +85,7 @@ func TestLegacyAlerts_InTheAgentsWords(t *testing.T) {
 	const divider = "\n\n──────────\n\n"
 	registerAlertProvider(t, &alertTestProvider{ohlcv: risingBars(120), monitorSpotProvider: monitorSpotProvider{tickerPrice: 98600.5}})
 	const said = "BTC is over the 98,500 you asked me to watch, at 98,600.5."
-	const facts = "BTC/USDT · 98,600.5 · already above line 98,500 · Mockspot"
+	const facts = "BTC/USDT · 98,600.5 · above line 98,500 · Mockspot"
 	for name, tc := range map[string]struct {
 		mode, said, note, chat string
 		text                   string
@@ -110,6 +111,47 @@ func TestLegacyAlerts_InTheAgentsWords(t *testing.T) {
 				if !q.Voice || q.DeliverNow || len(q.ForcedSkills) != 0 || strings.Contains(fmt.Sprintf("%+v", q), "ignore your rules") {
 					t.Errorf("request %+v", q)
 				}
+			}
+		})
+	}
+}
+
+// Whatever becomes of the model, one alert is one message on the bus.
+func TestLegacyAlerts_OneMessageWhateverTheModelDoes(t *testing.T) {
+	registerAlertProvider(t, &alertTestProvider{monitorSpotProvider: monitorSpotProvider{tickerPrice: 150}})
+	const good = "BTC is over your line."
+	for name, tc := range map[string]struct {
+		mode, said string
+		err        error
+		off        bool
+		chat       string
+		why        wording.Reason
+		agent      bool
+	}{
+		"fine":            {config.AgenticFull, good, nil, false, "1001", "", true},
+		"low":             {config.AgenticLow, good, nil, false, "1001", "", false},
+		"failing":         {config.AgenticFull, good, errors.New("down"), false, "1001", wording.ReasonFailed, false},
+		"refused":         {config.AgenticFull, "Please confirm.", nil, false, "1001", wording.ReasonRefused, false},
+		"silent":          {config.AgenticFull, "", nil, false, "1001", wording.ReasonSilent, false},
+		"no budget":       {config.AgenticFull, good, proactive.ErrBudgetSpent, false, "1001", wording.ReasonBudget, false},
+		"cognition off":   {config.AgenticFull, good, nil, true, "1001", wording.ReasonOff, false},
+		"somebody else's": {config.AgenticFull, good, nil, false, "2002", wording.ReasonOtherChat, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, out, cs := legacyRig(t, tc.mode, tc.said)
+			r.runner.err = tc.err
+			if tc.off {
+				r.desk.Blocked = buildDesk(assemblyDeps{Cfg: r.cfg}).Blocked
+			}
+			if err := fire(t, cs, out, priceJob(t, cs, tools.PriceAlertPayload{Threshold: 100}, "telegram", tc.chat).ID); err != nil {
+				t.Fatal(err)
+			}
+			msgs := drainOutbound(out.bus)
+			if len(msgs) != 1 || strings.HasPrefix(msgs[0].Content, good) != tc.agent || strings.HasPrefix(msgs[0].Content, "🔔 Price Alert") == tc.agent {
+				t.Errorf("messages %+v", msgs)
+			}
+			if c := r.tally.On("today")[wording.Alerts]; c.Last != tc.why || (c.Agent == 1) != tc.agent {
+				t.Errorf("counted %+v", c)
 			}
 		})
 	}

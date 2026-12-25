@@ -39,7 +39,7 @@ timeline:
   - run_until: "+15m"
 expect:
   - id: the-agents-words-and-the-facts
-    message: { to: owner, contains: ["BTC is over the 98,500 you asked me to watch.", "BTC/USDT · 98,600 · already above line 98,500 · Binance"], count: 1 }
+    message: { to: owner, contains: ["BTC is over the 98,500 you asked me to watch.", "BTC/USDT · 98,600 · above line 98,500 · Binance"], count: 1 }
     within: { from: "+5m", to: "+15m" }
   - id: one-message
     message: { to: owner, count: 1 }

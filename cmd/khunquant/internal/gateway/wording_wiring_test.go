@@ -72,7 +72,7 @@ func TestWhoWritesWhat(t *testing.T) {
 			}
 			byAgent := mode == config.AgenticFull || mode == config.AgenticCustom && custom[string(spec.Kind)] == ""
 			for state, st := range states {
-				check := func(path, text string, r *wordingRig, sent int) {
+				check := func(path, text string, r *wordingRig, sent int) { // sent: what the outbox delivered
 					t.Helper()
 					name := fmt.Sprintf("%s, %s, %s, %s", path, mode, spec.Kind, state)
 					turns, wantAgent := 0, byAgent && st.why == ""

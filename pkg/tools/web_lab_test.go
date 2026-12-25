@@ -290,9 +290,8 @@ func TestWebSearch_LockedEveryProviderFailsClosed(t *testing.T) {
 			t.Errorf("%s: client transport is %T, want the sandbox RoundTripper", name, c.Transport)
 		}
 		before := len(rig.j.kind("web.req"))
-		// Some providers report a failed search as an error, some as "no results".
-		if r := s.Execute(context.Background(), map[string]any{"query": "btc"}); strings.Contains(r.ForLLM, "Results for") {
-			t.Errorf("%s: search = %q, want no results", name, r.ForLLM)
+		if r := s.Execute(context.Background(), map[string]any{"query": "btc"}); !r.IsError {
+			t.Errorf("%s: search = %q, want an error", name, r.ForLLM)
 		}
 		got := rig.j.kind("web.req")
 		if len(got) <= before || got[len(got)-1]["status"] != 404.0 {

@@ -90,6 +90,10 @@ type StaleSource struct {
 	// once, after it has failed several reads itself and then backs off (the market
 	// source), names 1: it never sends a second report while the outage lasts.
 	UnreadableAfter int
+	// FailuresOnly: only a failure the source reports is an outage, never its silence, and
+	// only a report that it works ends one. For a source with no steady rhythm of its own
+	// (news searches only in the owner's active hours).
+	FailuresOnly bool
 }
 
 // AnyFuturesPosition returns an Active func that is true while any of the accounts

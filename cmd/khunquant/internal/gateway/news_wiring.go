@@ -103,6 +103,7 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 		Location: profileZone(d),
 		Clock:    d.Shared.clk(),
 
+		HoldingsKnown:   rt.newsHoldingsKnown,
 		Interval:        time.Duration(cfg.IntervalMinutes) * time.Minute,
 		RunLimit:        time.Duration(cfg.RunSeconds) * time.Second,
 		MaxAssets:       min(cfg.MaxAssets, config.NewsMaxAssetsCap),
@@ -133,13 +134,21 @@ func newsWebTools(d assemblyDeps) (*tools.WebSearchTool, *tools.WebFetchTool) {
 	return search, fetch
 }
 
-// newsSearcher adapts web_search: it keeps the URL lines of the result and nothing
-// else. A title or snippet is text from outside and does not leave this function.
-type newsSearcher struct{ t *tools.WebSearchTool }
+// newsSearcher adapts web_search (t, a *tools.WebSearchTool): it keeps the URL lines of the
+// result and nothing else. A title, a snippet or a provider's error is text from outside and
+// does not leave this function.
+type newsSearcher struct {
+	t interface {
+		Execute(ctx context.Context, args map[string]any) *tools.ToolResult
+	}
+}
 
 func (s newsSearcher) Search(ctx context.Context, query string, count int) ([]string, error) {
 	res := s.t.Execute(ctx, map[string]any{"query": query, "count": float64(count), "range": "d"})
-	if res == nil || res.IsError {
+	switch {
+	case res != nil && errors.Is(res.Err, tools.ErrSearchRefused):
+		return nil, sources.ErrNewsSearchRefused
+	case res == nil || res.IsError:
 		return nil, errors.New("news: the search failed")
 	}
 	// Every provider formats a result as "N. title" then "   URL" then maybe a snippet:
@@ -274,6 +283,16 @@ func (rt *perceptionRuntime) newsAssets(prof *intent.Store) func(ctx context.Con
 		}
 		return out
 	}
+}
+
+// newsHoldingsKnown says whether newsAssets can name the holdings: the world model has a
+// portfolio snapshot, or nothing here will ever give it one.
+func (rt *perceptionRuntime) newsHoldingsKnown() bool {
+	if rt.finance.portfolio == nil || rt.worldModel == nil || rt.worldModel.store == nil {
+		return true
+	}
+	_, ok := rt.worldModel.store.View().Portfolio()
+	return ok
 }
 
 // newsActive says whether the owner is in their active hours. It fails closed: a

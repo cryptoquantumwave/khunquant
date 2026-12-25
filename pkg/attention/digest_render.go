@@ -360,6 +360,11 @@ func sourceLabel(name string, thai bool) string {
 			return "ข้อมูลฟิวเจอร์ส"
 		}
 		return "Futures data"
+	case "news":
+		if thai {
+			return "ข่าว"
+		}
+		return "News"
 	}
 	name = oneLine(name, maxDigestSubject)
 	if thai {

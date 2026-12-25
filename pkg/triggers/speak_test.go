@@ -229,8 +229,8 @@ func TestSpeak_DataStaleGolden(t *testing.T) {
 		{"unreadable with its last error and last success", PortfolioConfig{}, true, false, src, failing,
 			"Market data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
 			"The last error it reported was: HTTP 429 api_key=*** rate limited\nIt last worked at 11:48.\n" + stepEN + "\n" + impactEN},
-		{"unreadable, a source with no known next step", PortfolioConfig{}, true, false, StaleSource{Name: "news", ExpectedEvery: 15 * time.Minute}, &pfView{now: noon},
-			"The news data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
+		{"unreadable, a source with no known next step", PortfolioConfig{}, true, false, StaleSource{Name: "weather", ExpectedEvery: 15 * time.Minute}, &pfView{now: noon},
+			"The weather data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
 			"It hasn't been read successfully since I started.\n" + impactEN},
 		{"back", PortfolioConfig{}, false, true, src, &pfView{now: noon}, "Market data is back.", ""},
 		{"quiet, thai", thaiCfg(), false, false, src, &pfView{now: noon},
@@ -239,7 +239,7 @@ func TestSpeak_DataStaleGolden(t *testing.T) {
 		{"unreadable, thai, with error", thaiCfg(), true, false, src, failing,
 			"ข้อมูลตลาด อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง และไม่มีข้อมูลเข้ามา 12 นาทีแล้ว",
 			"ข้อผิดพลาดล่าสุดที่รายงานคือ: HTTP 429 api_key=*** rate limited\nทำงานได้ล่าสุดเมื่อ 11:48 ครับ\n" + stepTH + "\n" + impactTH},
-		{"back, thai, a source of another name", thaiCfg(), false, true, StaleSource{Name: "news"}, &pfView{now: noon}, "ข้อมูล news กลับมาแล้วครับ", ""},
+		{"back, thai, a source of another name", thaiCfg(), false, true, StaleSource{Name: "weather"}, &pfView{now: noon}, "ข้อมูล weather กลับมาแล้วครับ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, err := PortfolioFactories(tc.cfg)[KindDataStale](Spec{ID: "s", Kind: KindDataStale, Mode: ModeLive, Origin: "test", Params: json.RawMessage(`{}`)})

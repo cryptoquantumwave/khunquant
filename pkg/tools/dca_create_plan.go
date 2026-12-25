@@ -39,6 +39,9 @@ func (t *CreateDCAPlanTool) Description() string {
 		"\"m.histogram > 0 and m.histogram_prev <= 0\" — MACD histogram just flipped positive; " +
 		"\"close < bb.lower and rsi14 < 40\" — price below BB lower band AND RSI under 40.\n" +
 		"The expression is compiled at create time — typos in alias names cause an immediate error.\n" +
+		"The condition's market must be the one the user named. It is the plan's own symbol unless trigger.symbol says another: " +
+		"\"when SUI's RSI is above 70, sell BTC\" is symbol=BTC/THB with trigger.symbol=SUI/THB. When you are not sure which market " +
+		"they mean, ask; do not guess.\n" +
 		"\"When X happens, sell (or buy) once\" is a plan with a trigger and guardrails.max_total_executions=1: it trades without asking " +
 		"again, then turns itself off. An alert only notifies. Such a plan is judged on closed candles, lasts 30 days unless end_date " +
 		"is given, and needs a preview first: call without confirm, show the owner the preview, and call again with confirm=true only after " +
@@ -87,6 +90,7 @@ func (t *CreateDCAPlanTool) Parameters() map[string]any {
 				"description": "Optional indicator trigger. When present, the plan only executes when expression evaluates to true. " +
 					"Omit for unconditional schedule-based execution.",
 				"properties": map[string]any{
+					"symbol": map[string]any{"type": "string", "description": dcaTriggerSymbolHelp},
 					"timeframe": map[string]any{
 						"type":        "string",
 						"enum":        []string{"1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"},
@@ -269,6 +273,9 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 			return errResult
 		}
 		trigger = tc
+		if trigger.Symbol == symbol {
+			trigger.Symbol = ""
+		}
 		// Auto-derive schedule from timeframe when not explicitly set.
 		if frequencyExpr == "" {
 			derived, err := dca.TimeframeToCron(tc.Timeframe)
@@ -311,7 +318,7 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	if closedBars && ownerCron == "" {
 		// The venue's own candle grid, in UTC whatever zone the owner reads.
 		md, _ := p.(broker.MarketDataProvider)
-		derived, known, err := dca.VenueCloseCron(ctx, md, symbol, trigger.Timeframe)
+		derived, known, err := dca.VenueCloseCron(ctx, md, orElse(trigger.Symbol, symbol), trigger.Timeframe)
 		if err != nil {
 			return ErrorResult(fmt.Sprintf("cannot derive schedule from timeframe: %v", err))
 		}
@@ -371,6 +378,13 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 		MaxTotalExec:     maxTotal,
 	}
 
+	if trigger != nil {
+		md, _ := p.(broker.MarketDataProvider)
+		if msg := dcaConditionMarketRefusal(ctx, md, plan); msg != "" {
+			return ErrorResult(msg)
+		}
+	}
+
 	if closedBars {
 		sched, _ := args["schedule"].(map[string]any)
 		key := dcaPreviewKey(ctx, plan, sched, endDateStr)
@@ -425,7 +439,7 @@ func (t *CreateDCAPlanTool) Execute(ctx context.Context, args map[string]any) *T
 	out += fmt.Sprintf("  Amount/order:  %s\n", amountDesc)
 	out += fmt.Sprintf("  Schedule:      %s (%s)\n", frequencyExpr, timezone)
 	if trigger != nil {
-		out += fmt.Sprintf("  Trigger:       %s @ %s\n", trigger.Expression, trigger.Timeframe)
+		out += fmt.Sprintf("  Trigger:       %s\n", dcaConditionText(plan, false))
 	}
 	if maxExec > 0 {
 		out += fmt.Sprintf("  Guardrail:     max %d per %s\n", maxExec, execPeriod)
@@ -461,6 +475,15 @@ func parseTrigger(trigMap map[string]any) (*dca.Trigger, *ToolResult) {
 		return nil, ErrorResult("trigger.expression is required")
 	}
 
+	symbol := ""
+	if raw, ok := trigMap["symbol"]; ok && raw != nil {
+		v, isText := raw.(string)
+		if !isText {
+			return nil, ErrorResult("trigger.symbol must be one trading pair, e.g. \"SUI/THB\"")
+		}
+		symbol = strings.TrimSpace(v)
+	}
+
 	lookback := 200
 	if v, ok := trigMap["lookback"].(float64); ok && v > 0 {
 		lookback = int(v)
@@ -479,6 +502,10 @@ func parseTrigger(trigMap map[string]any) (*dca.Trigger, *ToolResult) {
 			if !ok {
 				return nil, ErrorResult(fmt.Sprintf("trigger.indicators[%d] must be an object", i))
 			}
+			if _, ok := m["symbol"]; ok {
+				return nil, ErrorResult(fmt.Sprintf("trigger.indicators[%d] cannot have its own symbol: a condition is about one market, "+
+					"set it in trigger.symbol", i))
+			}
 			alias, _ := m["alias"].(string)
 			kind, _ := m["kind"].(string)
 			params := map[string]any{}
@@ -494,6 +521,7 @@ func parseTrigger(trigMap map[string]any) (*dca.Trigger, *ToolResult) {
 	}
 
 	t := &dca.Trigger{
+		Symbol:     symbol,
 		Timeframe:  timeframe,
 		Lookback:   lookback,
 		Indicators: indicators,

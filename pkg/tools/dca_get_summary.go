@@ -80,6 +80,9 @@ func (t *GetDCASummaryTool) Execute(ctx context.Context, args map[string]any) *T
 	out := fmt.Sprintf("DCA Summary — Plan %d: %s%s\n\n", planID, plan.Name, priceNote)
 	out += fmt.Sprintf("  Symbol:          %s on %s\n", plan.Symbol, plan.Provider)
 	out += fmt.Sprintf("  Schedule:        %s (%s)\n", plan.FrequencyExpr, plan.Timezone)
+	if plan.Trigger != nil {
+		out += fmt.Sprintf("  Trigger:         %s\n", dcaConditionText(plan, false))
+	}
 	out += fmt.Sprintf("  Status:          %s\n", enabledLabel(plan.Enabled))
 	if line := dcaTotalText(ctx, t.store, plan); line != "" {
 		out += fmt.Sprintf("  Total cap:       %s\n", line)

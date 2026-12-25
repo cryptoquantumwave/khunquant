@@ -435,15 +435,15 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 			return a.fail(fmt.Sprintf("trigger evaluation failed: %v", err))
 		}
 		if !j.Judged {
-			reason := "condition not judged: no closed " + plan.Trigger.Timeframe + " candle recent enough"
+			reason := "condition not judged: no closed " + plan.Trigger.Timeframe + " candle of " + plan.ConditionSymbol() + " recent enough"
 			return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
 		}
 		if !j.Met {
 			return a.skip(
-				"trigger condition not met: "+plan.Trigger.Expression,
+				"trigger condition not met: "+dcaConditionText(plan, false),
 				SilentResult(fmt.Sprintf(
-					"DCA plan '%s' (id=%d) skipped — expression false\n  %s",
-					plan.Name, planID, j.Snapshot.FormatSnapshot(),
+					"DCA plan '%s' (id=%d) skipped — expression false on %s\n  %s",
+					plan.Name, planID, plan.ConditionSymbol(), j.Snapshot.FormatSnapshot(),
 				)))
 		}
 		if barMS = j.BarMS; barMS > 0 {

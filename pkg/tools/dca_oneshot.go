@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,37 +101,6 @@ func dcaExpiryText(end time.Time, defaulted, th bool) string {
 			" (%d วันนับจากนี้ ตั้งให้เพราะไม่ได้ระบุวันสิ้นสุด)"), dcaOneShotDays)
 	}
 	return s
-}
-
-// dcaConditionText is the trigger in words: the expression and what each name in
-// it stands for.
-func dcaConditionText(t *dca.Trigger, th bool) string {
-	var names []string
-	for _, ind := range t.Indicators {
-		keys := make([]string, 0, len(ind.Params))
-		for k := range ind.Params {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			if k == "period" && len(keys) == 1 {
-				parts = append(parts, fmt.Sprint(ind.Params[k]))
-				continue
-			}
-			parts = append(parts, fmt.Sprintf("%s=%v", k, ind.Params[k]))
-		}
-		name := ind.Alias + " = " + strings.ToUpper(ind.Kind)
-		if len(parts) > 0 {
-			name += "(" + strings.Join(parts, ", ") + ")"
-		}
-		names = append(names, name)
-	}
-	out := fmt.Sprintf(dcaSay(th, "%s on %s candles", "%s บนแท่ง %s"), t.Expression, t.Timeframe)
-	if len(names) > 0 {
-		out += dcaSay(th, ", where ", " โดย ") + strings.Join(names, ", ")
-	}
-	return out
 }
 
 func dcaNumber(v float64) string { return strconv.FormatFloat(math.Round(v*1e8)/1e8, 'f', -1, 64) }
@@ -333,7 +301,7 @@ func dcaPreviewText(ctx context.Context, cfg *config.Config, md broker.MarketDat
 			"ไม่มี ซื้อขายทุกครั้งตามตารางเวลา '%s' (%s)"), plan.FrequencyExpr, plan.Timezone))
 	} else {
 		tf := plan.Trigger.Timeframe
-		field("Condition", "เงื่อนไข", dcaConditionText(plan.Trigger, th))
+		field("Condition", "เงื่อนไข", dcaConditionText(plan, th))
 		when := "ประมาณ 1 นาทีหลังแต่ละแท่งปิด"
 		if !th {
 			when = fmt.Sprintf("about 1 minute after each %s candle closes", tf)
@@ -439,8 +407,8 @@ func dcaConditionNow(ctx context.Context, plan *dca.Plan, md broker.MarketDataPr
 	if c, ok := j.Snapshot.Env["close"].(float64); ok {
 		values = append(values, "close="+dcaNumber(c))
 	}
-	at := fmt.Sprintf(dcaSay(th, "(candle closed %s: %s)", "(แท่งปิดเวลา %s: %s)"),
-		j.BarEnd.UTC().Format("15:04 UTC"), strings.Join(values, ", "))
+	at := fmt.Sprintf(dcaSay(th, "(%s candle closed %s: %s)", "(แท่งของ %s ปิดเวลา %s: %s)"),
+		plan.ConditionSymbol(), j.BarEnd.UTC().Format("15:04 UTC"), strings.Join(values, ", "))
 	if j.Met {
 		return fmt.Sprintf(dcaSay(th, "ALREADY TRUE %s. The order is placed at the first check after you confirm.",
 			"เป็นจริงแล้ว %s คำสั่งจะถูกส่งในการตรวจครั้งแรกหลังคุณยืนยัน"), at)

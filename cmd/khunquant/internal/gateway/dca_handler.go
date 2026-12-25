@@ -295,6 +295,7 @@ func handleDCAAutoJob(
 		if !j.Met {
 			logger.DebugCF("dca-gate", "Trigger condition not met, skipping LLM", map[string]any{
 				"plan_id":    planID,
+				"market":     plan.ConditionSymbol(),
 				"expression": plan.Trigger.Expression,
 				"snapshot":   j.Snapshot.FormatSnapshot(),
 			})

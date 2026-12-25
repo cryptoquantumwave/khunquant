@@ -289,6 +289,9 @@ See SECURITY.md for the full posture. The rules that new code most often breaks:
   sent, when or to whom. A new place that sends (`PublishOutbound`, `notify.Deliver`, `SendMessage`,
   `SendAndReport`) needs a row in `TestEverySenderIsKnown`. A new trigger kind is mapped in
   `wording.triggerKinds`. The setting is read with `Config.WhoWrites` only.
+  Where the template writes a kind no model is called for it at all: a turn of the assistant's own that
+  belongs to a kind (the turn that explains a delta-neutral health alert, the heartbeat) asks
+  `desk.AgentWrites` before it starts, and says on the page what is not done without it.
 - **New tools are covered by the policy hook automatically.** `ToolRegistry.ExecuteWithContext` runs
   the hooks (`Hook`, `AddHook`; the live policy hook is `tools.SetPolicyLive`) for every tool, MCP
   and runtime-discovered ones included; a trade/funds/propose class tool needs nothing extra. A new

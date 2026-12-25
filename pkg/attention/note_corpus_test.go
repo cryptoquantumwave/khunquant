@@ -80,6 +80,77 @@ func TestCheckVoice_RealTexts(t *testing.T) {
 	}
 }
 
+// Texts about delta-neutral plans and scheduled tasks. The owner's model has not been asked for
+// these: they are written for this test after the texts of its above, over the facts lines and
+// the words to be said of pkg/deltaneutral, pkg/triggers and the gateway. The last four are the
+// same kind of text with something wrong in it.
+func TestCheckVoice_InTheStyleOfTheRealTexts(t *testing.T) {
+	const open, done = proactive.OutcomeOpen, proactive.OutcomeDone
+	for _, c := range []struct {
+		facts, outcome string
+		say            []string
+		note           string
+		rule           Rule
+	}{
+		{
+			"แผน delta-neutral 12 · CHZ/USDT · เปิดแล้ว และจับคู่ครบทั้งสองฝั่ง", done, []string{"เปิดแล้ว", "เปิดเรียบร้อย"},
+			"แผน delta-neutral 12 ของ CHZ/USDT เปิดเรียบร้อยแล้วครับ ทั้งสองฝั่งจับคู่ครบ จากนี้ควรดู funding และระยะห่างจากจุดล้างพอร์ตเป็นระยะ", "",
+		},
+		{
+			"แผน delta-neutral 12 · CHZ/USDT · เปิดไม่จบ และอาจมีฝั่งหนึ่งเปิดอยู่โดยไม่มีอีกฝั่ง", open, []string{"ไม่จบ", "ไม่เสร็จ", "อาจ"},
+			"แผน delta-neutral 12 ของ CHZ/USDT เปิดไม่จบครับ อาจมีฝั่งหนึ่งเปิดอยู่โดยไม่มีอีกฝั่ง จึงควรดูรายละเอียดด้านล่างก่อนตัดสินใจ", "",
+		},
+		{
+			"แผน delta-neutral 12 · CHZ/USDT · ปิดแล้ว แต่คำสั่งปิดเพื่อกู้คืนที่คุณอนุมัติไว้ยังทำงานอยู่", done, []string{"ยังทำงานอยู่", "ยังไม่เสร็จ"},
+			"แผน delta-neutral 12 ของ CHZ/USDT ปิดแล้วครับ แต่คำสั่งปิดเพื่อกู้คืนยังทำงานอยู่ ผลสุดท้ายจึงยังต้องรอดูอีกครั้ง", "",
+		},
+		{
+			"แผน delta-neutral 7 · ETH/USDT · ฟันดิ้งเรตกลับด้าน", "", nil,
+			"แผน delta-neutral 7 ของ ETH/USDT มีฟันดิ้งเรตกลับด้านครับ ถ้ายังเป็นแบบนี้ต่อไป รายได้ของแผนอาจลดลง จึงควรติดตามใกล้ชิดสักระยะ", "",
+		},
+		{
+			"งานที่ตั้งเวลาไว้ไม่ได้ทำงาน เพราะผู้ช่วยออฟไลน์ · ครบกำหนด 2 มิ.ย. 16:30 · ปิดไปแล้ว", "", []string{"ไม่ได้ทำ", "พลาด"},
+			"งานที่ตั้งเวลาไว้ตอน 16:30 ไม่ได้ทำงานครับ เพราะตอนนั้นผมออฟไลน์อยู่ และตอนนี้งานนี้ถูกปิดไปแล้ว ถ้ายังต้องใช้ ตั้งเวลาใหม่กับผมได้ครับ", "",
+		},
+		{
+			"a scheduled task now runs with read-and-notify tools only · it can no longer trade, change plans or schedules, run commands or use MCP tools · a DCA plan does recurring buys", "", []string{"can no longer", "can't", "only"},
+			"One of your scheduled tasks can only read and notify from now on, so it can no longer trade or run commands. A DCA plan is the way to go for recurring buys.", "",
+		},
+		{
+			"อุปกรณ์ USB ถูกถอดออกแล้ว", "", []string{"ถอด"},
+			"มีอุปกรณ์ USB ถูกถอดออกครับ ถ้าไม่ได้ถอดเอง ควรดูที่เครื่องสักครั้ง", "",
+		},
+
+		{
+			"แผน delta-neutral 12 · CHZ/USDT · เปิดไม่จบ และอาจมีฝั่งหนึ่งเปิดอยู่โดยไม่มีอีกฝั่ง", open, []string{"ไม่จบ", "ไม่เสร็จ", "อาจ"},
+			"แผน delta-neutral 12 ของ CHZ/USDT ถูกส่งไปแล้วครับ ดูรายละเอียดด้านล่างได้เลย", RuleLeftOut,
+		},
+		{
+			"แผน delta-neutral 12 · CHZ/USDT · ปิดแล้ว แต่คำสั่งปิดเพื่อกู้คืนที่คุณอนุมัติไว้ยังทำงานอยู่", done, []string{"ยังทำงานอยู่", "ยังไม่เสร็จ"},
+			"แผน delta-neutral 12 ของ CHZ/USDT ปิดแล้วครับ ทุกอย่างเรียบร้อย", RuleLeftOut,
+		},
+		{
+			"แผน delta-neutral 7 · ETH/USDT · ฟันดิ้งเรตกลับด้าน", "", nil,
+			"แผน delta-neutral 7 ของ ETH/USDT มีฟันดิ้งเรตกลับด้านที่ -0.03% ครับ", RuleFigure,
+		},
+		{
+			"งานที่ตั้งเวลาไว้ไม่ได้ทำงาน เพราะผู้ช่วยออฟไลน์ · ครบกำหนด 2 มิ.ย. 16:30 · ปิดไปแล้ว", "", []string{"ไม่ได้ทำ", "พลาด"},
+			"งานที่ตั้งเวลาไว้ไม่ได้ทำงานครับ ตอบ ใช่ ถ้าต้องการให้ทำใหม่", RuleApproval,
+		},
+	} {
+		it := Item{Candidate: proactive.Candidate{Title: c.facts, Facts: c.facts}}
+		if c.outcome != "" {
+			it.Candidate.Evidence = map[string]any{proactive.EvidenceOutcome: c.outcome}
+		}
+		if c.say != nil {
+			it.Say = [][]string{c.say}
+		}
+		if err := CheckVoice(c.note, []Item{it}); BrokenRule(err) != c.rule || (err != nil) != (c.rule != "") {
+			t.Errorf("%s\nrefused: %v, want rule %q", c.note, err, c.rule)
+		}
+	}
+}
+
 // A signal, a trend or a price may confirm something or not; a person may not be asked to. A
 // plain yes decides a pending approval, so what is not plainly about the market is refused.
 func TestCheckNote_OnlyTheMarketConfirms(t *testing.T) {

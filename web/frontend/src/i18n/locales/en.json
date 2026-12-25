@@ -617,7 +617,7 @@
           "mode_full": "Full",
           "mode_full_hint": "The agent tells you in its own words, in the character of SOUL.md, with the facts under them. A message uses about {{tokens}} tokens or more, and twice that when its first words are refused.",
           "mode_low": "Low",
-          "mode_low_hint": "Fixed sentences with the same facts. No tokens go into wording them. No model explains a warning either, so none can suggest an order along with it.",
+          "mode_low_hint": "Fixed sentences with the same facts. No tokens go into wording them. No model explains a warning either, so none can suggest an order along with it, and none looks at your portfolio in the background.",
           "mode_custom": "Custom",
           "mode_custom_hint": "You choose for each kind of message below. Your choices are kept when you switch to another mode.",
           "writer_agent": "Agent",

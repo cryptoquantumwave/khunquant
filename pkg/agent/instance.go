@@ -73,7 +73,8 @@ type AgentInstance struct {
 	CandidateProviders map[string]providers.LLMProvider
 
 	// FollowUpNudge injects a steering message when the LLM returns a text-only
-	// response on the first iteration, giving it one more chance to call a tool.
+	// response on the first iteration, giving it one more chance to call a tool. An answer
+	// in which the model searched the web by itself is not nudged.
 	FollowUpNudge bool
 }
 

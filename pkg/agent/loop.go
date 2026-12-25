@@ -2453,8 +2453,11 @@ func (al *AgentLoop) runLLMIteration(
 			}
 			// Follow-up nudge: on the first iteration only, inject a steering message
 			// so the LLM gets one more chance to call a tool it said it would call.
-			// On iteration 2+ this is skipped and we break normally.
-			if agent.FollowUpNudge && iteration == 1 {
+			// On iteration 2+ this is skipped and we break normally. A model that searched
+			// the web by itself in this answer has acted: asked again, it would search and
+			// answer a second time. Reasoning alone is no answer.
+			searched := strings.TrimSpace(response.Content) != "" && len(response.NativeSearches)+len(response.Citations) > 0
+			if agent.FollowUpNudge && iteration == 1 && !searched {
 				logger.InfoCF("agent", "Follow-up nudge: text-only response on iteration 1, injecting steering message",
 					map[string]any{"agent_id": agent.ID})
 				ephemeralMessages = append(ephemeralMessages, providers.Message{

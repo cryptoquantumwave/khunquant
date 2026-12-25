@@ -38,6 +38,12 @@ type InboundMessage struct {
 	SessionKey string            `json:"session_key"`
 	Metadata   map[string]string `json:"metadata,omitempty"`
 	NoHistory  bool              `json:"no_history,omitempty"`
+
+	// FollowUp is the agent loop's own note on a "system" message: which turn started the
+	// background tool that has ended, so that its follow-up goes on in that conversation
+	// and with no more than that turn's standing. Its type is private to pkg/agent and it
+	// is never serialised, so no channel and no decode path can set one that counts.
+	FollowUp any `json:"-"`
 }
 
 // ContextUsage describes how much of the model's context window the current

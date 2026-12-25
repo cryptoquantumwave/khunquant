@@ -244,6 +244,18 @@ func (al *AgentLoop) inboundSpec(msg bus.InboundMessage) turnSpec {
 		if agent := al.GetRegistry().GetDefaultAgent(); agent != nil {
 			spec.Session = routing.BuildAgentMainSessionKey(agent.ID)
 		}
+		if end := asyncEndOf(msg); end != nil {
+			spec.Session = end.start.sessionKey
+			spec.Fallback = func(ctx context.Context, reason string) error {
+				logger.WarnCF("agent", "The follow-up of a background task overran its deadline",
+					map[string]any{"session_key": spec.Session, "task": end.task})
+				text := end.failureText("It took longer than the allowed time and was stopped.")
+				if text == "" {
+					return nil
+				}
+				return al.bus.PublishOutbound(ctx, bus.OutboundMessage{Channel: end.start.channel, ChatID: end.start.chatID, Content: text})
+			}
+		}
 		return spec
 	}
 	spec := turnSpec{Kind: proactive.TurnUser, Priority: cognition.PriUser}

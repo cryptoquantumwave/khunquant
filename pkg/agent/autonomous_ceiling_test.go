@@ -362,6 +362,17 @@ func TestSpawnResultFollowUp_KeepsAutonomousOrigin(t *testing.T) {
 	tick := &originLog{}
 	prov := &agentProbe{script: func(prompt string, call int) *providers.LLMResponse {
 		switch {
+		// First: a follow-up quotes the request it goes on with.
+		case strings.Contains(prompt, "async:spawn"):
+			switch call {
+			case 1:
+				r := toolCallScript("f1", tools.NameGetTicker, map[string]any{})
+				return &r
+			case 2:
+				r := toolCallScript("f2", tools.NameCreateOrder, map[string]any{"value": "1"})
+				return &r
+			}
+			return &providers.LLMResponse{Content: "follow-up done"}
 		case strings.Contains(prompt, "HEARTBEAT_TURN"), strings.Contains(prompt, "USER_TURN"):
 			if call == 1 {
 				task := "HB_CHILD"
@@ -376,16 +387,6 @@ func TestSpawnResultFollowUp_KeepsAutonomousOrigin(t *testing.T) {
 			return &providers.LLMResponse{Content: "HB_RESULT"}
 		case strings.Contains(prompt, "USER_CHILD"):
 			return &providers.LLMResponse{Content: "USER_RESULT"}
-		case strings.Contains(prompt, "async:spawn"):
-			switch call {
-			case 1:
-				r := toolCallScript("f1", tools.NameGetTicker, map[string]any{})
-				return &r
-			case 2:
-				r := toolCallScript("f2", tools.NameCreateOrder, map[string]any{"value": "1"})
-				return &r
-			}
-			return &providers.LLMResponse{Content: "follow-up done"}
 		}
 		return nil
 	}}

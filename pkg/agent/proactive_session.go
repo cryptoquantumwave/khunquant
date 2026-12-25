@@ -87,7 +87,7 @@ func (al *AgentLoop) UserTexts(sessionKey string) ([]string, error) {
 	}
 	var out []string
 	for _, m := range history {
-		if m.Role == "user" && m.ToolCallID == "" {
+		if m.Role == "user" && m.ToolCallID == "" && !notAPersonsWords(m) {
 			out = append(out, m.Content)
 		}
 	}

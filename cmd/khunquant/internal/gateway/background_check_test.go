@@ -94,7 +94,8 @@ func TestBackgroundCheck_WhoJudgesTheSweep(t *testing.T) {
 }
 
 // After the last failed turn in Full code's summary goes out in the words of the agent if it can
-// find some, else as it is. Nothing of HEARTBEAT.md is in the turn that asks for them.
+// find some, else as it is. (That nothing of HEARTBEAT.md is in the turn that asks for them is
+// seen end to end in the scenario sweep-in-full-after-the-model-failed.)
 func TestBackgroundCheck_AfterTheLastFailedTurn(t *testing.T) {
 	useSources(t, false, &countingSource{name: "fake"})
 	f := newAssemblyFixture(t, compose(sweepConfig(), func(c *config.Config) { c.Heartbeat.Enabled = false }))
@@ -120,11 +121,6 @@ func TestBackgroundCheck_AfterTheLastFailedTurn(t *testing.T) {
 		})
 		if strings.Contains(sent, said) != wantWords || strings.Contains(sent, "Since 10 Mar") == wantWords {
 			t.Errorf("%q: the owner reads %q", said, sent)
-		}
-		for _, q := range w.runner.requests() {
-			if strings.Contains(q.Prompt, "MY-OWN-TASK") || strings.Contains(q.Prompt, "HEARTBEAT") {
-				t.Errorf("the voice turn was given the owner's list:\n%s", q.Prompt)
-			}
 		}
 	}
 }

@@ -80,13 +80,15 @@ type Digest struct {
 // empty (in which case the day is marked done). After a non-nil result the caller
 // must report the send with CompleteDigest.
 //
-// With AttentionConfig.Digest false it never returns a digest, yet Decide still
-// queues items for quiet hours, Info severity and the budget: they are recorded
-// and never sent. The gateway logs one WARN about that at assembly.
+// With AttentionConfig.Digest false Decide still queues items for quiet hours, Info
+// severity and the budget: they are recorded and never sent (the gateway logs one WARN
+// about that at assembly). The only digest then is of alerts the owner set, which are in
+// the queue because they could not be delivered as messages.
 func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
-	if g.mode != modeLive || !g.cfg.Digest {
+	if g.mode != modeLive {
 		return nil, nil
 	}
+	ownerOnly := !g.cfg.Digest
 	now := g.clock()
 	prof, loc := g.profile(ctx, now) // before the transaction: another package's store
 	day, due := digestDay(prof, loc, now)
@@ -115,9 +117,15 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		return nil, nil
 	}
 
-	items, err := queuedDigestItems(ctx, tx)
+	if err := queueLostAlerts(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	items, err := queuedDigestItems(ctx, tx, ownerOnly, now)
 	if err != nil {
 		return nil, err
+	}
+	if len(items) == 0 && ownerOnly {
+		return nil, nil // the day is not done: an alert may still be queued today
 	}
 	if len(items) == 0 {
 		if err := setMeta(ctx, tx, metaDigestDay, day); err != nil {
@@ -253,6 +261,30 @@ func (g *Governor) DeferToDigest(ctx context.Context, d Decision) error {
 	return commit(tx)
 }
 
+// queueLostAlerts moves to the digest queue the alerts the owner set whose message never
+// went out and that nobody holds any more: decided more than a lease ago, neither delivered
+// nor given up. That is what a crash leaves of a message in memory, and the alert that made
+// it can be switched off by then. One the owner has heard from since is left alone.
+func queueLostAlerts(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	const lost = `disposition IN ` + sentDispositions + ` AND delivered = 0 AND delivered_at_ms IS NULL
+		    AND at_ms > ? AND at_ms <= ? AND ` + ownerMark + ` = 1
+		    AND NOT EXISTS (SELECT 1 FROM attention_decisions n
+		                     WHERE n.dedup_key = attention_decisions.dedup_key AND n.at_ms > attention_decisions.at_ms AND n.delivered = 1)`
+	from, to := now.Add(-pendingDigestKeep).UnixMilli(), now.Add(-pendingLease).UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO attention_digest_queue (decision_id, enqueued_ms)
+		 SELECT id, ? FROM attention_decisions WHERE `+lost+`
+		 ON CONFLICT(decision_id) DO NOTHING`, now.UnixMilli(), from, to); err != nil {
+		return fmt.Errorf("attention: queue lost alerts: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE attention_decisions SET disposition = ?, reason = ? WHERE `+lost,
+		string(proactive.DispDigest), ReasonDeferred, from, to); err != nil {
+		return fmt.Errorf("attention: queue lost alerts: %w", err)
+	}
+	return nil
+}
+
 // CleanLine reduces text that came from outside the process (a model's prose, a
 // title) to one clean line of at most limit runes: line breaks and control and
 // invisible format characters are removed, white space collapses, and a long line
@@ -295,14 +327,20 @@ func digestClock(s string) (hour, minute int) {
 
 // queuedDigestItems reads the unflushed digest decisions, oldest first. A row
 // whose stored candidate no longer parses still yields an item, carrying only
-// what the columns say.
-func queuedDigestItems(ctx context.Context, tx *sql.Tx) ([]Decision, error) {
+// what the columns say. ownerOnly leaves out all but the alerts the owner set, and those
+// too once they are older than pendingDigestKeep: with the digest off none was ever sent.
+func queuedDigestItems(ctx context.Context, tx *sql.Tx, ownerOnly bool, now time.Time) ([]Decision, error) {
+	only, args := "", []any{}
+	if ownerOnly {
+		only = ` AND d.at_ms > ? AND ` + ownerMark + ` = 1`
+		args = append(args, now.Add(-pendingDigestKeep).UnixMilli())
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT d.id, d.at_ms, d.reason, d.dedup_key, d.trigger_id, d.severity, d.candidate_json
 		   FROM attention_digest_queue q
 		   JOIN attention_decisions d ON d.id = q.decision_id
-		  WHERE q.flushed_ms IS NULL AND d.delivered = 0 AND d.disposition = 'digest'
-		  ORDER BY q.enqueued_ms, q.decision_id`)
+		  WHERE q.flushed_ms IS NULL AND d.delivered = 0 AND d.disposition = 'digest'`+only+`
+		  ORDER BY q.enqueued_ms, q.decision_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("attention: read digest queue: %w", err)
 	}
@@ -554,11 +592,15 @@ func renderReflectionBlock(reflect []Decision, withFacts bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// ranksBefore orders decisions by severity (high first), salience (high first),
-// then time (old first), then ID, so that the order is total.
+// ranksBefore orders decisions by severity (high first), then the alerts the owner set, so
+// that a list cut to its length does not lose them, then salience (high first), then time
+// (old first), then ID, so that the order is total.
 func ranksBefore(a, b Decision) bool {
 	if a.Candidate.Severity != b.Candidate.Severity {
 		return a.Candidate.Severity > b.Candidate.Severity
+	}
+	if a.Candidate.OwnerRequested != b.Candidate.OwnerRequested {
+		return a.Candidate.OwnerRequested
 	}
 	if a.Candidate.Salience != b.Candidate.Salience {
 		return a.Candidate.Salience > b.Candidate.Salience

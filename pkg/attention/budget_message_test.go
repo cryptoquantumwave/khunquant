@@ -211,7 +211,11 @@ func TestPendingMessages(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			n, last := pendingMessages(c.at, c.window)
+			ps := make([]pendingSend, len(c.at))
+			for i, at := range c.at {
+				ps[i].atMs = at
+			}
+			n, last, _ := pendingMessages(ps, c.window)
 			if n != c.n || last != c.last {
 				t.Fatalf("pendingMessages = %d, %d; want %d, %d", n, last, c.n, c.last)
 			}

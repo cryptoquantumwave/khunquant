@@ -45,5 +45,33 @@ func leftOutFact(thai bool, n int) string {
 	return "leaves out " + strconv.Itoa(n) + " accounts that can't be read"
 }
 
-// lineText names the level an alert was set at.
-func lineText(thai bool, threshold string) string { return say(thai, "line ", "เส้น ") + threshold }
+// lineText names the level an alert was set at, and says so when the value was over it all
+// along.
+func lineText(thai, above bool, threshold string, how crossed) string {
+	line := say(thai, "line ", "เส้น ") + threshold
+	switch {
+	case !how.already || how.when != "":
+		return line
+	case thai && above:
+		return "อยู่เหนือ" + line + " อยู่แล้ว"
+	case thai:
+		return "อยู่ต่ำกว่า" + line + " อยู่แล้ว"
+	case above:
+		return "already above " + line
+	}
+	return "already below " + line
+}
+
+// whenFact is when a value went over the line, or, if nobody saw it go over, a time at
+// which it was over. Empty for now.
+func whenFact(thai, above bool, how crossed) string {
+	switch {
+	case how.when == "":
+		return ""
+	case !how.already:
+		return say(thai, "crossed ", "ข้ามเมื่อ ") + how.when
+	case above:
+		return say(thai, "was above it ", "อยู่เหนือเส้นเมื่อ ") + how.when
+	}
+	return say(thai, "was below it ", "อยู่ต่ำกว่าเส้นเมื่อ ") + how.when
+}

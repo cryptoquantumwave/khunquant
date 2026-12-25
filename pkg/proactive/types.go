@@ -327,6 +327,10 @@ const (
 // MaxFactsRunes bounds Candidate.Facts.
 const MaxFactsRunes = 200
 
+// EvidenceAlready is the Evidence key, set to true, of an alert whose condition held before
+// it was looked at: nobody saw it begin, so no text may say that it has just happened.
+const EvidenceAlready = "already"
+
 // Candidate is "something might deserve attention", produced by triggers (or,
 // in Phase 1, by a heartbeat turn's respond_proactive call).
 type Candidate struct {
@@ -371,11 +375,14 @@ type Candidate struct {
 	// OwnerRequested says the owner asked for exactly this: the candidate is the firing
 	// of an alert the owner set (a price or an indicator crossing made by the alert
 	// tools, or migrated from the owner's own alert job). Attention does not hold it
-	// for the digest in quiet hours; every other rule applies to it as to any other
-	// candidate. It is a mark set by code and never text: it is not given to a model,
+	// for the digest in quiet hours, does not inhibit it and does not hold it to the
+	// daily budget; every other rule applies to it as to any other candidate. It is a mark set by code and never text: it is not given to a model,
 	// no model decision can set it, and the trigger registry clears it from any
 	// candidate whose spec is not one of those alerts (see triggers.OwnerAlertSpec).
 	OwnerRequested bool
+	// AskedAt is when the owner set the alert, with OwnerRequested. A notice from before it
+	// is no answer to the alert, so attention does not take the firing for a repeat of one.
+	AskedAt time.Time `json:"AskedAt,omitzero"`
 	// ForcedSkills are skills the turn that composes this candidate's message
 	// should carry in full (names only, a handful at most; the consumer caps the
 	// list and the length of each name). Empty for most triggers.

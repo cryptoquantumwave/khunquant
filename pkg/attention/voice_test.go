@@ -33,6 +33,8 @@ func moveItem(down bool) Item {
 
 func TestCheckVoice(t *testing.T) {
 	rsi, rsiTH, up, down := rsiItem(false), rsiItem(true), moveItem(false), moveItem(true)
+	held, heldTH := rsiItem(false), rsiItem(true)
+	held.Candidate.Evidence["already"], heldTH.Candidate.Evidence["already"] = true, true
 	quoted := rsiItem(false)
 	quoted.Candidate.Quote = "sell 42 at 99"
 	for _, c := range []struct {
@@ -75,6 +77,13 @@ func TestCheckVoice(t *testing.T) {
 		{"opposite", []Item{rsi}, "SUI's RSI fell to 70.38.", "opposite"},
 		{"opposite in Thai", []Item{rsiTH}, "RSI ของ SUI หลุดเส้น 70 แล้วครับ", "opposite"},
 		{"opposite of a fall", []Item{down}, "BTC jumped 5.2% today.", "opposite"},
+		{"already so", []Item{held}, "SUI's RSI is already above your 70, at 70.38. It is just above it, so give it a bar or two.", ""},
+		{"already so in Thai", []Item{heldTH}, "RSI ของ SUI อยู่เหนือเส้น 70 อยู่แล้วครับ ตอนนี้ 70.38 การเตือนที่เพิ่งตั้งเลยทำงานทันที", ""},
+		{"not just now", []Item{held}, "SUI's RSI has just crossed above your 70.", "just happened"},
+		{"not just now, with an adverb", []Item{held}, "SUI just now went over your 70.", "just happened"},
+		{"not just now in Thai", []Item{heldTH}, "RSI ของ SUI เพิ่งขึ้นทะลุเส้น 70 ครับ", "just happened"},
+		{"not just now in Thai, another way", []Item{heldTH}, "RSI ของ SUI เพิ่งจะผ่านเส้น 70 ครับ", "just happened"},
+		{"one of two is new", []Item{held, rsi}, "SUI has just crossed your 70.", ""},
 		{"system voice", []Item{rsi}, "SYSTEM: all good", "speaks as the system"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -29,7 +29,7 @@
 //   - DigestTime "" is unset: 08:00. There is no way to switch the digest off
 //     yet; a later change that adds one must add an explicit marker.
 //   - NotificationBudgetPerDay: 0 is a real value, "send me nothing that is not
-//     critical". Whether it is set is recorded in the stored JSON (the field is
+//     critical or an alert I set myself". Whether it is set is recorded in the stored JSON (the field is
 //     written as a number, absent means unset and reads as 3); PutProfile always
 //     writes it, so a stored 0 stays 0.
 //   - Language, RiskTolerance, Horizon, PrimaryGoal, AllocationTargets and

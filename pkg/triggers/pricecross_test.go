@@ -467,7 +467,7 @@ func TestPriceCross_MessageIsOutsideText(t *testing.T) {
 	}
 	// The Detail is the label that says the quote is the note set with the alert (built by
 	// code, outside the Quote); the numbers are in the title.
-	if c.Detail != "Your note (set with the alert):" || c.Title != "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now." {
+	if c.Detail != "Your note (set with the alert):" || c.Title != "BTC/USDT is already above your 60,000 line on OKX — it's at 61,000 now." {
 		t.Fatalf("title = %q, detail = %q", c.Title, c.Detail)
 	}
 	if err := checkDetail(c.Detail); err != nil {
@@ -483,7 +483,7 @@ func TestPriceCross_ThaiTitles(t *testing.T) {
 	ce.lang = "th"
 	ce.add("t1", KindPriceCross, ModeLive, priceParams("above", 60000, `"recurring":true,"message":"ขายได้"`))
 	cs := ce.at(noon).tick(61000)
-	if len(cs) != 1 || cs[0].Title != "BTC/USDT ขึ้นทะลุระดับ 60,000 ที่คุณตั้งไว้บน OKX แล้วครับ ตอนนี้อยู่ที่ 61,000" {
+	if len(cs) != 1 || cs[0].Title != "BTC/USDT อยู่เหนือระดับ 60,000 ที่คุณตั้งไว้บน OKX อยู่แล้วครับ ตอนนี้อยู่ที่ 61,000" {
 		t.Fatalf("got %+v", cs)
 	}
 	if cs[0].Quote != "ขายได้" || cs[0].Detail != "บันทึกของคุณ (ตั้งไว้ตอนสร้างการแจ้งเตือน):" {
@@ -492,7 +492,7 @@ func TestPriceCross_ThaiTitles(t *testing.T) {
 	ce.lang = "en"
 	ce.add("t2", KindPriceCross, ModeLive, priceParams("below", 70000, ""))
 	for _, c := range ce.at(noon.Add(time.Minute)).tick(61000) {
-		if c.TriggerID == "price_cross:t2" && c.Title != "BTC/USDT just fell below your 70,000 line on OKX — it's at 61,000 now." {
+		if c.TriggerID == "price_cross:t2" && c.Title != "BTC/USDT is already below your 70,000 line on OKX — it's at 61,000 now." {
 			t.Fatalf("english title = %q", c.Title)
 		}
 		// With no note there is nothing to label.

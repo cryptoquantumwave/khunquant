@@ -32,7 +32,7 @@ const (
 		"puts a line of facts for each candidate, so with several do not go through them one by one: say what " +
 		"matters. The figures you may use are those in the title and facts of the candidates, written in " +
 		"digits and rounded if you like. Use no other figure, work none out, and name no asset, pair or " +
-		"exchange the candidates do not name. One plain paragraph: no heading, list, link, bracket or label, " +
+		"exchange the candidates do not name. What a candidate calls already so did not just happen. One plain paragraph: no heading, list, link, bracket or label, " +
 		"and do not ask the owner to approve, confirm or answer anything."
 
 	// explainPrompt is what the turn is told besides when attention asked for an explanation.

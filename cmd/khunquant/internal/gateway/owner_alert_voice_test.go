@@ -18,9 +18,17 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/worldmodel"
 )
 
-// rsiAlert is an alert the owner set on RSI(14) 15m of SUI/THB, fired by a bar on which the
-// RSI is exactly rsi: over 14 bars one gain and one loss that make it so.
+// rsiAlert is an alert the owner set on RSI(14) 15m of SUI/THB, which has seen the RSI on the
+// other side of the line and is fired by a bar on which it is exactly rsi.
 func rsiAlert(t *testing.T, lang, direction string, line, rsi float64) attention.Item {
+	t.Helper()
+	far := map[string]string{"above": "below", "below": "above"}[direction]
+	return rsiFired(t, lang, direction, line, rsi, &triggers.State{Raw: []byte(`{"side":"` + far + `","armed":true}`)})
+}
+
+// rsiFired is what that alert says when the bar finds it in the state st. Over 14 bars one
+// gain and one loss make the RSI.
+func rsiFired(t *testing.T, lang, direction string, line, rsi float64, st *triggers.State) attention.Item {
 	t.Helper()
 	ctx := context.Background()
 	clk := perceptiontest.NewClock(partialStart)
@@ -50,7 +58,7 @@ func rsiAlert(t *testing.T, lang, direction string, line, rsi float64) attention
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := tr.Evaluate(ctx, store.View(), d, &triggers.State{})
+	cs, err := tr.Evaluate(ctx, store.View(), d, st)
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("candidates = %+v, %v", cs, err)
 	}
@@ -134,6 +142,33 @@ func TestOwnerAlerts_InBothVoices(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An alert set when its condition already held says so in both voices, and the agent may not
+// tell it as a crossing.
+func TestOwnerAlerts_AlreadySo(t *testing.T) {
+	const divider = "\n\n──────────\n\n"
+	for _, tc := range []struct{ lang, dir, template, facts, said, wrong string }{
+		{
+			intent.LanguageEnglish, "above", "RSI(14) 15m of SUI/THB is already above your 70 line on Bitkub — it's at 70.3845 now.",
+			"SUI/THB · RSI(14) 15m 70.38 · already above line 70 · Bitkub",
+			"SUI's 15-minute RSI is already over the 70 you gave me: it is at 70.4.", "SUI's RSI has just crossed your 70.",
+		},
+		{
+			intent.LanguageThai, "above", "RSI(14) 15m ของ SUI/THB อยู่เหนือระดับ 70 ที่คุณตั้งไว้บน Bitkub อยู่แล้วครับ ตอนนี้อยู่ที่ 70.3845",
+			"SUI/THB · RSI(14) 15m 70.38 · อยู่เหนือเส้น 70 อยู่แล้ว · Bitkub",
+			"RSI 15 นาทีของ SUI อยู่เหนือเส้น 70 อยู่ก่อนแล้วครับ ตอนนี้ 70.4", "RSI ของ SUI เพิ่งทะลุเส้น 70 ครับ",
+		},
+	} {
+		thai := tc.lang == intent.LanguageThai
+		item := rsiFired(t, tc.lang, tc.dir, 70, 70.3845, &triggers.State{})
+		for said, want := range map[string]string{tc.said: tc.said + divider + tc.facts, tc.wrong: tc.template} {
+			comp, _ := voiceOf(thai, said, nil)
+			if chat, _ := sentTexts(t, thai, comp, item); chat != want {
+				t.Errorf("%s: %q\ngot:\n%s\nwant:\n%s", tc.lang, said, chat, want)
+			}
+		}
 	}
 }
 

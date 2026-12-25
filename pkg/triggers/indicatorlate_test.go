@@ -161,8 +161,8 @@ func TestIndicatorCross_StillOverTheLineAfterAGapFollowsTheAlertsRules(t *testin
 	})
 	t.Run("first observation, fire_if_already", func(t *testing.T) {
 		ce := lateEnv(t, "en", "")
-		// nobody saw when it crossed, so no time is claimed.
-		const want = "SMA(2) 15m of SUI/THB just crossed above your ฿105 line on Bitkub — it's at ฿130 now."
+		// nobody saw it cross, so neither a time nor a crossing is claimed.
+		const want = "SMA(2) 15m of SUI/THB is already above your ฿105 line on Bitkub — it's at ฿130 now."
 		if cs := ce.read(over, 40, 0); len(cs) != 1 || cs[0].Title != want {
 			t.Fatalf("got %+v\nwant %q", cs, want)
 		}
@@ -233,11 +233,11 @@ func TestDCADue_JudgesTheNewestClosesOfACatchUpEvent(t *testing.T) {
 }
 
 // The longest late title, with the standing-order prefix, is not clipped.
-func TestCrossLateTitle_FitsATitle(t *testing.T) {
+func TestCrossTitle_LateOneFitsATitle(t *testing.T) {
 	symbol := strings.Repeat("W", maxAlertTokenLen)
 	when := whenText(true, noon.AddDate(-1, 0, 0), noon)
-	got := "คำสั่งประจำ: " + crossLateTitle(true, "MACD signal 15m ของ "+symbol, false, "settrade",
-		"-12345.12345678", "-12345.12345678", when)
+	got := "คำสั่งประจำ: " + crossTitle(true, "MACD signal 15m ของ "+symbol, false, "settrade",
+		"-12345.12345678", "-12345.12345678", crossed{already: true, when: when})
 	if len(got) > MaxTitleBytes || strings.HasSuffix(got, "…") {
 		t.Fatalf("%d bytes: %s", len(got), got)
 	}

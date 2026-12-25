@@ -170,7 +170,7 @@ func TestLearningOff_ByteIdentical(t *testing.T) {
 		var out [][2]string
 		for i, c := range []proactive.Candidate{
 			cand("a", notice), cand("b", proactive.SeverityWarning), cand("c", proactive.SeverityCritical, protective),
-			cand("d", proactive.SeverityInfo), cand("e", notice, ownerRequested), cand("a", notice), cand("f", notice, composeLLM),
+			cand("d", proactive.SeverityInfo), cand("e", notice, ownerRequested), cand("a", notice), cand("f", notice, composeLLM), cand("g", notice),
 		} {
 			d, err := g.Decide(context.Background(), c)
 			if err != nil {
@@ -180,12 +180,12 @@ func TestLearningOff_ByteIdentical(t *testing.T) {
 		}
 		return out
 	}
-	// Budget 3 (liveCfg): a, b and e are the three sends; the critical is not budgeted; a
-	// again is an in-flight repeat; f is over the budget. These are the decisions the
-	// table made before learning existed.
+	// Budget 3 (liveCfg): a, b and f are the three sends; the critical and the owner's alert
+	// e are not budgeted; a again is an in-flight repeat; g is over the budget. These are the
+	// decisions the table makes without learning.
 	golden := [][2]string{
 		{"notify", ReasonTemplate}, {"notify", ReasonTemplate}, {"notify", ReasonProtective}, {"digest", ReasonInfoToDigest},
-		{"notify", ReasonTemplate}, {"drop", ReasonDedupSame}, {"digest", ReasonBudget},
+		{"notify", ReasonTemplate}, {"drop", ReasonDedupSame}, {"escalate", ReasonComposeLLM}, {"digest", ReasonBudget},
 	}
 	off := newEnv(t)
 	if got := scenario(off.g, off); !reflect.DeepEqual(got, golden) {
@@ -233,7 +233,7 @@ func legacyEvaluate(c proactive.Candidate, f facts) (proactive.Disposition, stri
 		return proactive.DispDigest, ReasonQuietHours
 	case c.Severity == proactive.SeverityInfo:
 		return proactive.DispDigest, ReasonInfoToDigest
-	case c.Severity < proactive.SeverityCritical && f.SendsToday >= f.limitFor(c.Severity) && !f.JoinsPending:
+	case c.Severity < proactive.SeverityCritical && !c.OwnerRequested && f.SendsToday >= f.limitFor(c.Severity) && !f.JoinsPending:
 		return proactive.DispDigest, ReasonBudget
 	case c.Compose == proactive.ComposeLLM:
 		return proactive.DispEscalate, deliverReason(c, f, ReasonComposeLLM)

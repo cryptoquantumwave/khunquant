@@ -120,6 +120,12 @@ type State struct {
 	// fires again. It takes effect only for a spec whose effective mode is live: a
 	// shadow rehearsal never uses a one-shot up.
 	TurnOff bool
+	// Unheard, when set, is the state to keep in place of Raw if attention drops the
+	// evaluation's candidate without the owner being told and without having told them
+	// already (a mute, an inhibition, shadow mode): the spec is then not switched off and
+	// its intent not counted, so a one-shot alert is spent by a notice and by nothing else.
+	// It takes effect only for a spec whose own mode is live.
+	Unheard json.RawMessage
 }
 
 // Spec is the stored definition of one trigger.

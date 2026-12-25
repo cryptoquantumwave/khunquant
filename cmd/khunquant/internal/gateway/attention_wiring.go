@@ -157,7 +157,8 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 	}
 	if !acfg.Digest {
 		logger.WarnCF("attention", "Daily digest is switched off (proactive.attention.digest=false): "+
-			"items held back for quiet hours, Info severity or the budget are recorded and never sent", nil)
+			"items held back for quiet hours, Info severity or the budget are recorded and never sent; "+
+			"an alert the owner set that could not be delivered is still sent at digest time", nil)
 	}
 	runCtx, stop := context.WithCancel(context.Background())
 	r := &attentionRunner{cancel: stop, done: make(chan struct{})}

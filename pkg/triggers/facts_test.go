@@ -31,11 +31,11 @@ func TestFacts_OfEachKind(t *testing.T) {
 	}{
 		{"price", func(l func() string) proactive.Candidate {
 			tr := &priceCross{p: PriceCrossParams{Provider: "bitkub", Symbol: "BTC/THB", Direction: DirAbove, Threshold: 3e6}, cfg: CrossConfig{Language: l}}
-			return tr.candidate(3065440, proactive.TrustExchange, crossView{now: at})
+			return tr.candidate(3065440, crossed{}, proactive.TrustExchange, crossView{now: at})
 		}, "BTC/THB · ฿3,065,440 · line ฿3,000,000 · Bitkub", "BTC/THB · ฿3,065,440 · เส้น ฿3,000,000 · Bitkub"},
 		{"standing order", func(l func() string) proactive.Candidate {
 			tr := &priceCross{p: PriceCrossParams{Provider: "okx", Symbol: "SOL/USDT", Direction: DirBelow, Threshold: 150}, cfg: CrossConfig{Language: l}, intent: intentRef{id: "I1", order: true}}
-			return tr.candidate(149.5, proactive.TrustExchange, crossView{now: at})
+			return tr.candidate(149.5, crossed{}, proactive.TrustExchange, crossView{now: at})
 		}, "SOL/USDT · 149.5 · line 150 · OKX · standing order", "SOL/USDT · 149.5 · เส้น 150 · OKX · คำสั่งประจำ"},
 		{"move", func(l func() string) proactive.Candidate {
 			tr := &moveVsVol{p: DefaultMoveParams(), cfg: PortfolioConfig{Language: l}}

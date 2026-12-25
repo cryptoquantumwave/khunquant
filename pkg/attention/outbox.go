@@ -31,8 +31,9 @@ import (
 // Crash behaviour. Buffered decisions live in memory only. If the process dies
 // before a flush, their rows are in-flight reservations that expire after
 // pendingLease (10 minutes) and then stop counting against the budget and dedup;
-// nothing is delivered twice and nothing is stuck. On an orderly stop, Run
-// flushes the buffer once.
+// nothing is delivered twice and nothing is stuck. An alert the owner set is then put in
+// the next digest (queueLostAlerts), because the alert itself may be spent. On an orderly
+// stop, Run flushes the buffer once.
 //
 // Failed deliveries. A message the deliverer did not take is not given up on: it
 // is tried again after a short wait, a bounded number of times (see retry.go),

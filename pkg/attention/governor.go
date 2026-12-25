@@ -80,6 +80,18 @@ type Decision struct {
 	At       time.Time
 }
 
+// Unheard reports whether the decision leaves the owner knowing nothing: it was dropped or
+// only logged, and not because they have been told of it or have it queued.
+func (d Decision) Unheard() bool {
+	switch d.Disposition {
+	case proactive.DispLog:
+		return true
+	case proactive.DispDrop:
+		return d.Reason != ReasonDedupSame && d.Reason != ReasonDedupQueued
+	}
+	return false
+}
+
 // Delivery is the outcome of an attempt to put a Decision in front of the
 // owner. It is local to this package so attention need not import pkg/notify.
 type Delivery struct {
@@ -179,6 +191,7 @@ func New(db *sql.DB, p ProfileSource, cfg config.AttentionConfig, effectiveMode 
 // before any transaction opens: the profile is another package's store.
 type profileFacts struct {
 	inActive   bool
+	thai       bool
 	budget     int
 	dayStartMs int64
 	dayEndMs   int64
@@ -196,6 +209,7 @@ func (g *Governor) loadProfile(ctx context.Context, now time.Time) profileFacts 
 	end := time.Date(nl.Year(), nl.Month(), nl.Day()+1, 0, 0, 0, 0, loc)
 	return profileFacts{
 		inActive:   prof.InActiveHours(now),
+		thai:       prof.Language == intent.LanguageThai,
 		budget:     max(prof.NotificationBudgetPerDay, 0),
 		dayStartMs: start.UnixMilli(),
 		dayEndMs:   end.UnixMilli(),
@@ -320,6 +334,11 @@ func (g *Governor) Decide(ctx context.Context, c proactive.Candidate) (Decision,
 	if lrn != nil {
 		lr = learnRecord(lrn, c, f, d)
 	}
+	if c.OwnerRequested && f.AlertsToday == ownerAlertsPerDay-1 &&
+		(d.Disposition == proactive.DispNotify || d.Disposition == proactive.DispEscalate) {
+		// Before the Detail's own lines: the last of them can be the label of the Quote.
+		d.Candidate.Detail = strings.TrimSpace(lastAlertText(pf.thai) + "\n" + d.Candidate.Detail)
+	}
 	if d.Reason == ReasonShadow {
 		// Coalesce: the same situation was already logged at this severity or
 		// higher within the hour. Return that decision and write nothing.
@@ -355,26 +374,41 @@ func (g *Governor) gather(ctx context.Context, tx *sql.Tx, c proactive.Candidate
 
 	window := g.dedupWindow(c)
 	leaseStart := now.Add(-pendingLease).UnixMilli()
+	windowStart := now.Add(-window).UnixMilli()
+	asked := int64(0) // what the owner heard before they set the alert is no answer to it
+	if c.OwnerRequested && !c.AskedAt.IsZero() {
+		asked = c.AskedAt.UnixMilli()
+	}
 	st, err := readState(ctx, tx, c.DedupKey)
 	if err != nil {
 		return nil, err
 	}
-	if st.exists && st.lastSeverity >= c.Severity && nowMs-st.lastSentMs < window.Milliseconds() {
+	if st.exists && st.lastSeverity >= c.Severity && st.lastSentMs > windowStart && st.lastSentMs >= asked {
 		f.DedupHit = true
 	}
 	// A protective Critical is not held back by an in-flight decision: if its
 	// caller crashed before reporting, the lease would silence the one alert that
 	// must not wait. A duplicate liquidation warning costs less than a missed one.
 	if !f.DedupHit && !isProtectiveCritical(c) {
-		if f.DedupHit, err = inFlight(ctx, tx, c.DedupKey, c.Severity, leaseStart); err != nil {
+		if f.DedupHit, err = inFlight(ctx, tx, c.DedupKey, c.Severity, max(leaseStart, asked-1)); err != nil {
 			return nil, err
 		}
 	}
-	if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, now.Add(-window).UnixMilli()); err != nil {
+	if f.QueuedHit, err = queuedDigest(ctx, tx, c.DedupKey, c.Severity, max(windowStart, asked-1)); err != nil {
 		return nil, err
 	}
 	if f.SendsToday, f.JoinsPending, err = sendsToday(ctx, tx, pf.dayStartMs, pf.dayEndMs, leaseStart, g.groupWindow().Milliseconds(), nowMs); err != nil {
 		return nil, err
+	}
+	if c.OwnerRequested {
+		if f.AlertsToday, err = alertsToday(ctx, tx, c.TriggerID, pf.dayStartMs); err != nil {
+			return nil, err
+		}
+		if f.overAlertLimit(c) && !f.QueuedHit {
+			if f.QueuedHit, err = limitQueued(ctx, tx, c.TriggerID, pf.dayStartMs); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// An alert the owner set is never inhibited (rule 5), so no inhibitor is looked up.
 	if !isProtectiveCritical(c) && !c.OwnerRequested {

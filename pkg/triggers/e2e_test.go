@@ -39,9 +39,9 @@ func (s stage) Evaluate(ctx context.Context, v engine.View, d engine.Diff) ([]pr
 	return s.r.Evaluate(ctx, wv, wd)
 }
 
-func (s stage) Committed(ctx context.Context, ids []string) {
+func (s stage) Committed(ctx context.Context, ids, unheard []string) {
 	if !s.dropCommits {
-		s.r.Committed(ctx, ids)
+		s.r.Committed(ctx, ids, unheard...)
 	}
 }
 

@@ -21,7 +21,7 @@ fetch OHLCV → compute indicators → interpret signals → report to user
 ## Tools
 
 ### calculate_indicators
-Compute one or more technical indicators from live OHLCV data. Returns the last 5 values per indicator.
+Compute one or more technical indicators from live OHLCV data. Returns the last 5 values per indicator, newest last. While the newest bar is still open the result says so and gives the value of the last closed bar as well: judge a signal on that one, as the alerts do.
 - `provider`, `account`, `symbol`: as per market-data skill
 - `timeframe`: candle interval (1m – 1w)
 - `limit`: bars to fetch (20–500, default 100)

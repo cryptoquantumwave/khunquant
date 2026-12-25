@@ -193,7 +193,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 			heading = "การแจ้งเตือนจากภายนอก: " + name
 			text = "ได้รับการแจ้งเตือน"
 		}
-		return "external:" + name, heading, text + delayedNote(d, thai) + heldNote(d.Reason, thai)
+		return "external:" + name, heading, text + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
 	case strings.HasPrefix(c.DedupKey, kindPrefixNews):
 		heading = "News"
 		if thai {
@@ -206,7 +206,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 				break
 			}
 		}
-		return "\x00news", heading, text + delayedNote(d, thai) + heldNote(d.Reason, thai)
+		return "\x00news", heading, text + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
 	}
 	subject := oneLine(c.Subject, maxDigestSubject)
 	if subject == "" {
@@ -215,7 +215,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 			subject = "ทั่วไป"
 		}
 	}
-	return "s:" + subject, subject, titleLine(c) + delayedNote(d, thai) + heldNote(d.Reason, thai)
+	return "s:" + subject, subject, titleLine(c) + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
 }
 
 // externalNameOf reads the name out of the title of an external alert: the sentence the
@@ -240,19 +240,25 @@ func titleLine(c proactive.Candidate) string {
 }
 
 // delayedNote marks an item that missed its own message (see DeferToDigest). At is when
-// it was raised, in the zone PendingDigest put it in.
-func delayedNote(d Decision, thai bool) string {
+// it was raised, in the zone PendingDigest put it in, with its date once that is more than a
+// day ago.
+func delayedNote(d Decision, now time.Time, thai bool) string {
 	if d.Reason != ReasonDeferred || d.At.IsZero() {
 		return ""
 	}
-	if thai {
-		return " (ส่งช้า: เกิดเมื่อ " + d.At.Format("15:04") + " ส่งไม่ทันเวลา)"
+	at := d.At.Format("15:04")
+	if now.Sub(d.At) > 24*time.Hour {
+		at = dateStamp(d.At, thai)
 	}
-	return " (delayed: raised at " + d.At.Format("15:04") + ", could not be delivered on time)"
+	if thai {
+		return " (ส่งช้า: เกิดเมื่อ " + at + " ส่งไม่ทันเวลา)"
+	}
+	return " (delayed: raised at " + at + ", could not be delivered on time)"
 }
 
 // heldNote says, in words built by code, why an item the owner would have been messaged
-// about is in the digest, when learning is the reason. It is "" for every other reason.
+// about is in the digest, when learning or an alert's own limit is the reason. It is "" for
+// every other reason.
 func heldNote(reason string, thai bool) string {
 	switch reason {
 	case ReasonLowAcceptance:
@@ -260,6 +266,11 @@ func heldNote(reason string, thai bool) string {
 			return " (เก็บไว้ในสรุปประจำวัน: ช่วงหลังคุณเห็นว่ามีประโยชน์น้อย)"
 		}
 		return " (held for the digest: you found these less useful recently)"
+	case ReasonOwnerAlertLimit:
+		if thai {
+			return " (ดังต่อหลังจากส่งข้อความครบ " + strconv.Itoa(ownerAlertsPerDay) + " ครั้งในวันเดียว)"
+		}
+		return " (it kept going off after " + strconv.Itoa(ownerAlertsPerDay) + " messages in one day)"
 	case ReasonHoldout:
 		if thai {
 			return " (เก็บไว้ในสรุปประจำวัน: การตรวจสอบตามปกติว่าเรื่องใดควรส่งข้อความ)"

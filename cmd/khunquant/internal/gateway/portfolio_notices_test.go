@@ -241,14 +241,8 @@ func TestNotices_SourceRecoveryCarriesTheAccountsThatReturned(t *testing.T) {
 	if back, _ := got[0].Evidence["accounts_back"].([]string); !slices.Equal(back, []string{"okx/OKX Main"}) {
 		t.Fatalf("accounts_back = %v", got[0].Evidence["accounts_back"])
 	}
-	// The sentences the digest prints.
-	for key, want := range map[string]string{
-		"back_line":  "ผมกลับมาอ่านบัญชี OKX Main (OKX) ได้แล้วครับ",
-		"still_line": "ยังอ่านไม่ได้: 1 (Bitkub), b (OKX) ครับ",
-	} {
-		if got[0].Evidence[key] != want {
-			t.Errorf("%s = %v", key, got[0].Evidence[key])
-		}
+	if still, _ := got[0].Evidence["accounts_still"].([]string); !slices.Equal(still, []string{"bitkub/1", "okx/b"}) {
+		t.Fatalf("accounts_still = %v", got[0].Evidence["accounts_still"])
 	}
 }
 

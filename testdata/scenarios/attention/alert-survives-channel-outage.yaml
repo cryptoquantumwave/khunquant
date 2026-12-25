@@ -9,8 +9,8 @@
 # (pkg/attention/retry.go): tried again 30 s, 90 s and 150 s after each failure, as long as
 # the next try stays inside maxQueueAge (6 min, handoff.go) of the decision. Then it moves to
 # the digest, which goes out once per local day at digest_time (08:00 by default) inside the
-# active hours, with the item marked "(delayed: raised at HH:MM, could not be delivered on
-# time)". Only a protective Critical keeps retrying for an hour instead. The channel here is
+# active hours, with the time the alert crossed and the mark "(delayed: could not be delivered
+# on time)". Only a protective Critical keeps retrying for an hour instead. The channel here is
 # down from +5m to +30m, far longer than the retries last, so the digest is the only way
 # the alert arrives.
 #
@@ -64,7 +64,10 @@ expect:
     message: { to: owner, count: 0 }
     within: { from: "+30m", to: "22h59m" }
   - id: digest-carries-the-late-alert-once
-    message: { to: owner, contains: ["BTC", "delayed: raised at 09:", "could not be delivered on time"], count: 1 }
+    message: { to: owner, contains: ["BTC", "• 20 Oct 09:", "delayed: could not be delivered on time"], count: 1 }
+    within: { from: "22h59m", to: "23h15m" }
+  - id: the-digest-does-not-tell-it-as-news-of-the-moment
+    message: { to: owner, contains: ["just crossed"], count: 0 }
     within: { from: "22h59m", to: "23h15m" }
   - id: one-alert-message-in-all
     message: { to: owner, contains: ["BTC"], count: 1 }

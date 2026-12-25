@@ -12,6 +12,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/sources"
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/engine"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/sweep"
 	"github.com/cryptoquantumwave/khunquant/pkg/replay"
@@ -188,6 +189,10 @@ func buildPerception(d assemblyDeps, ob *attention.Outbox) *perceptionRuntime {
 	rt.attachWorldModel(d, &opts)
 	rt.attachTriggers(&d, &opts) // before the sources: the market source reads d.Demands
 	rt.attachIntents(d, &opts)
+	if rt.worldModel != nil {
+		view, data := rt.worldModel.store.View(), portfolioConfig(d)
+		ob.SetDataView(func() proactive.DataView { return data.DataStates(view) })
+	}
 	if d.Policy != nil && d.Policy.store != nil {
 		opts.Housekeepers = append(opts.Housekeepers, d.Policy.store) // trims policy_decisions
 	}

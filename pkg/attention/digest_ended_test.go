@@ -103,8 +103,11 @@ func TestRenderDigest_AnOldOutageShowsItsDate(t *testing.T) {
 	at, now := bkkAt(-1, 4, 59), bkkAt(0, 8, 0) // 9 March, seen on 10 March
 	source := Decision{Candidate: outage, At: at}
 	accounts := Decision{Candidate: staleCand("data_stale:accounts:out1", "I can't read OKX Main (OKX).", "accounts_out", "okx/OKX Main"), At: at}
-	thaiAccounts := accounts
-	thaiAccounts.Candidate.Title = "ผมอ่านบัญชี OKX Main (OKX) ไม่ได้ครับ"
+	live := dataView(src("portfolio", proactive.DataQuiet, at, at), acct("okx/OKX Main", proactive.DataUnreadable, at, now))
+	render := func(d Decision, thai bool) string {
+		_, body, _ := (&Digest{Items: []Decision{d}, Thai: thai, Now: now}).render(live)
+		return body
+	}
 	for _, tc := range []struct {
 		thai bool
 		d    Decision
@@ -112,16 +115,16 @@ func TestRenderDigest_AnOldOutageShowsItsDate(t *testing.T) {
 	}{
 		{false, source, "Data sources\n• Portfolio data: paused since 9 Mar 04:59"},
 		{true, source, "แหล่งข้อมูล\n• ข้อมูลพอร์ต: ไม่มีข้อมูลเข้าตั้งแต่ 9 มี.ค. 04:59"},
-		{false, accounts, "Data sources\n• I can't read OKX Main (OKX), since 9 Mar 04:59"},
-		{true, thaiAccounts, "แหล่งข้อมูล\n• ผมอ่านบัญชี OKX Main (OKX) ไม่ได้ครับ ตั้งแต่ 9 มี.ค. 04:59"},
+		{false, accounts, "Data sources\n• Can't read: OKX Main (OKX) since 9 Mar 04:59"},
+		{true, accounts, "แหล่งข้อมูล\n• อ่านไม่ได้: OKX Main (OKX) ตั้งแต่ 9 มี.ค. 04:59"},
 	} {
-		if _, body, _ := renderDigestAt([]Decision{tc.d}, tc.thai, now); body != tc.want {
+		if body := render(tc.d, tc.thai); body != tc.want {
 			t.Errorf("body %q\nwant %q", body, tc.want)
 		}
 	}
 	// Today's shows only the hour.
 	source.At = bkkAt(0, 4, 59)
-	if _, body, _ := renderDigestAt([]Decision{source}, false, now); body != "Data sources\n• Portfolio data: paused since 04:59" {
+	if body := render(source, false); body != "Data sources\n• Portfolio data: paused since 04:59" {
 		t.Errorf("body %q", body)
 	}
 }
@@ -180,32 +183,5 @@ func TestDigest_ARecoveryAlreadyToldIsNotToldAgain(t *testing.T) {
 	e.tickAt(bkkAt(2, 8, 0))
 	if n := len(e.digests()); n != 1 {
 		t.Fatalf("%d digests", n)
-	}
-}
-
-// A source's "is back" names the accounts that returned with it, and those it still
-// cannot read: without them the line says more than is true.
-func TestDigest_ASourceRecoveryNamesItsAccounts(t *testing.T) {
-	for _, tc := range []struct {
-		thai              bool
-		back, still, body string
-	}{
-		{
-			false, "I can read OKX Main (OKX) again.", "Still can't read: b (OKX).",
-			"Data sources\n• Portfolio data: back to normal at 12:00\n• I can read OKX Main (OKX) again.\n" +
-				"• Still can't read: b (OKX).",
-		},
-		{
-			true, "ผมกลับมาอ่านบัญชี OKX Main (OKX) ได้แล้วครับ", "ยังอ่านไม่ได้: b (OKX) ครับ",
-			"แหล่งข้อมูล\n• ข้อมูลพอร์ต: กลับมาปกติตอน 12:00\n• ผมกลับมาอ่านบัญชี OKX Main (OKX) ได้แล้วครับ\n" +
-				"• ยังอ่านไม่ได้: b (OKX) ครับ",
-		},
-	} {
-		c := staleCand("data_stale:portfolio:ok1", "Portfolio data is back.", "accounts_back", "okx/OKX Main")
-		c.Evidence["back_line"], c.Evidence["still_line"] = tc.back, tc.still
-		_, body, _ := renderDigestAt([]Decision{{Candidate: c, At: bkkAt(0, 12, 0)}}, tc.thai, bkkAt(0, 13, 0))
-		if body != tc.body {
-			t.Errorf("thai=%v: body %q\nwant %q", tc.thai, body, tc.body)
-		}
 	}
 }

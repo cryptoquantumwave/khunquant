@@ -1,7 +1,8 @@
 package attention
 
 import (
-	"slices"
+	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,12 +18,16 @@ import (
 // knows are told apart by the prefix of the dedup key, which every trigger builds as
 // "<kind>:…" (pkg/triggers/keys.go; digest_render_test.go pins these strings to it, since
 // attention may not import the triggers). Anything else keeps its cleaned Subject as the
-// heading and its cleaned Title as the line.
+// heading, and its Facts, or for want of them its cleaned Title, as the line.
 //
-// Lines are made before the cut to maxDigestItems: the outage and recovery items of one
-// data source merge into one line (with local times and the final state), and lines that
-// came out equal collapse into one with a count. Merging after the cut would let a
-// source's "back" fall below it and leave a line that says the source is still paused.
+// A digest is read hours after what it tells, so a line opens with the time the thing
+// happened (see stamp) and its words claim no present: Facts has no tense, and the sentence
+// of an alert queued without Facts is put in the past (pastTitle).
+//
+// Lines are made before the cut to maxDigestItems: the items about data sources merge into
+// one line for each source and one for the accounts (digest_sources.go), and lines that came
+// out equal but for their time collapse into one with a count. Merging after the cut would
+// let a source's "back" fall below it and leave a line that says the source is still paused.
 //
 // An item's Quote is not rendered here. The digest has no session form for it (a
 // message with a Quote must carry one, see renderGroup), and the owner already got the
@@ -35,6 +40,10 @@ const (
 	kindPrefixAccountsBack = "data_stale:accounts:back"
 	kindPrefixExternal     = "external:"
 	kindPrefixNews         = "news_relevant:"
+	kindPrefixPrice        = "price_cross:"
+	kindPrefixIndicator    = "indicator_cross:"
+	kindPrefixTimeAt       = "time_at:"
+	kindPrefixRebase       = "drawdown:rebase:"
 
 	maxMergedOutages = 3
 )
@@ -58,30 +67,16 @@ func digestMore(n int, thai bool) string {
 	return "and " + strconv.Itoa(n) + " more"
 }
 
-// digestLine is one line of the body before it is grouped under its heading.
+// digestLine is one line of the body before it is grouped under its heading. A line about
+// data sources can be more than one sentence, each on its own.
 type digestLine struct {
 	group, heading string
-	text           string
+	text           []string
 	decisions      int
-	stale          *staleAcc // set for a data source's merged line
+	first, last    time.Time // when its items happened; zero for a line that says so itself
 }
 
-// staleAcc gathers the outage and recovery items of one data source.
-type staleAcc struct {
-	name   string
-	events []staleEvent
-}
-
-type staleEvent struct {
-	at         time.Time
-	bad        bool
-	unreadable bool
-	// back and still are the sentences a recovery carries about single accounts:
-	// those that returned with the source, and those it still cannot read.
-	back, still string
-}
-
-func renderOthers(items []Decision, thai bool, now time.Time) string {
+func renderOthers(items []Decision, know *knownData, thai bool, now time.Time) string {
 	n := len(items)
 	if n == 0 {
 		return ""
@@ -91,34 +86,45 @@ func renderOthers(items []Decision, thai bool, now time.Time) string {
 
 	var lines []*digestLine
 	byText := map[string]*digestLine{}
-	bySource := map[string]*digestLine{}
+	data := &dataSection{k: know, thai: thai, now: now, bySource: map[string]*sourceLine{}, mention: map[string]bool{}}
 	for _, d := range ranked {
-		if name, ev, ok := staleItem(d); ok {
-			l := bySource[name]
-			if l == nil {
-				l = &digestLine{group: "\x00stale", heading: staleHeading(thai), stale: &staleAcc{name: name}}
-				bySource[name] = l
+		if l, ok := data.add(d); ok {
+			if l != nil {
 				lines = append(lines, l)
 			}
-			l.stale.events = append(l.stale.events, ev)
-			l.decisions++
 			continue
 		}
-		group, heading, text := ordinaryLine(d, thai, now)
+		group, heading, text := ordinaryLine(d, thai)
+		at := itemTime(d)
+		if saysItsTime(d.Candidate) {
+			at = time.Time{}
+		}
 		key := group + "\x00" + text
 		if l := byText[key]; l != nil {
 			l.decisions++
+			if at.Before(l.first) {
+				l.first = at
+			}
+			if at.After(l.last) {
+				l.last = at
+			}
 			continue
 		}
-		l := &digestLine{group: group, heading: heading, text: text, decisions: 1}
+		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at}
 		byText[key] = l
 		lines = append(lines, l)
 	}
-	for _, l := range lines {
-		if l.stale != nil {
-			l.text = staleText(l.stale, thai, now)
-		} else if l.decisions > 1 {
-			l.text += " (×" + strconv.Itoa(l.decisions) + ")"
+	data.finish()
+	for _, l := range byText {
+		if !l.last.IsZero() {
+			when := stamp(l.first, now, thai)
+			if last := stamp(l.last, now, thai); last != when {
+				when += "–" + last
+			}
+			l.text[0] = when + " · " + l.text[0]
+		}
+		if l.decisions > 1 {
+			l.text[0] += " (×" + strconv.Itoa(l.decisions) + ")"
 		}
 	}
 
@@ -133,12 +139,8 @@ func renderOthers(items []Decision, thai bool, now time.Time) string {
 			order = append(order, l.group)
 			headings[l.group] = l.heading
 		}
-		byGroup[l.group] = append(byGroup[l.group], "• "+l.text)
-		if l.stale != nil {
-			// Part of the source's line, not items of their own.
-			for _, extra := range staleExtras(l.stale) {
-				byGroup[l.group] = append(byGroup[l.group], "• "+extra)
-			}
+		for _, text := range l.text {
+			byGroup[l.group] = append(byGroup[l.group], "• "+text)
 		}
 	}
 
@@ -158,25 +160,14 @@ func renderOthers(items []Decision, thai bool, now time.Time) string {
 	return b.String()
 }
 
-// ordinaryLine is the group, heading and text of an item that is not merged.
-func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text string) {
+// ordinaryLine is the group, heading and text of an item that is not merged, without the
+// time it happened.
+func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 	c := d.Candidate
+	notes := delayedNote(d, thai) + heldNote(d.Reason, thai)
 	switch {
-	// Single accounts that cannot be read, or can again. They go under the data
-	// sources, but are not merged into a source's outage.
-	case strings.HasPrefix(c.DedupKey, kindPrefixAccountsOut):
-		at := c.At
-		if at.IsZero() {
-			at = d.At
-		}
-		since := ", since "
-		if thai {
-			since = " ตั้งแต่ "
-		}
-		text = strings.TrimSuffix(titleLine(c), ".") + since + dayStamp(at.In(d.At.Location()), now, thai)
-		return "\x00stale", staleHeading(thai), text + heldNote(d.Reason, thai)
-	case strings.HasPrefix(c.DedupKey, kindPrefixAccountsBack):
-		return "\x00stale", staleHeading(thai), titleLine(c) + heldNote(d.Reason, thai)
+	case strings.HasPrefix(c.DedupKey, kindPrefixStale): // one that names no source or account
+		return "\x00stale", staleHeading(thai), titleLine(c) + notes
 	case strings.HasPrefix(c.DedupKey, kindPrefixExternal):
 		// The name is the candidate's Subject (the validated name of the request). An item
 		// queued by an older build has the name as its Title and no Subject.
@@ -193,7 +184,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 			heading = "การแจ้งเตือนจากภายนอก: " + name
 			text = "ได้รับการแจ้งเตือน"
 		}
-		return "external:" + name, heading, text + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
+		return "external:" + name, heading, text + notes
 	case strings.HasPrefix(c.DedupKey, kindPrefixNews):
 		heading = "News"
 		if thai {
@@ -206,7 +197,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 				break
 			}
 		}
-		return "\x00news", heading, text + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
+		return "\x00news", heading, text + notes
 	}
 	subject := oneLine(c.Subject, maxDigestSubject)
 	if subject == "" {
@@ -215,7 +206,7 @@ func ordinaryLine(d Decision, thai bool, now time.Time) (group, heading, text st
 			subject = "ทั่วไป"
 		}
 	}
-	return "s:" + subject, subject, titleLine(c) + delayedNote(d, now, thai) + heldNote(d.Reason, thai)
+	return "s:" + subject, subject, factLine(c, subject) + notes
 }
 
 // externalNameOf reads the name out of the title of an external alert: the sentence the
@@ -239,21 +230,73 @@ func titleLine(c proactive.Candidate) string {
 	return line
 }
 
-// delayedNote marks an item that missed its own message (see DeferToDigest). At is when
-// it was raised, in the zone PendingDigest put it in, with its date once that is more than a
-// day ago.
-func delayedNote(d Decision, now time.Time, thai bool) string {
-	if d.Reason != ReasonDeferred || d.At.IsZero() {
+// factLine is what happened, in words that are true later: the Facts without the subject
+// they open with (the heading says it), else the Title.
+func factLine(c proactive.Candidate, subject string) string {
+	line := oneLine(c.Facts, proactive.MaxFactsRunes)
+	if line == "" {
+		line = pastTitle(c)
+	}
+	if strings.HasPrefix(c.DedupKey, kindPrefixRebase) {
+		// The day of the notice, which is not the day it is read.
+		line = strings.NewReplacer("are unreliable today", "were unreliable that day",
+			"can't judge", "couldn't judge", " today", " that day", "วันนี้", "วันนั้น").Replace(line)
+	}
+	return strings.TrimPrefix(line, subject+" · ")
+}
+
+// The sentence of an alert that crossed its line (triggers.crossTitle), which speaks of the
+// moment it was written.
+var (
+	reJustCrossed = regexp.MustCompile(`\bjust (crossed above|fell below) `)
+	reIsAlready   = regexp.MustCompile(`\bis already (above|below) `)
+	reNowAt       = regexp.MustCompile(` — it's at (\S+) now\.$`)
+	reThaiNowAt   = regexp.MustCompile(`(?:ครับ)? ตอนนี้อยู่ที่ (\S+)(?: ครับ)?$`)
+)
+
+// pastTitle is the Title in the past tense, for the alerts whose sentence code wrote. Any
+// other is as it is.
+func pastTitle(c proactive.Candidate) string {
+	if !strings.HasPrefix(c.DedupKey, kindPrefixPrice) && !strings.HasPrefix(c.DedupKey, kindPrefixIndicator) {
+		return titleLine(c)
+	}
+	line := oneLine(c.Title, math.MaxInt) // cut only once the end of the sentence is put right
+	line = reJustCrossed.ReplaceAllString(line, "$1 ")
+	line = reIsAlready.ReplaceAllString(line, "was already $1 ")
+	line = reNowAt.ReplaceAllString(line, " — it was at $1.")
+	c.Title = reThaiNowAt.ReplaceAllString(line, " ตอนนั้นอยู่ที่ $1 ครับ")
+	return titleLine(c)
+}
+
+// itemTime is when the thing an item tells of happened, in the owner's zone, which
+// PendingDigest put At in.
+func itemTime(d Decision) time.Time {
+	at := d.Candidate.At
+	if at.IsZero() {
+		at = d.At
+	}
+	if !d.At.IsZero() {
+		at = at.In(d.At.Location())
+	}
+	return at
+}
+
+// saysItsTime reports whether the item's own words carry the moment it is about: a
+// reminder's, and that of a crossing seen late, which is not the time of the item.
+func saysItsTime(c proactive.Candidate) bool {
+	_, late := c.Evidence["crossed_at"]
+	return late || strings.HasPrefix(c.DedupKey, kindPrefixTimeAt)
+}
+
+// delayedNote marks an item that missed its own message (see DeferToDigest).
+func delayedNote(d Decision, thai bool) string {
+	switch {
+	case d.Reason != ReasonDeferred:
 		return ""
+	case thai:
+		return " (ส่งช้า: ส่งไม่ทันเวลา)"
 	}
-	at := d.At.Format("15:04")
-	if now.Sub(d.At) > 24*time.Hour {
-		at = dateStamp(d.At, thai)
-	}
-	if thai {
-		return " (ส่งช้า: เกิดเมื่อ " + at + " ส่งไม่ทันเวลา)"
-	}
-	return " (delayed: raised at " + at + ", could not be delivered on time)"
+	return " (delayed: could not be delivered on time)"
 }
 
 // heldNote says, in words built by code, why an item the owner would have been messaged
@@ -280,178 +323,6 @@ func heldNote(reason string, thai bool) string {
 	return ""
 }
 
-// ---- data sources ----------------------------------------------------------
-
-// staleItem reads a data source's outage or recovery item from its dedup key
-// (data_stale:<source>:stale<n> or :ok<n>). The reason (quiet or unreadable) is in the
-// evidence the trigger built; a candidate without it is called quiet.
-func staleItem(d Decision) (name string, ev staleEvent, ok bool) {
-	key := d.Candidate.DedupKey
-	if !strings.HasPrefix(key, kindPrefixStale) {
-		return "", staleEvent{}, false
-	}
-	rest := strings.TrimPrefix(key, kindPrefixStale)
-	i := strings.LastIndex(rest, ":")
-	if i <= 0 {
-		return "", staleEvent{}, false
-	}
-	name, tail := rest[:i], rest[i+1:]
-	switch {
-	case isCounted(tail, "stale"):
-		ev.bad = true
-	case isCounted(tail, "ok"):
-	default:
-		return "", staleEvent{}, false
-	}
-	reason, _ := d.Candidate.Evidence["reason"].(string)
-	ev.unreadable = ev.bad && reason == "unreadable"
-	if !ev.bad {
-		back, _ := d.Candidate.Evidence["back_line"].(string)
-		still, _ := d.Candidate.Evidence["still_line"].(string)
-		ev.back, ev.still = oneLine(back, maxDigestLineRune), oneLine(still, maxDigestLineRune)
-	}
-	ev.at = d.Candidate.At
-	if ev.at.IsZero() {
-		ev.at = d.At
-	}
-	if !d.At.IsZero() {
-		ev.at = ev.at.In(d.At.Location())
-	}
-	return name, ev, true
-}
-
-// isCounted reports whether s is word followed by digits only.
-func isCounted(s, word string) bool {
-	rest, ok := strings.CutPrefix(s, word)
-	if !ok || rest == "" {
-		return false
-	}
-	for _, r := range rest {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func staleHeading(thai bool) string {
-	if thai {
-		return "แหล่งข้อมูล"
-	}
-	return "Data sources"
-}
-
-// sourceLabel names a data source the gateway wires; any other name (a clean token, built
-// by the trigger from the source's own name) is shown as "Data source <name>".
-func sourceLabel(name string, thai bool) string {
-	switch name {
-	case "market":
-		if thai {
-			return "ข้อมูลตลาด"
-		}
-		return "Market data"
-	case "portfolio":
-		if thai {
-			return "ข้อมูลพอร์ต"
-		}
-		return "Portfolio data"
-	case "futures":
-		if thai {
-			return "ข้อมูลฟิวเจอร์ส"
-		}
-		return "Futures data"
-	case "news":
-		if thai {
-			return "ข่าว"
-		}
-		return "News"
-	}
-	name = oneLine(name, maxDigestSubject)
-	if thai {
-		return "แหล่งข้อมูล " + name
-	}
-	return "Data source " + name
-}
-
-// staleExtras is what a source's recoveries say about single accounts: every one
-// that returned, and what is still unreadable if the source's last news is a
-// recovery.
-func staleExtras(a *staleAcc) []string {
-	ev := append([]staleEvent(nil), a.events...)
-	sort.SliceStable(ev, func(i, j int) bool { return ev[i].at.Before(ev[j].at) })
-	var out []string
-	for _, e := range ev {
-		if e.back != "" && !slices.Contains(out, e.back) {
-			out = append(out, e.back)
-		}
-	}
-	if n := len(ev); n > 0 && ev[n-1].still != "" {
-		out = append(out, ev[n-1].still)
-	}
-	return out
-}
-
-// staleSegment is one stretch of a source's history in the digest.
-type staleSegment struct {
-	from, to   time.Time // to is zero while the source is still down
-	unreadable bool
-	backOnly   bool // only the recovery was queued: from is when it came back
-}
-
-// staleText is the one line of a data source: its outages as stretches with local times
-// and the state it ended in. The events are in rank order; they are put in time order here.
-func staleText(a *staleAcc, thai bool, now time.Time) string {
-	ev := append([]staleEvent(nil), a.events...)
-	sort.SliceStable(ev, func(i, j int) bool { return ev[i].at.Before(ev[j].at) })
-
-	var segs []staleSegment
-	open := false
-	for _, e := range ev {
-		switch {
-		case e.bad && !open:
-			segs = append(segs, staleSegment{from: e.at, unreadable: e.unreadable})
-			open = true
-		case e.bad:
-			// A second report inside the same outage: the stretch started earlier; it is
-			// unreadable if any report said so.
-			segs[len(segs)-1].unreadable = segs[len(segs)-1].unreadable || e.unreadable
-		case open:
-			segs[len(segs)-1].to = e.at
-			open = false
-		case len(segs) == 0:
-			segs = append(segs, staleSegment{from: e.at, backOnly: true})
-		}
-		// Any other recovery follows a recovery: the same one, said twice.
-	}
-	more := 0
-	if len(segs) > maxMergedOutages {
-		more = len(segs) - maxMergedOutages
-		segs = segs[len(segs)-maxMergedOutages:]
-	}
-	parts := make([]string, 0, len(segs))
-	for _, s := range segs {
-		parts = append(parts, segmentText(s, thai, now))
-	}
-	out := sourceLabel(a.name, thai) + ": " + strings.Join(parts, "; ")
-	if more > 0 {
-		if thai {
-			out += " (และก่อนหน้านี้อีก " + strconv.Itoa(more) + " ครั้ง)"
-		} else {
-			out += " (and " + strconv.Itoa(more) + " earlier)"
-		}
-	}
-	return out
-}
-
-// dayStamp is the hour of t, with its date before it when that is not the date of
-// now (or when now is zero, never).
-func dayStamp(t, now time.Time, thai bool) string {
-	if now.IsZero() || t.Format("2006-01-02") == now.In(t.Location()).Format("2006-01-02") {
-		return t.Format("15:04")
-	}
-	return dateStamp(t, thai)
-}
-
 var thaiMonths = [...]string{
 	"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
 }
@@ -464,36 +335,23 @@ func dateStamp(t time.Time, thai bool) string {
 	return t.Format("2 Jan 15:04")
 }
 
-func segmentText(s staleSegment, thai bool, now time.Time) string {
-	const dash = "–"
-	clock := func(t time.Time) string { return t.Format("15:04") }
-	switch {
-	case s.backOnly && thai:
-		return "กลับมาปกติตอน " + dayStamp(s.from, now, thai)
-	case s.backOnly:
-		return "back to normal at " + dayStamp(s.from, now, thai)
+const (
+	eveningHour = 18
+	noonHour    = 12
+)
+
+// stamp is a time as a digest made at now shows it: the hour alone on the digest's own day,
+// and in a morning digest for the evening before; any other with its date, since the hour
+// alone would be read as today's. With a zero now it is always the hour.
+func stamp(t, now time.Time, thai bool) string {
+	if now.IsZero() {
+		return t.Format("15:04")
 	}
-	state := "paused"
-	if thai {
-		state = "ไม่มีข้อมูลเข้า"
+	now = now.In(t.Location())
+	day := t.Format(time.DateOnly)
+	if day == now.Format(time.DateOnly) ||
+		now.Hour() < noonHour && t.Hour() >= eveningHour && day == now.AddDate(0, 0, -1).Format(time.DateOnly) {
+		return t.Format("15:04")
 	}
-	if s.unreadable {
-		state = "unreadable"
-		if thai {
-			state = "อ่านไม่ได้"
-		}
-	}
-	from := dayStamp(s.from, now, thai)
-	if !s.to.IsZero() && s.to.Format("2006-01-02") != s.from.Format("2006-01-02") {
-		from = dateStamp(s.from, thai)
-	}
-	switch {
-	case s.to.IsZero() && thai:
-		return state + "ตั้งแต่ " + from
-	case s.to.IsZero():
-		return state + " since " + from
-	case thai:
-		return state + " " + from + dash + clock(s.to) + " แล้วกลับมาปกติ"
-	}
-	return state + " " + from + dash + clock(s.to) + ", back to normal"
+	return dateStamp(t, thai)
 }

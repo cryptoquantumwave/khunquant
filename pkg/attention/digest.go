@@ -72,6 +72,9 @@ type Digest struct {
 	// Now is when the digest was made, in the owner's zone: a time on another day
 	// is written with its date.
 	Now time.Time
+	// Notices are the last decisions about data sources, oldest first, whatever became of
+	// them: what the Items about data sources alone do not say (see digest_sources.go).
+	Notices []Decision
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It
@@ -146,6 +149,10 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		}
 		return nil, commit(tx)
 	}
+	notices, err := dataNotices(ctx, tx, loc)
+	if err != nil {
+		return nil, err
+	}
 	if err := setMeta(ctx, tx, metaDigestAttempt, strconv.FormatInt(now.UnixMilli(), 10)); err != nil {
 		return nil, err
 	}
@@ -157,7 +164,9 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	for i := range items {
 		items[i].At = items[i].At.In(loc)
 	}
-	return &Digest{Day: day, Items: items, Thai: prof.Language == intent.LanguageThai, Now: now.In(loc)}, nil
+	return &Digest{
+		Day: day, Items: items, Thai: prof.Language == intent.LanguageThai, Now: now.In(loc), Notices: notices,
+	}, nil
 }
 
 // CompleteDigest reports how sending dg went. With Delivered=true every item is
@@ -406,27 +415,27 @@ func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 // order their best item ranks, and the rest are summarised as "and N more".
 // Titles and subjects can carry text from outside the process, so each is
 // reduced to one clean line here: a newline in a title never becomes a second
-// item line. An item deferred from a message that could not be delivered
-// (ReasonDeferred) ends with a "delayed" note giving the time it was raised, in
-// the zone of its At. The message carries no footer; the one kind of item that
-// needs the owner's answer, a memory suggestion, is rendered apart (see
-// renderMemoryBlock).
+// item line. A line opens with the time the thing happened, in the zone of the
+// item's At, and an item deferred from a message that could not be delivered
+// (ReasonDeferred) ends with a "delayed" note. The message carries no footer; the
+// one kind of item that needs the owner's answer, a memory suggestion, is
+// rendered apart (see renderMemoryBlock).
 func RenderDigest(items []Decision) (title, body string) {
 	title, body, _ = renderDigest(items, false)
 	return title, body
 }
 
-// renderDigest is RenderDigest plus the session form of the body. It is non-empty only
-// when the digest carries a memory suggestion: the suggested fact is shown to the owner
-// in the chat and is not kept in the session a model reads (SessionWithheld stands in
-// for it), so that a fact nobody approved is in no prompt.
 func renderDigest(items []Decision, thai bool) (title, body, sessionBody string) {
-	return renderDigestAt(items, thai, time.Time{})
+	return (&Digest{Items: items, Thai: thai}).render(proactive.DataView{})
 }
 
-// renderDigestAt is renderDigest for a digest made at now; with a zero now no time
-// is taken to be old.
-func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, sessionBody string) {
+// render is the title and body of the digest, plus the session form of the body. That is
+// non-empty only when the digest carries a memory suggestion: the suggested fact is shown
+// to the owner in the chat and is not kept in the session a model reads (SessionWithheld
+// stands in for it), so that a fact nobody approved is in no prompt. live is what is known
+// of the data sources at this moment. With a zero Now no time is taken to be old.
+func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody string) {
+	items, thai := dg.Items, dg.Thai
 	n := len(items)
 	if n == 0 {
 		return "", "", ""
@@ -442,7 +451,7 @@ func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, se
 			others = append(others, d)
 		}
 	}
-	body = renderOthers(others, thai, now)
+	body = renderOthers(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary
 		// items and never the end of a fact or a change the owner is about to approve.
@@ -450,6 +459,21 @@ func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, se
 		body = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true), body)
 	}
 	return digestTitle(n, thai), body, sessionBody
+}
+
+// withItems is notices and those of items that are not among them.
+func withItems(notices, items []Decision) []Decision {
+	seen := map[string]bool{}
+	for _, d := range notices {
+		seen[d.ID] = true
+	}
+	out := append([]Decision(nil), notices...)
+	for _, d := range items {
+		if !seen[d.ID] || d.ID == "" {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // maxDigestMemory is how many memory suggestions a digest shows: each is answered with

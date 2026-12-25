@@ -509,6 +509,9 @@
     "update_profile": {
       "enabled": true
     },
+    "list_recent_notices": {
+      "enabled": true
+    },
     "list_dir": {
       "enabled": true
     },

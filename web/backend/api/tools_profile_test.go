@@ -43,3 +43,24 @@ func TestProfileToolsCatalogAndToggle(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticesToolCatalogAndToggle(t *testing.T) {
+	cfg := config.DefaultConfig()
+	status := func() string {
+		for _, item := range buildToolSupport(cfg) {
+			if item.Name == tools.NameListRecentNotices {
+				return item.Status
+			}
+		}
+		return "missing"
+	}
+	if got := status(); got != "enabled" {
+		t.Fatalf("default status = %q, want enabled", got)
+	}
+	if err := applyToolState(cfg, tools.NameListRecentNotices, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tools.IsToolEnabled(tools.NameListRecentNotices) || status() != "disabled" {
+		t.Fatalf("not disabled (status %q)", status())
+	}
+}

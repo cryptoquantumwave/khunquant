@@ -71,7 +71,7 @@ func render(severity proactive.Severity, interventionID, title, body string) (re
 // proactive header line, then the (already cleaned) title and body.
 func sessionCopy(severity proactive.Severity, interventionID, title, body string) string {
 	var sess strings.Builder
-	sess.WriteString(headerPrefix + " · " + severity.String() + " · " + interventionID + "]")
+	sess.WriteString(sessionHeader(severity, interventionID))
 	if title != "" {
 		sess.WriteString("\n" + title)
 	}
@@ -79,6 +79,26 @@ func sessionCopy(severity proactive.Severity, interventionID, title, body string
 		sess.WriteString("\n" + body)
 	}
 	return sess.String()
+}
+
+func sessionHeader(severity proactive.Severity, interventionID string) string {
+	return headerPrefix + " · " + severity.String() + " · " + interventionID + "]"
+}
+
+// StripSessionHeader returns the content of an assistant message without the header line
+// that sessionCopy puts first, for showing the message to a person: the line is for the
+// model. Content whose first line is anything else is returned as it is.
+func StripSessionHeader(content string) string {
+	first, rest, _ := strings.Cut(content, "\n")
+	parts := strings.Split(strings.TrimSuffix(first, "]"), " · ")
+	if len(parts) != 3 || !validInterventionID(parts[2]) {
+		return content
+	}
+	severity, err := proactive.ParseSeverity(parts[1])
+	if err != nil || first != sessionHeader(severity, parts[2]) {
+		return content
+	}
+	return rest
 }
 
 // cleanTitle returns a single line of at most maxTitleRunes runes.

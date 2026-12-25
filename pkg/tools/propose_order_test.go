@@ -326,7 +326,7 @@ func TestEveryReadToolIsPlacedForTrust(t *testing.T) {
 	outside := map[string]bool{
 		NameReadFile: true, NameListDir: true, NameWebSearch: true, NameWebFetch: true, NameFindSkills: true,
 		NameLoadSkill: true, NameToolSearchRegex: true, NameToolSearchBM25: true, nameShortGrep: true,
-		nameShortExpand: true, NameListIntents: true,
+		nameShortExpand: true, NameListIntents: true, NameListRecentNotices: true,
 	}
 	var names []string
 	for name, class := range toolClasses {

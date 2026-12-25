@@ -370,7 +370,7 @@ func TestCeilingParity_WithMR010(t *testing.T) {
 	hb := ctxs["heartbeat"]
 	for _, name := range names {
 		c := ClassOf(name)
-		want := c == ClassRead || c == ClassNotify || c == ClassLocalState || name == NameSpawn
+		want := c == ClassRead && name != NameListRecentNotices || c == ClassNotify || c == ClassLocalState || name == NameSpawn
 		if got := eng.Ceiling(hb, name); got != want {
 			t.Errorf("heartbeat/%s (%s): engine ceiling %v, want %v", name, c, got, want)
 		}

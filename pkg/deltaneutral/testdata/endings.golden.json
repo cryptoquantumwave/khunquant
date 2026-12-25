@@ -1,0 +1,86 @@
+{
+  "close recovery": [
+    "Delta-neutral plan 3 (BTC/USDT): its close did not finish, and a leg may still be open\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปิดไม่จบ และอาจยังมีฝั่งหนึ่งเปิดค้างอยู่\n\nรายละเอียด: why it ended so"
+  ],
+  "close refused": [
+    "Delta-neutral plan 3 (BTC/USDT): it was not closed, and nothing was placed\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ยังไม่ได้ปิด และไม่มีการส่งคำสั่ง\n\nรายละเอียด: why it ended so"
+  ],
+  "close unrecorded": [
+    "Delta-neutral plan 3 (BTC/USDT): its close orders filled, but one of them could not be recorded\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): คำสั่งปิดจับคู่แล้ว แต่บันทึกรายการหนึ่งไม่ได้\n\nรายละเอียด: why it ended so"
+  ],
+  "closed": [
+    "Delta-neutral plan 3 (BTC/USDT): it is closed",
+    "แผน delta-neutral 3 (BTC/USDT): ปิดแล้ว"
+  ],
+  "closed, a recovery runs": [
+    "Delta-neutral plan 3 (BTC/USDT): it is closed, but a recovery close you approved is still running\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปิดแล้ว แต่คำสั่งปิดเพื่อกู้คืนที่คุณอนุมัติไว้ยังทำงานอยู่\n\nรายละเอียด: why it ended so"
+  ],
+  "closed, gone": [
+    "Delta-neutral plan 3 (BTC/USDT): it is closed, and its futures position was already gone from the exchange (closed by hand or liquidated)",
+    "แผน delta-neutral 3 (BTC/USDT): ปิดแล้ว โดยสถานะ futures ไม่อยู่บนกระดานแล้วตั้งแต่ก่อนปิด (ปิดเองหรือถูกล้างพอร์ต)"
+  ],
+  "closed, not saved": [
+    "Delta-neutral plan 3 (BTC/USDT): both legs are closed, but the plan could not be updated to closed\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปิดครบทั้งสองฝั่งแล้ว แต่อัปเดตแผนเป็นปิดไม่ได้\n\nรายละเอียด: why it ended so"
+  ],
+  "increased": [
+    "Delta-neutral plan 3 (BTC/USDT): its size was increased by $100, to $600.5 a leg",
+    "แผน delta-neutral 3 (BTC/USDT): เพิ่มขนาดแล้ว $100 เป็นฝั่งละ $600.5"
+  ],
+  "not opened": [
+    "Delta-neutral plan 3 (BTC/USDT): it was not opened, and no new position was taken\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ยังไม่ได้เปิด และไม่มีสถานะใหม่เกิดขึ้น\n\nรายละเอียด: why it ended so"
+  ],
+  "not resized": [
+    "Delta-neutral plan 3 (BTC/USDT): its size was not changed, and the position is as it was\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ขนาดไม่เปลี่ยน และสถานะยังเป็นเหมือนเดิม\n\nรายละเอียด: why it ended so"
+  ],
+  "nothing closed": [
+    "Delta-neutral plan 3 (BTC/USDT): it was not closed, and the position is as it was\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ยังไม่ได้ปิด และสถานะยังเป็นเหมือนเดิม\n\nรายละเอียด: why it ended so"
+  ],
+  "open recovery": [
+    "Delta-neutral plan 3 (BTC/USDT): its open did not finish, and one leg may be open without the other\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): เปิดไม่จบ และอาจมีฝั่งหนึ่งเปิดอยู่โดยไม่มีอีกฝั่ง\n\nรายละเอียด: why it ended so"
+  ],
+  "open refused": [
+    "Delta-neutral plan 3 (BTC/USDT): it was not opened, and no new position was taken\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ยังไม่ได้เปิด และไม่มีสถานะใหม่เกิดขึ้น\n\nรายละเอียด: why it ended so"
+  ],
+  "open unrecorded": [
+    "Delta-neutral plan 3 (BTC/USDT): both legs filled, but one fill could not be recorded\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): จับคู่ครบทั้งสองฝั่งแล้ว แต่บันทึกรายการหนึ่งไม่ได้\n\nรายละเอียด: why it ended so"
+  ],
+  "open, not saved": [
+    "Delta-neutral plan 3 (BTC/USDT): both legs filled, but the plan could not be updated to active\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): จับคู่ครบทั้งสองฝั่งแล้ว แต่อัปเดตแผนเป็นใช้งานไม่ได้\n\nรายละเอียด: why it ended so"
+  ],
+  "opened": [
+    "Delta-neutral plan 3 (BTC/USDT): it is open, and both legs filled",
+    "แผน delta-neutral 3 (BTC/USDT): เปิดแล้ว และจับคู่ครบทั้งสองฝั่ง"
+  ],
+  "reduced": [
+    "Delta-neutral plan 3 (BTC/USDT): its size was reduced by $100, to $400 a leg",
+    "แผน delta-neutral 3 (BTC/USDT): ลดขนาดแล้ว $100 เป็นฝั่งละ $400"
+  ],
+  "resize recovery": [
+    "Delta-neutral plan 3 (BTC/USDT): the change of its size did not finish, and the two legs may not match\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปรับขนาดไม่จบ และสองฝั่งอาจไม่ตรงกัน\n\nรายละเอียด: why it ended so"
+  ],
+  "resize refused": [
+    "Delta-neutral plan 3 (BTC/USDT): its size was not changed, and the position is as it was\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ขนาดไม่เปลี่ยน และสถานะยังเป็นเหมือนเดิม\n\nรายละเอียด: why it ended so"
+  ],
+  "resize unrecorded": [
+    "Delta-neutral plan 3 (BTC/USDT): both legs were resized, but one fill could not be recorded\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปรับขนาดครบทั้งสองฝั่งแล้ว แต่บันทึกรายการหนึ่งไม่ได้\n\nรายละเอียด: why it ended so"
+  ],
+  "resized, not saved": [
+    "Delta-neutral plan 3 (BTC/USDT): both legs were resized, but the plan's new size could not be saved\n\nwhy it ended so",
+    "แผน delta-neutral 3 (BTC/USDT): ปรับขนาดครบทั้งสองฝั่งแล้ว แต่บันทึกขนาดใหม่ของแผนไม่ได้\n\nรายละเอียด: why it ended so"
+  ]
+}

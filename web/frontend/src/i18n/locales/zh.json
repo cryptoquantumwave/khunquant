@@ -708,6 +708,7 @@
           "feature_connection": "无法读取的账户和数据",
           "feature_digest": "每日摘要",
           "feature_dca": "定投 (DCA) 计划：回执和未下单的运行",
+          "feature_delta_neutral": "Delta-neutral 计划：健康状况，以及开仓、平仓或调整规模的结果",
           "now_cognition_off": "目前使用模板发送，因为认知功能已关闭。请在“子系统”中开启。只有需要解释的警告仍可能调用模型。",
           "now_no_owner": "目前使用模板发送，因为尚未设置所有者聊天，或主动功能已关闭。",
           "now_budget": "最近一条使用了模板，因为预算已用完。",

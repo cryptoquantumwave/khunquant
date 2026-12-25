@@ -58,8 +58,8 @@ func anyByAgent(cfg *config.Config) bool {
 
 // agentWritesNotices reports whether the agent may be asked for the words of a notice under
 // cfg, so that a share of the budget is kept for them (cognition.Scheduler.ReserveForNotices):
-// with live triggers for any kind, without them for the alerts and the DCA plans of the cron
-// path, and for the digest while attention is live.
+// with live triggers for any kind, without them for what the
+// scheduled tasks and the workflows send, and for the digest while attention is live.
 func agentWritesNotices(cfg *config.Config) bool {
 	eff := cfg.Proactive.Effective()
 	switch {
@@ -70,5 +70,7 @@ func agentWritesNotices(cfg *config.Config) bool {
 	case eff.AttentionMode == config.ProactiveModeLive && cfg.WhoWrites(wording.Digest) == wording.ByAgent:
 		return true
 	}
-	return cfg.WhoWrites(wording.Alerts) == wording.ByAgent || cfg.WhoWrites(wording.DCA) == wording.ByAgent
+	return slices.ContainsFunc([]wording.Kind{wording.Alerts, wording.DCA, wording.DeltaNeutral}, func(k wording.Kind) bool {
+		return cfg.WhoWrites(k) == wording.ByAgent
+	})
 }

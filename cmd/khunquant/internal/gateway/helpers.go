@@ -725,7 +725,7 @@ type cronHooks struct {
 	Clock simclock.Clock
 	// Thai says whether code-built notices are worded in Thai; nil is English.
 	Thai func() bool
-	// Copies writes what is sent about a DCA plan into the chat's session; nil does not.
+	// Copies writes what is sent to a chat into its session; nil does not.
 	Copies *sentCopies
 	// Desk says who writes a message and writes it; nil is the template for all.
 	Desk *wording.Desk
@@ -825,7 +825,7 @@ func setupCronTool(
 			return res, err
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDeltaNeutral) && dnStore != nil {
-			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus)
+			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus, dnAlertDeps{desk: h.Desk, thai: h.Thai, copies: h.Copies})
 		}
 		if cronTool != nil {
 			return cronTool.ExecuteJob(ctx, job)

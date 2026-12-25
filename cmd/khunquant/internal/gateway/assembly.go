@@ -116,6 +116,8 @@ type sharedResources struct {
 	// wording counts who wrote the messages of the day. Per process: saving the setting
 	// reloads the config, and the page shows the counts next to it. A restart loses them.
 	wording wording.Tally
+	// flowWords lets one step of a workflow at a time wait for the agent's words (tellOwner).
+	flowWords sync.Mutex
 
 	// portfolioStats are the portfolio triggers' counters, per process
 	// (portfolio_triggers_wiring.go).

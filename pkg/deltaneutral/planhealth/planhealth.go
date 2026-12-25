@@ -13,6 +13,7 @@ package planhealth
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -130,42 +131,35 @@ func Severity(codes []string) string {
 	return "warn"
 }
 
-// RecommendedAction is the text recommended for a set of breach codes: the first
-// critical code decides among the critical ones, then the groups of danger codes and
-// the warnings in turn. Empty for no codes.
+// leadOrder is the order in which a code that is not critical decides what to recommend.
+var leadOrder = []string{
+	CodeSpotLegNotVisible, CodeFundingNegative, CodeFundingUnavailable, CodeMarginDanger, CodeLegMismatch, CodeDeltaDriftHigh,
+	CodeRecoveryRequired, CodeMaxDrawdownBreached, CodeFundingReversal, CodeFundingBelowMin, CodeExitSpreadTargetMet, CodeProfitTargetMet,
+}
+
+// Lead is the code of a set that decides what is recommended: the first critical one, else
+// the first in leadOrder, "" when none is known.
+func Lead(codes []string) string {
+	for _, c := range codes {
+		if IsCritical(c) {
+			return c
+		}
+	}
+	for _, c := range leadOrder {
+		if slices.Contains(codes, c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// RecommendedAction is the text recommended for a set of breach codes, that of its Lead.
+// Empty for no codes.
 func RecommendedAction(codes []string) string {
 	if len(codes) == 0 {
 		return ""
 	}
-	for _, code := range codes {
-		switch code {
-		case CodeDataUnavailable, CodeMarginCritical, CodeLiquidationDistanceLow:
-			return ActionText(code)
-		}
-	}
-	switch {
-	case hasAny(codes, CodeSpotLegNotVisible):
-		return ActionText(CodeSpotLegNotVisible)
-	case hasAny(codes, CodeFundingNegative, CodeFundingUnavailable, CodeMarginDanger):
-		return "Plan health has degraded. Review position and consider unwinding or rebalancing."
-	case hasAny(codes, CodeLegMismatch):
-		return ActionText(CodeLegMismatch)
-	case hasAny(codes, CodeDeltaDriftHigh):
-		return "Delta drift has exceeded policy threshold. Rebalance positions to restore hedge."
-	case hasAny(codes, CodeRecoveryRequired):
-		return ActionText(CodeRecoveryRequired)
-	case hasAny(codes, CodeMaxDrawdownBreached):
-		return ActionText(CodeMaxDrawdownBreached)
-	case hasAny(codes, CodeFundingReversal):
-		return "Funding rates are reversing. Monitor closely; consider unwinding if reversal sustains."
-	case hasAny(codes, CodeFundingBelowMin):
-		return "Current funding rate is below policy minimum. Plan profitability is declining."
-	case hasAny(codes, CodeExitSpreadTargetMet):
-		return "Exit spread target met. Consider unwinding to lock in gains from basis convergence."
-	case hasAny(codes, CodeProfitTargetMet):
-		return ActionText(CodeProfitTargetMet)
-	}
-	return "Plan threshold breached. Review metrics and consider appropriate action."
+	return ActionText(Lead(codes))
 }
 
 // ActionText is the recommended action for a single code, in English. It is advice
@@ -178,29 +172,28 @@ func ActionText(code string) string {
 		return "Margin ratio is critical. Consider reducing position size or unwinding immediately."
 	case CodeLiquidationDistanceLow:
 		return "Liquidation distance is dangerously low. Reduce position or add margin immediately."
+	case CodeFundingNegative, CodeFundingUnavailable, CodeMarginDanger:
+		return "Plan health has degraded. Review position and consider unwinding or rebalancing."
 	case CodeLegMismatch:
 		return "The spot and futures quantities no longer match. Rebalance a leg to restore the hedge."
+	case CodeDeltaDriftHigh:
+		return "Delta drift has exceeded policy threshold. Rebalance positions to restore hedge."
 	case CodeRecoveryRequired:
 		return "The plan needs recovery: an execution did not finish. Review its legs and finish or unwind them by hand."
 	case CodeMaxDrawdownBreached:
 		return "The plan's loss has passed its drawdown limit. Review it and consider unwinding."
+	case CodeFundingReversal:
+		return "Funding rates are reversing. Monitor closely; consider unwinding if reversal sustains."
+	case CodeFundingBelowMin:
+		return "Current funding rate is below policy minimum. Plan profitability is declining."
+	case CodeExitSpreadTargetMet:
+		return "Exit spread target met. Consider unwinding to lock in gains from basis convergence."
 	case CodeProfitTargetMet:
 		return "The plan's profit target is met. Consider unwinding to lock in the gain."
 	case CodeSpotLegNotVisible:
 		return "Spot leg not visible: sold, or in an earn product the API cannot read. Check the spot balance; if it was sold, the short is unhedged. Nothing is done automatically."
 	}
-	return RecommendedAction([]string{code})
-}
-
-func hasAny(codes []string, want ...string) bool {
-	for _, c := range codes {
-		for _, w := range want {
-			if c == w {
-				return true
-			}
-		}
-	}
-	return false
+	return "Plan threshold breached. Review metrics and consider appropriate action."
 }
 
 // Health labels, by score. They are the labels of deltaneutral.HealthLabel*.

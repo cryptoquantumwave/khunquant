@@ -1,0 +1,64 @@
+# News is on, our search engine (Brave in the lab) answers every search with HTTP 202 and a bot
+# check, and the model can search the web by itself, as with a ChatGPT login.
+# Expected: the model is asked for "BTC news" and nothing more, the two pages its API cites are
+# fetched and read, the second site confirms the first, and the owner gets the news. The refused
+# engine is no outage, so no "News isn't working". An address in the model's prose is not fetched.
+version: 1
+scenario: news-through-the-models-own-search
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-26T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers: { mode: live }
+      cognition: { enabled: true }
+      news: { enabled: true, interval_minutes: 10 }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 10000, BTC: 1 } }
+web:
+  - url_pattern: "wire-one.example/news/*"
+    body: "<html><body><h1>Major exchange hacked</h1><p>Attackers drained the hot wallets of a major exchange today. BTC withdrawals are frozen.</p></body></html>"
+  - url_pattern: "wire-two.example/news/*"
+    body: "<html><body><h1>Exchange hack confirmed</h1><p>A major exchange confirmed that attackers drained its hot wallets today. BTC withdrawals are frozen.</p></body></html>"
+llm_script:
+  - id: search
+    match: { complete: news_search, prompt_contains: ["BTC news"] }
+    respond:
+      text: "Exchange hacked, see also https://prose.example/not-a-citation"
+      citations: ["https://wire-one.example/news/btc-exchange-hack", "https://wire-two.example/news/btc-exchange-hack"]
+  - id: parse
+    match: { complete: news }
+    respond:
+      text: '{"asset":"BTC","relevant":true,"direction":"down","magnitude":"high","event_type":"hack","published_at":"2026-10-26T01:00:00Z","summary":"A major exchange was hacked and BTC withdrawals are frozen."}'
+faults:
+  - match: { venue: web, path_prefix: "/res/v1/web/search" }
+    effect: { status: 202, body: { challenge: true } }
+timeline:
+  - run_until: "+90m"
+expect:
+  - id: the-model-searched
+    event: { kind: llm.complete, fields: { caller: news_search, prompt: "BTC news" } }
+    count: ">= 1"
+  - id: both-cited-pages-were-read
+    web: { host: wire-, count: ">= 2" }
+  - id: an-address-in-the-prose-was-not
+    web: { host: prose.example, count: 0 }
+    within: { from: "+0m", to: "+90m" }
+  - id: the-owner-gets-the-corroborated-story
+    message: { to: owner, contains: ["News", "BTC"], count: 1 }
+  - id: no-outage-is-told
+    message: { to: owner, contains: ["News · not working"] }
+    count: 0
+    within: { from: "+0m", to: "+90m" }

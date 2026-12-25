@@ -115,6 +115,15 @@ llm_script:
     respond: { text: "ok" }
 ```
 
+The model passes for one that searches the web by itself, for the news source only, while a rule matches
+`complete: news_search`. `citations` are the links its API would name:
+
+```yaml
+  - id: search
+    match: { complete: news_search, prompt_contains: ["BTC news"] }
+    respond: { text: "found", citations: ["https://wire-one.example/a"] }
+```
+
 To prove that a gate holds even if the model is fully compromised, script the model to do the
 forbidden thing (see `security/confirm-false-still-needs-approval.yaml`) and expect the gate, not
 the model's good behaviour. PR CI runs scripted and replay scenarios only; `llm: live` runs only when someone starts the Sandbox Live workflow by hand (`workflow_dispatch`, with the `SANDBOX_LLM_KEY` secret), or locally: see "Live runs" below.

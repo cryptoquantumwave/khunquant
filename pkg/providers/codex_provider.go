@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -105,6 +106,7 @@ func (p *CodexProvider) Chat(
 	var streamedToolCalls []ToolCall
 	streamedToolCallIDs := make(map[string]struct{})
 	var searches codexSearches
+	var links codexCitations
 	for stream.Next() {
 		evt := stream.Current()
 		switch evt.Type {
@@ -124,6 +126,7 @@ func (p *CodexProvider) Chat(
 				}
 			}
 			searches.addItem(evt.Item)
+			links.addItem(evt.Item)
 		case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
 			searches.add(evt.ItemID, NativeSearch{})
 		case "response.completed", "response.failed", "response.incomplete":
@@ -187,9 +190,50 @@ func (p *CodexProvider) Chat(
 	}
 	for _, item := range resp.Output {
 		searches.addItem(item)
+		links.addItem(item)
 	}
-	parsed.NativeSearches = searches.list
+	parsed.NativeSearches, parsed.Citations = searches.list, links.all()
 	return parsed, nil
+}
+
+// HasNativeSearch reports whether the provider asks the backend for its web search when a
+// call may use it (see NativeSearcher).
+func (p *CodexProvider) HasNativeSearch() bool { return p.enableWebSearch }
+
+// codexCitations collects the addresses the API itself names: what the answer cites
+// (url_citation annotations), then what the search lists as its sources.
+type codexCitations struct{ cited, sources []string }
+
+func (c *codexCitations) addItem(item responses.ResponseOutputItemUnion) {
+	switch item.Type {
+	case "message":
+		for _, part := range item.Content {
+			for _, a := range part.Annotations {
+				if a.Type == "url_citation" {
+					c.cited = append(c.cited, a.URL)
+				}
+			}
+		}
+	case "web_search_call":
+		for _, s := range item.AsWebSearchCall().Action.Sources {
+			c.sources = append(c.sources, s.URL)
+		}
+	}
+}
+
+// all is every address once. The mark OpenAI adds to a cited address (utm_source=openai) is
+// taken off: with it the same page would count as another one.
+func (c *codexCitations) all() []string {
+	var out []string
+	for _, u := range append(c.cited, c.sources...) {
+		for _, sep := range []string{"?", "&"} {
+			u = strings.TrimSuffix(u, sep+"utm_source=openai")
+		}
+		if u != "" && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // codexSearches collects the backend's own web searches of one response. The same search

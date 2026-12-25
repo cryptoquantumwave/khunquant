@@ -20,6 +20,9 @@ func TestCompleteLightMarksNoNativeTools(t *testing.T) {
 	if sim.OptionNoNativeTools != providers.OptionNoNativeTools {
 		t.Fatalf("sim.OptionNoNativeTools = %q, providers.OptionNoNativeTools = %q", sim.OptionNoNativeTools, providers.OptionNoNativeTools)
 	}
+	if sim.OptionNativeSearch != providers.OptionNativeSearch {
+		t.Fatalf("sim.OptionNativeSearch = %q, providers.OptionNativeSearch = %q", sim.OptionNativeSearch, providers.OptionNativeSearch)
+	}
 	rec := &oneShotRecorder{reply: "x"}
 	al, _ := defaultWorkspaceLoop(t, rec)
 	if _, _, err := al.CompleteLight(context.Background(), "SYS", "USER", 100); err != nil {

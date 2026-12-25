@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,7 +22,7 @@ type CallInfo struct {
 	Origin string
 	TurnID string
 	Sender string
-	Caller string // news | seahorse | complete; "" for turns
+	Caller string // news | news_search | seahorse | complete; "" for turns
 	Model  string
 	Tools  []string // the tools offered
 }
@@ -239,6 +240,14 @@ func (e *Engine) ChatWith(ctx context.Context, lo *LiveOptions, msgs []protocolt
 	return d.resp, d.err
 }
 
+// scriptsNewsSearch reports whether a rule answers the news source's own search. Only then
+// does the scripted model pass for one that can search the web by itself.
+func (e *Engine) scriptsNewsSearch() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.ContainsFunc(e.rules, func(r Rule) bool { return r.Match.Complete == callerNewsSearch })
+}
+
 func (e *Engine) answer(ci CallInfo, msgs []protocoltypes.Message) decision {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -291,7 +300,12 @@ func (e *Engine) respond(ci CallInfo, r *Rule) decision {
 	specs := r.calls()
 	if len(specs) == 0 {
 		delete(e.loops, ci.TurnID)
-		return decision{rule: r.ID, resp: stop(r.Respond.Text, r.Respond.Usage)}
+		resp := stop(r.Respond.Text, r.Respond.Usage)
+		if len(r.Respond.Citations) > 0 {
+			resp.Citations = slices.Clone(r.Respond.Citations)
+			resp.NativeSearches = []protocoltypes.NativeSearch{{Action: "search"}}
+		}
+		return decision{rule: r.ID, resp: resp}
 	}
 	if ci.TurnID != "" { // without an id the turns cannot be told apart
 		if len(e.loops) > 1024 {

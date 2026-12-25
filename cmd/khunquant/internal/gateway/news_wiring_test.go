@@ -43,7 +43,7 @@ func newNewsProxy(t *testing.T) *newsProxy {
 		p.seen = append(p.seen, r.URL.Host)
 		p.mu.Unlock()
 		switch r.URL.Hostname() {
-		case "news.example.com":
+		case "news.example.com", "wire.sample.org":
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, "<html><body><script>evil()</script><p>Bitcoin spot ETF approved by the regulator.</p></body></html>")
 		case "redirect-ip.example.com":

@@ -911,7 +911,7 @@
           "note_proactive_off": "“模式”中的主动功能已关闭，因此这些开关目前都不会生效。",
           "note_news_needs_cognition": "新闻已开启但未生效：阅读文章属于有预算的认知任务，因此需要先开启认知。",
           "note_news_needs_triggers": "除非触发器为 shadow 或 live，否则新闻不会报告任何内容，因为没有人读取它发现的内容。",
-          "note_news_needs_web_search": "新闻需要网页搜索和网页抓取工具，并启用一个搜索提供商（配置，网页工具）。目前没有可用的，因此不会启动。",
+          "note_news_needs_web_search": "新闻需要开启网页搜索和网页抓取工具，并至少有一种搜索方式：ChatGPT 登录（模型可自行搜索）或搜索提供商（配置，网页工具）。目前条件不足，因此不会启动。",
           "note_triggers_need_perception": "没有感知就没有市场数据，触发器暂时什么也不会做。请开启感知。",
           "perception": {
             "title": "感知",
@@ -964,7 +964,7 @@
             "title": "新闻",
             "description": "阅读与您持有或关注的资产相关的新闻。文章由不带任何工具的模型调用来阅读。",
             "enabled": "启用新闻",
-            "enabled_hint": "需要开启认知、触发器，并有可用的网页搜索提供商。",
+            "enabled_hint": "需要开启认知、触发器，并能搜索网页：ChatGPT 登录或搜索提供商。",
             "interval_minutes": "间隔（分钟）",
             "interval_minutes_hint": "两次运行之间的时间，至少 {{min}}。仅在您的活跃时段内运行。",
             "max_assets": "每次运行的资产数",

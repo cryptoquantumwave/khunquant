@@ -25,12 +25,18 @@ import (
 // news spends apart from the composer and the reflection.
 const turnNewsParse proactive.TurnKind = "news_parse"
 
+// turnNewsSearch is the kind of a search by the owner's model. It is apart from the parse
+// because the budget judges a job by what its kind usually costs, and a search costs more.
+const turnNewsSearch proactive.TurnKind = "news_search"
+
 const (
 	// newsHeldMinWeight is the smallest share of the portfolio that makes a holding
 	// worth searching news for.
 	newsHeldMinWeight = 0.02
 	// newsParseDeadline bounds one parse job.
 	newsParseDeadline = 90 * time.Second
+	// newsSearchDeadline bounds one search job, in which the provider searches.
+	newsSearchDeadline = 2 * time.Minute
 	// newsProfileTimeout bounds a read of the profile or the watches.
 	newsProfileTimeout = 5 * time.Second
 )
@@ -73,8 +79,8 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 		return
 	}
 	search, fetch := newsWebTools(d)
-	if search == nil || fetch == nil {
-		skip("it needs the web_search and web_fetch tools, with a search provider configured")
+	if fetch == nil || (search == nil && !d.AgentLoop.CanSearchNews()) {
+		skip("it needs web_fetch, and web_search with a model that searches by itself or a search provider")
 		return
 	}
 	db, err := proactiveDB(d)
@@ -94,7 +100,8 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 
 	cfg := d.Cfg.Proactive.News
 	src := sources.NewNews(sources.NewsOptions{
-		Search:   newsSearcher{t: search},
+		Model:    newsModel{sched: d.Cognition.sched, can: d.AgentLoop.CanSearchNews, run: d.AgentLoop.SearchNewsLinks},
+		Search:   newsEngine(search),
 		Fetch:    newsFetcher{t: fetch},
 		Complete: newsCompleter{sched: d.Cognition.sched, run: d.AgentLoop.CompleteLight},
 		Seen:     store,
@@ -132,6 +139,14 @@ func newsWebTools(d assemblyDeps) (*tools.WebSearchTool, *tools.WebFetchTool) {
 	search, _ := st.(*tools.WebSearchTool)
 	fetch, _ := ft.(*tools.WebFetchTool)
 	return search, fetch
+}
+
+// newsEngine is the searcher over web_search, or nil when no search provider is usable.
+func newsEngine(t *tools.WebSearchTool) sources.NewsSearcher {
+	if t == nil {
+		return nil
+	}
+	return newsSearcher{t: t}
 }
 
 // newsSearcher adapts web_search (t, a *tools.WebSearchTool): it keeps the URL lines of the
@@ -203,37 +218,63 @@ type newsCompleter struct {
 }
 
 func (c newsCompleter) Complete(ctx context.Context, system, prompt string, maxTokens int) (string, error) {
-	box := make(chan string, 1)
-	ch, err := c.sched.Submit(ctx, cognition.Job{
-		Kind: turnNewsParse, Priority: cognition.PriReflection, Budgeted: true, Deadline: newsParseDeadline,
+	return newsJob(ctx, c.sched, turnNewsParse, newsParseDeadline, func(jctx context.Context) (string, providers.UsageInfo, error) {
+		return c.run(jctx, system, prompt, maxTokens)
+	})
+}
+
+// newsModel is the search by the owner's own model (AgentLoop.SearchNewsLinks), a budgeted
+// job like the parser's.
+type newsModel struct {
+	sched *cognition.Scheduler
+	can   func() bool
+	run   func(ctx context.Context, symbol string) ([]string, providers.UsageInfo, error)
+}
+
+func (m newsModel) Available() bool { return m.can() }
+
+func (m newsModel) SearchNews(ctx context.Context, symbol string) ([]string, error) {
+	return newsJob(ctx, m.sched, turnNewsSearch, newsSearchDeadline, func(jctx context.Context) ([]string, providers.UsageInfo, error) {
+		return m.run(jctx, symbol)
+	})
+}
+
+// newsJob runs one model call as a budgeted job of the given kind and returns its result.
+func newsJob[T any](ctx context.Context, sched *cognition.Scheduler, kind proactive.TurnKind, deadline time.Duration,
+	run func(ctx context.Context) (T, providers.UsageInfo, error),
+) (T, error) {
+	var none T
+	box := make(chan T, 1)
+	ch, err := sched.Submit(ctx, cognition.Job{
+		Kind: kind, Priority: cognition.PriReflection, Budgeted: true, Deadline: deadline,
 		Run: func(jctx context.Context) (cognition.Usage, error) {
-			text, u, err := c.run(jctx, system, prompt, maxTokens)
+			got, u, err := run(jctx)
 			if err != nil {
 				return cognition.Usage{}, err
 			}
-			box <- text
+			box <- got
 			return cognition.Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}, nil
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w (%v)", proactive.ErrTurnSkipped, err)
+		return none, fmt.Errorf("%w (%v)", proactive.ErrTurnSkipped, err)
 	}
 	select {
 	case res := <-ch:
 		switch {
 		case errors.Is(res.Err, cognition.ErrBudgetExhausted), errors.Is(res.Err, cognition.ErrStopped):
-			return "", fmt.Errorf("%w (%v)", proactive.ErrTurnSkipped, res.Err)
+			return none, fmt.Errorf("%w (%v)", proactive.ErrTurnSkipped, res.Err)
 		case res.Err != nil:
-			return "", res.Err
+			return none, res.Err
 		}
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return none, ctx.Err()
 	}
 	select {
-	case text := <-box:
-		return text, nil
+	case got := <-box:
+		return got, nil
 	default:
-		return "", errors.New("news: the parse produced no reply")
+		return none, errors.New("news: the job produced no reply")
 	}
 }
 

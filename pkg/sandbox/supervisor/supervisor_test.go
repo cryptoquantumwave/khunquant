@@ -200,7 +200,13 @@ func TestSupervisor_EnvAllowlist(t *testing.T) {
 }
 
 func TestSupervisor_RestartKillKeepsHome(t *testing.T) {
-	sup := newFake(t, sandboxEnv(t))
+	cfg := fakeConfig(sandboxEnv(t))
+	cfg.TermGrace = time.Minute // a slow runner must not turn the graceful restart into a kill
+	sup, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sup.Close(context.Background()) })
 	before, err := sup.Up(context.Background(), UpOptions{Name: "rk", FixturesFrom: repoFixtures(t)})
 	if err != nil {
 		t.Fatal(err)

@@ -605,8 +605,9 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		MonitorUSB: cfg.Devices.MonitorUSB,
 	}, d.State)
 	s.DeviceService.SetBus(msgBus)
+	s.DeviceService.SetWriting(d.Desk, thaiOwner(ownerLanguage(d)))
 	if s.NotifyService != nil {
-		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService})
+		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService, desk: d.Desk})
 	}
 	if err := s.DeviceService.Start(context.Background()); err != nil {
 		if d.Reload {

@@ -173,6 +173,9 @@ func whenText(thai bool, t, now time.Time) string {
 	return out + " " + t.Format("MST")
 }
 
+// When is a moment as whenText writes it, for the messages code writes elsewhere.
+func When(thai bool, t, now time.Time) string { return whenText(thai, t, now) }
+
 // minutes is a duration as a whole number of minutes.
 func minutes(d time.Duration) string { return fmtFixed(float64(int(d/time.Minute)), 0) }
 

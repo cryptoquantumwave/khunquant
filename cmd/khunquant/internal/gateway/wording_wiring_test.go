@@ -155,7 +155,7 @@ func TestAgentWritesNotices(t *testing.T) {
 		}
 	}
 	noAlerts := map[string]string{"alerts": "template"}
-	neither := map[string]string{"alerts": "template", "dca": "template", "delta_neutral": "template"}
+	neither := map[string]string{"alerts": "template", "dca": "template", "delta_neutral": "template", "system": "template"}
 	noDCA := map[string]string{"alerts": "template", "dca": "template"}
 	const shadow, live = config.ProactiveModeShadow, config.ProactiveModeLive
 	for name, tc := range map[string]struct {

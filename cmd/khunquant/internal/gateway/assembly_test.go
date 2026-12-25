@@ -502,9 +502,7 @@ func TestReload_CronWiringRunsOnEveryBuild(t *testing.T) {
 	asBeforeUpgrade(t, storePath)
 
 	f.build(f.initial)
-	if !notified("first brief") {
-		t.Fatal("first build: setupCronTool did not send the ceiling notice")
-	}
+	waitUntil(t, "the ceiling notice of the first build", func() bool { return notified("first brief") })
 
 	// A second pre-upgrade job appears while the services are down for a reload.
 	f.duringReload = func() {
@@ -514,9 +512,7 @@ func TestReload_CronWiringRunsOnEveryBuild(t *testing.T) {
 	if err := f.reload(nil); err != nil {
 		t.Fatal(err)
 	}
-	if !notified("second brief") {
-		t.Fatal("reload: setupCronTool did not run for the new generation")
-	}
+	waitUntil(t, "the ceiling notice of the new generation", func() bool { return notified("second brief") })
 	f.expectStatus("/api/cron/jobs", testMgmtToken, http.StatusOK)
 }
 

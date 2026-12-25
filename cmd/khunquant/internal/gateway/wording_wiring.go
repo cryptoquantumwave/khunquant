@@ -70,7 +70,7 @@ func agentWritesNotices(cfg *config.Config) bool {
 	case eff.AttentionMode == config.ProactiveModeLive && cfg.WhoWrites(wording.Digest) == wording.ByAgent:
 		return true
 	}
-	return slices.ContainsFunc([]wording.Kind{wording.Alerts, wording.DCA, wording.DeltaNeutral}, func(k wording.Kind) bool {
+	return slices.ContainsFunc([]wording.Kind{wording.Alerts, wording.DCA, wording.DeltaNeutral, wording.System}, func(k wording.Kind) bool {
 		return cfg.WhoWrites(k) == wording.ByAgent
 	})
 }

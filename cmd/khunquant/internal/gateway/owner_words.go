@@ -3,15 +3,19 @@ package gateway
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
 	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
+// tellOwnerTimeout bounds one delivery, whatever the words took.
+const tellOwnerTimeout = 90 * time.Second
+
 // tellOwner delivers n to the owner, in the words of whoever writes it, and reports whether it
 // went out. m is n as a message, without its text and its chat. Whatever the agent writes goes
-// into the session marked as the model's.
+// into the session marked as the model's, above n.SessionBody where n has one.
 //
 // waiting is for a caller that is a step of the workflow engine, whose workers are few: one of
 // them at a time waits for the agent's words, and what comes meanwhile is written by code. All
@@ -28,9 +32,14 @@ func tellOwner(ctx context.Context, ns *notify.Service, desk *wording.Desk, wait
 	w := writeOneAtATime(ctx, desk, waiting, m)
 	if w.Words != "" {
 		session := attention.SessionNoteMark + w.Text
+		if n.SessionBody != nil {
+			session = attention.SessionNoteMark + w.Words + "\n\n" + *n.SessionBody
+		}
 		n.Title, n.Body, n.SessionBody = "", w.Text, &session
 	}
-	res, err := ns.Deliver(context.WithoutCancel(ctx), n)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tellOwnerTimeout)
+	defer cancel()
+	res, err := ns.Deliver(ctx, n)
 	if err != nil || !res.Delivered {
 		return false
 	}

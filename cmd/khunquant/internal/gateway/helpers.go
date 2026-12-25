@@ -748,10 +748,15 @@ func setupCronTool(
 		cronService.SetClock(hooks[0].Clock)
 	}
 	cronService.SetOptions(cronOptionsFromConfig(cfg))
-	cronService.SetOnMissed(missedJobNotifier(msgBus))
-	if msgBus != nil {
-		sendCeilingNotices(msgBus, cronService) // once per job; see ceiling_notice.go
+	notices := &systemNotices{}
+	if len(hooks) > 0 {
+		notices.desk, notices.thai, notices.copies = hooks[0].Desk, hooks[0].Thai, hooks[0].Copies
 	}
+	if msgBus != nil {
+		notices.pub = msgBus
+	}
+	cronService.SetOnMissed(notices.missed)
+	cronService.SetOnStarted(func(ctx context.Context) { notices.sendCeilingNotices(ctx, cronService) }) // once per job
 
 	// Create and register CronTool if enabled
 	var cronTool *tools.CronTool

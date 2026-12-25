@@ -629,6 +629,7 @@
           "feature_digest": "Daily digest",
           "feature_dca": "DCA plans: receipts and runs without an order",
           "feature_delta_neutral": "Delta-neutral plans: health and how an open, a close or a resize ended",
+          "feature_system": "Scheduled tasks and system: missed tasks, limits, devices",
           "now_cognition_off": "Sent from the template now, because cognition is off. Turn it on under Sub-systems. Only a warning that needs explaining may still call the model.",
           "now_no_owner": "Sent from the template now, because no owner chat is set up or proactive is off.",
           "now_budget": "The last one came from the template, because the budget was used up.",

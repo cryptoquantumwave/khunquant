@@ -76,7 +76,7 @@ var specs = declare(
 	Spec{Digest, Switchable, "pkg/attention/digest.go:Digest.render", true},
 	Spec{DCA, Switchable, "cmd/khunquant/internal/gateway/dca_handler.go:dcaGateDeps.report", true},
 	Spec{DeltaNeutral, Switchable, "cmd/khunquant/internal/gateway/delta_neutral_handler.go:dnAlertDeps.message", true},
-	Spec{System, Switchable, "cmd/khunquant/internal/gateway/cron_wiring.go:missedJobMessage", false},
+	Spec{System, Switchable, "cmd/khunquant/internal/gateway/cron_wiring.go:missedJobMessage", true},
 	Spec{BackgroundCheck, Switchable, "pkg/attention/outbox.go:renderGroup", false},
 
 	Spec{Conversation, AgentOnly, "pkg/agent/cognition.go:AgentLoop.inboundSpec", true},

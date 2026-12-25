@@ -39,7 +39,7 @@ var senders = map[string]sender{
 	"pkg/attention/outbox.go:Outbox.deliver":              {1, "", door + " (Outbox.flushWith, by the kinds in it, and the digest)"},
 	gw + "attention_wiring.go:attentionDeliverer.Deliver": {1, "", door + " (the outbox)"},
 	"pkg/notify/notify.go:Service.Deliver":                {1, "", door},
-	gw + "owner_words.go:tellOwner":                       {1, "", door + " (dcaTeller, dnTeller)"},
+	gw + "owner_words.go:tellOwner":                       {1, "", door + " (dcaTeller, dnTeller, deviceNotifier)"},
 	"pkg/heartbeat/service.go:HeartbeatService.sendResponse": {1, BackgroundCheck, ""},
 	"pkg/proactive/sweep/runner.go:Runner.Run":               {1, BackgroundCheck, ""},
 
@@ -47,12 +47,8 @@ var senders = map[string]sender{
 	gw + "alert_handlers.go:alertSender.send": {1, Alerts, ""},
 	gw + "dca_handler.go:dcaGateDeps.publish": {1, DCA, ""},
 	gw + "delta_neutral_handler.go:dnAlertDeps.send": {1, DeltaNeutral, ""},
-
-	// Switchable, and written by code until their features are wired.
-	gw + "cron_wiring.go:missedJobNotifier":                            {1, System, ""},
-	gw + "ceiling_notice.go:sendCeilingNotices":                        {1, System, ""},
-	gw + "notify_wiring.go:deviceNotifier.NotifyInfo":                  {1, System, ""},
-	"pkg/devices/service.go:Service.sendNotification":                  {1, System, ""},
+	gw + "cron_wiring.go:systemNotices.send":         {1, System, ""},
+	"pkg/devices/service.go:Service.sendNotification": {1, System, ""},
 
 	// Written by code whatever the setting.
 	"pkg/approval/service.go:Service.deliverCard":         {1, Orders, ""},

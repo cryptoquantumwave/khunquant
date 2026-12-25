@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -42,7 +43,9 @@ func TestMissedJobNotifier_PublishesOneTemplatedMessage(t *testing.T) {
 		Schedule: cron.CronSchedule{Kind: "at", AtMS: &due, TZ: "Asia/Bangkok"},
 		Payload:  cron.CronPayload{Channel: "telegram", To: "chat-7"},
 	}
-	missedJobNotifier(msgBus)(job)
+	if err := (&systemNotices{pub: msgBus}).missed(context.Background(), job, false); err != nil {
+		t.Fatal(err)
+	}
 
 	select {
 	case msg := <-msgBus.OutboundChan():
@@ -67,8 +70,11 @@ func TestMissedJobNotifier_NoTargetOrBusIsQuiet(t *testing.T) {
 
 	due := time.Now().Add(-time.Hour).UnixMilli()
 	job := cron.CronJob{Name: "x", Schedule: cron.CronSchedule{Kind: "at", AtMS: &due}}
-	missedJobNotifier(msgBus)(job) // no channel/chat: nothing to publish to
-	missedJobNotifier(nil)(job)    // no bus: must not panic
+	for _, n := range []*systemNotices{{pub: msgBus}, {}} { // no channel or chat, and no bus either
+		if err := n.missed(context.Background(), job, false); err != nil {
+			t.Errorf("there is nobody to tell, now or later: %v", err)
+		}
+	}
 
 	select {
 	case msg := <-msgBus.OutboundChan():

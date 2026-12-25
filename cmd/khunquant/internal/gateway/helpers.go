@@ -569,9 +569,11 @@ func startAndRegisterSandbox(mux handleMux, cfg *config.Config, services *gatewa
 	sandbox.SetInstance(srv)
 
 	// Generate or reuse bearer token for API access (persist in config like DevMCP)
+	saved := true
 	if cfg.Debug.Sandbox.Token == "" {
 		cfg.Debug.Sandbox.Token = generateDevMCPToken()
 		if err := config.SaveConfig(internal.GetConfigPath(), cfg); err != nil {
+			saved = false
 			logger.WarnCF("sandbox", "Failed to persist sandbox token to config", map[string]any{"err": err.Error()})
 		}
 	}
@@ -581,7 +583,7 @@ func startAndRegisterSandbox(mux handleMux, cfg *config.Config, services *gatewa
 	mountSandboxAPI(mux, services, store, fixturesDir)
 
 	baseURL := srv.BaseURL()
-	fmt.Printf("🏜️  Sandbox: %s\n   Token:    %s\n", baseURL, services.SandboxToken)
+	fmt.Printf("🏜️  Sandbox: %s\n   Token:    %s\n", baseURL, tokenPlace("debug.sandbox.token", "KQ_SANDBOX_TOKEN", saved))
 	logger.WarnCF("sandbox",
 		fmt.Sprintf("Developer sandbox mode enabled at %s — disable in production", baseURL),
 		nil)
@@ -938,6 +940,7 @@ func registerDevMCP(
 	// saved to config or printed. Otherwise a token is auto-generated if not configured,
 	// then persisted so the WebUI status endpoint and later restarts read the same one.
 	token := cfg.Debug.DevMCP.Token
+	saved := true
 	lk, locked := sandbox.LockInfo()
 	if locked {
 		token = lk.Token
@@ -945,6 +948,7 @@ func registerDevMCP(
 		token = generateDevMCPToken()
 		cfg.Debug.DevMCP.Token = token
 		if err := config.SaveConfig(internal.GetConfigPath(), cfg); err != nil {
+			saved = false
 			logger.WarnCF("devmcp", "Failed to persist dev-mcp token to config", map[string]any{"err": err.Error()})
 		}
 	}
@@ -976,7 +980,7 @@ func registerDevMCP(
 
 	fmt.Printf("🔌 Dev MCP: %s\n", endpoint)
 	if !locked {
-		fmt.Printf("   Token:    %s\n", token)
+		fmt.Printf("   Token:    %s\n", tokenPlace("debug.dev_mcp.token", "KQ_DEV_MCP_TOKEN", saved))
 	}
 	logger.WarnCF("devmcp",
 		fmt.Sprintf("Developer MCP server enabled at %s — disable in production", endpoint),

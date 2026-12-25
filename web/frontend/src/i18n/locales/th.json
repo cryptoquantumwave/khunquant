@@ -1110,7 +1110,7 @@
       },
       "debug_dev_mcp_enabled": "Developer MCP Server (Debug)",
       "debug_dev_mcp_hint": "เปิดเผยข้อมูล Runtime ที่แก้ไขแล้วผ่าน localhost ปิดใช้งานในการใช้งาน",
-      "debug_dev_mcp_info": "เชื่อมต่อไคลเอ็นต์ MCP ไปยัง http://127.0.0.1:18790/dev-mcp — โทเค็นพร้อมใช้ในบันทึก Gateway ที่เริ่มต้น",
+      "debug_dev_mcp_info": "เชื่อมต่อไคลเอ็นต์ MCP ไปยัง http://127.0.0.1:18790/dev-mcp — โทเค็นอยู่ในไฟล์ config ที่คีย์ debug.dev_mcp.token",
       "debug_sandbox_enabled": "Sandbox Mode (Mock Data)",
       "debug_sandbox_hint": "ทราฟิก HTTP ของการแลกเปลี่ยนทั้งหมดถูกดักจับและส่งคืนข้อมูลจำลอง สำหรับการพัฒนาเท่านั้น",
       "debug_sandbox_warning": "เปิดใช้งาน Sandbox Mode — การตอบสนองของการแลกเปลี่ยนทั้งหมดเป็นข้อมูลจำลอง ราคา ยอดคงเหลือ และการเติมเต็มล่วงหน้าเป็นข้อมูลสมมติ ไม่มีการวางคำสั่งจริง ปิดใช้งานก่อนการเทพบด้วยข้อมูลประจำตัวจริง",

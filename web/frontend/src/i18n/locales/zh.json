@@ -1281,7 +1281,7 @@
       },
       "debug_dev_mcp_enabled": "开发者 MCP 服务器（调试）",
       "debug_dev_mcp_hint": "通过本地主机公开已编辑的运行时数据。在生产环境中保持禁用。",
-      "debug_dev_mcp_info": "连接 MCP 客户端到 http://127.0.0.1:18790/dev-mcp — 令牌在网关启动时的日志中可用",
+      "debug_dev_mcp_info": "连接 MCP 客户端到 http://127.0.0.1:18790/dev-mcp — 令牌在配置文件中，键为 debug.dev_mcp.token",
       "debug_sandbox_enabled": "沙盒模式（模拟数据）",
       "debug_sandbox_hint": "所有交易所 HTTP 流量被拦截并返回模拟数据。仅用于开发。",
       "debug_sandbox_warning": "沙盒模式已启用 — 所有交易所响应都是模拟数据。价格、余额和成交都是虚构的。不会下真单。使用真实凭据交易前禁用。",

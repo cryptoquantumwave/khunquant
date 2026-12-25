@@ -16,6 +16,10 @@ func TestCheckVoice_WhatBecameOfAnOrder(t *testing.T) {
 		{"buy", done, "DCA plan 3 bought 0.5 BTC.", true},
 		{"buy", done, "แผน DCA 3 ซื้อสำเร็จแล้ว 0.5 BTC ครับ", true},
 		{"buy", done, "DCA plan 3 bought 0.5 BTC. There is nothing you need to do.", true},
+		{"buy", done, "DCA plan 3 bought 0.5 BTC, its last. It won't buy again.", true},
+		{"buy", done, "DCA plan 3 bought 0.5 BTC and is off now, so there will be no more orders.", true},
+		{"buy", done, "แผน DCA 3 ซื้อ 0.5 BTC แล้วครับ แผนครบแล้ว จะไม่มีการซื้ออีก", true},
+		{"buy", done, "แผน DCA 3 ซื้อ 0.5 BTC แล้วครับ และจะไม่ซื้อเพิ่มอีก", true},
 		{"buy", done, "DCA plan 3 sold 0.5 BTC.", false},
 		{"buy", done, "แผน DCA 3 ขาย BTC แล้วครับ", false},
 		{"sell", done, "แผน DCA 3 ขาย BTC แล้วครับ", true},
@@ -23,6 +27,8 @@ func TestCheckVoice_WhatBecameOfAnOrder(t *testing.T) {
 		{"buy", done, "DCA plan 3 did not buy BTC.", false},
 		{"buy", done, "แผน DCA 3 ไม่ได้ซื้อ BTC ครับ", false},
 		{"buy", done, "The order of DCA plan 3 was rejected.", false},
+		{"buy", done, "แผน DCA 3 รอบนี้ไม่มีการซื้อครับ", false},
+		{"buy", none, "DCA plan 3 won't buy again.", false}, // it will: only this run did not
 
 		{"buy", none, "แผน DCA 3 ถึงรอบทำงานแล้ว แต่ไม่ได้ส่งคำสั่งเพราะยอดเงินไม่พอครับ รอบนี้จึงไม่มีการซื้อ", true},
 		{"buy", none, "แผน DCA 3 ถึงรอบซื้อแล้ว แต่ไม่มีคำสั่งซื้อขายเกิดขึ้นครับ", true},

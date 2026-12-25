@@ -28,6 +28,10 @@ var (
 	reNoClaim = regexp.MustCompile(`(?i)\b(?:placed|sent|bought|sold)\s(?:no|nothing)\b[^.,;:!?]*|\b(?:not|no|nothing|never|without|cannot|unable|whether|if|until|before|once|may|might|could|would|partly|partially|\w+n['\x{2019}]t)\b[^.,;:!?]*|` +
 		`\bfilled so far\b|จับคู่\S*\s?[0-9][0-9.,]*|(?:ไม่|อาจ|หรือไม่|ถ้า|หาก|ก่อน|จนกว่า|เมื่อ|บางส่วน)\S*|(?:ถึง|ครบ)(?:รอบ|เวลา|กำหนด)\S*`)
 
+	// What is not done any more: the end of a plan, next to its last trade.
+	reNoMore = regexp.MustCompile(`(?i)\b(?:won['\x{2019}]t|will\snot|will\sno\slonger)\s(?:\w+\s){0,2}(?:buy|sell|trade|place|order)\b(?:[^.,;:!?]*\b(?:again|more|anymore|longer)\b)?|\bno\s(?:more|further)\b[^.,;:!?]*|` +
+		`(?:จะ)?ไม่(?:มี)?(?:การ)?(?:ซื้อ|ขาย|ส่งคำสั่ง|ส่ง|มีคำสั่ง)\S*(?:อีก|เพิ่ม|ต่อ)`)
+
 	// An order by its side is a thing, and "คำสั่งซื้อแล้ว" says nothing of a purchase.
 	reThaiOrder = regexp.MustCompile(`คำสั่ง(?:ซื้อ|ขาย)`)
 
@@ -46,14 +50,15 @@ func checkTrade(note string, items []Item) error {
 		if side == "buy" && reSells.MatchString(plain) || side == "sell" && reBuys.MatchString(plain) {
 			return refuse(RuleTrade, "note has the wrong side of a %s order", side)
 		}
+		denied := reNoTrade.MatchString(reNoMore.ReplaceAllString(plain, " "))
 		claims := reNoClaim.ReplaceAllString(reThaiOrder.ReplaceAllString(plain, "คำสั่ง"), " ")
 		switch it.Candidate.Evidence[proactive.EvidenceOutcome] {
 		case proactive.OutcomeDone:
-			if reNoTrade.MatchString(plain) {
+			if denied {
 				return refuse(RuleTrade, "note says that an order that filled did not")
 			}
 		case proactive.OutcomeNone:
-			if !reNoTrade.MatchString(plain) || reTraded.MatchString(claims) || reOrdered.MatchString(claims) {
+			if !denied || reTraded.MatchString(claims) || reOrdered.MatchString(claims) {
 				return refuse(RuleTrade, "note does not say that no order was placed")
 			}
 		case proactive.OutcomeOpen:

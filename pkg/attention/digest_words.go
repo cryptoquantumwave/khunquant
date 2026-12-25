@@ -44,11 +44,12 @@ func toldItems(lines []*digestLine) []Item {
 	var out []Item
 	for _, l := range lines {
 		for _, it := range l.tell {
-			if it.untold || utf8.RuneCountInString(it.Candidate.Facts) > proactive.MaxFactsRunes {
+			withheld := it.Candidate.Trust == proactive.TrustUntrusted
+			if it.untold || !withheld && utf8.RuneCountInString(it.Candidate.Facts) > proactive.MaxFactsRunes {
 				return nil
 			}
 			it.Candidate.ID = "d" + strconv.Itoa(len(out)+1)
-			if it.Candidate.Trust == proactive.TrustUntrusted {
+			if withheld {
 				it.Say = nil // it cannot name what it is not told
 			}
 			out = append(out, it)
@@ -120,6 +121,10 @@ func tellOf(d Decision) Item {
 		if v, ok := c.Evidence[k]; ok {
 			it.Candidate.Evidence[k] = v
 		}
+	}
+	if it.Candidate.TriggerID == string(wording.DCA) {
+		// A plan's run was due. What it did is told by its receipt and not here.
+		it.Candidate.Evidence[proactive.EvidenceOutcome] = proactive.OutcomeOpen
 	}
 	subject := oneLine(c.Subject, maxDigestSubject)
 	base, _, _ := strings.Cut(subject, "/")

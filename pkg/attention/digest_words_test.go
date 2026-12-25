@@ -162,6 +162,37 @@ func TestDigestWords_SuggestionsStayCodes(t *testing.T) {
 	}
 }
 
+// A long line that is kept from the model anyway does not keep the digest from it.
+func TestDigestWords_ALongWithheldLine(t *testing.T) {
+	c := caseOf(t, false, "one item")
+	long := item("h", "heartbeat:x", strings.Repeat("a long thought ", 20), "", notice, 0.5, bkkAt(1, 2, 0), ReasonDeferred)
+	c.dg.Items = append(c.dg.Items, long)
+	w := &digestWriter{say: "I have had no market data since 04:59."}
+	if m := sendDigestWith(t, c, w, nil); !strings.HasPrefix(m.Body, w.say) || w.text != "Market data|Market data: paused since 04:59\n(withheld)\n" {
+		t.Errorf("told\n%s\nbody\n%s", w.text, m.Body)
+	}
+	c.dg.Items[1].Candidate.Trust = proactive.TrustExchange
+	c.dg.Items[1].Candidate.Subject = strings.Repeat("S", 60)
+	w = &digestWriter{say: "x"}
+	if sendDigestWith(t, c, w, nil); w.asked != 0 {
+		t.Error("the agent was told a line that does not fit whole")
+	}
+}
+
+// The line of a DCA run says that it was due, and the words may not make a purchase of it.
+func TestDigestWords_ADueRunIsNoPurchase(t *testing.T) {
+	due := item("d", "dca_due:3:1", "DCA plan 3 is due: buy BTC/THB", "BTC/THB", info, 0.2, bkkAt(0, 19, 0), ReasonInfoToDigest)
+	due.Candidate.TriggerID, due.Candidate.Trust = "dca_due:plan-3", proactive.TrustExchange
+	_, _, _, w := (&Digest{Items: []Decision{due}, Now: bkkAt(1, 8, 0)}).write(proactive.DataView{})
+	for note, ok := range map[string]bool{
+		"DCA plan 3 was due last evening.": true, "DCA plan 3 bought BTC last evening.": false, "แผน DCA 3 ซื้อ BTC แล้วเมื่อคืนครับ": false,
+	} {
+		if err := CheckVoice(note, w.items); (err == nil) != ok {
+			t.Errorf("%q: %v", note, err)
+		}
+	}
+}
+
 // Whatever goes wrong the owner gets code's digest, whole and once, and the page is told why.
 func TestDigestWords_CodeWritesItOtherwise(t *testing.T) {
 	const good = "I have had no market data since 04:59."

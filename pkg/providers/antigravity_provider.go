@@ -15,6 +15,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/auth"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 )
 
 const (
@@ -164,7 +165,8 @@ func (p *AntigravityProvider) Chat(
 			"model":       model,
 		})
 
-		return nil, p.parseAntigravityError(resp.StatusCode, respBody)
+		return nil, fmt.Errorf("%w%s", p.parseAntigravityError(resp.StatusCode, respBody),
+			common.RetryAfterSuffix(resp.Header.Get("Retry-After")))
 	}
 
 	// Response is always SSE from streamGenerateContent — each line is "data: {...}"
@@ -831,20 +833,24 @@ func (p *AntigravityProvider) parseAntigravityError(statusCode int, body []byte)
 		return fmt.Errorf("antigravity API error (HTTP %d): %s", statusCode, truncateString(string(body), 500))
 	}
 
-	msg := errResp.Error.Message
-	if statusCode == 429 {
-		// Try to extract quota reset info
-		for _, detail := range errResp.Error.Details {
-			if typeVal, ok := detail["@type"].(string); ok && strings.HasSuffix(typeVal, "ErrorInfo") {
-				if metadata, ok := detail["metadata"].(map[string]any); ok {
-					if delay, ok := metadata["quotaResetDelay"].(string); ok {
-						return fmt.Errorf("antigravity rate limit exceeded: %s (reset in %s)", msg, delay)
-					}
-				}
+	// When to come back: the quota's reset, else the delay the server asks for.
+	reset := ""
+	for _, detail := range errResp.Error.Details {
+		typeVal, _ := detail["@type"].(string)
+		if metadata, ok := detail["metadata"].(map[string]any); ok && strings.HasSuffix(typeVal, "ErrorInfo") {
+			if delay, ok := metadata["quotaResetDelay"].(string); ok {
+				reset = fmt.Sprintf(" (reset in %s)", delay)
+				break
 			}
 		}
-		return fmt.Errorf("antigravity rate limit exceeded: %s", msg)
+		if delay, ok := detail["retryDelay"].(string); ok && strings.HasSuffix(typeVal, "RetryInfo") {
+			reset = fmt.Sprintf(" (retry after %s)", delay)
+		}
 	}
 
-	return fmt.Errorf("antigravity API error (%s): %s", errResp.Error.Status, msg)
+	msg := errResp.Error.Message
+	if statusCode == 429 {
+		return fmt.Errorf("antigravity rate limit exceeded (status: 429): %s%s", msg, reset)
+	}
+	return fmt.Errorf("antigravity API error (status: %d %s): %s%s", statusCode, errResp.Error.Status, msg, reset)
 }

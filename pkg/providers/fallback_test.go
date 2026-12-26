@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -632,5 +633,24 @@ func TestFallbackExhaustedError_Message(t *testing.T) {
 	msg := e.Error()
 	if msg == "" {
 		t.Error("expected non-empty error message")
+	}
+}
+
+// A momentary failure locks nobody out: the next model of the same provider is asked, and
+// the chain can run again at once.
+func TestFallback_MomentaryFailureSetsNoCooldown(t *testing.T) {
+	ct := NewCooldownTracker()
+	fc := NewFallbackChain(ct)
+	calls := 0
+	run := func(context.Context, string, string) (*LLMResponse, error) {
+		calls++
+		return nil, errors.New("status: 503")
+	}
+	_, err := fc.Execute(context.Background(), []FallbackCandidate{{Provider: "p", Model: "a"}, {Provider: "p", Model: "b"}}, run)
+	if calls != 2 || !ct.IsAvailable("p") {
+		t.Errorf("%d calls, available %v; want both models asked and no cooldown", calls, ct.IsAvailable("p"))
+	}
+	if got := FriendlyError(err); !strings.Contains(got, "The model is busy right now") {
+		t.Errorf("the owner reads %q", got)
 	}
 }

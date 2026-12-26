@@ -55,14 +55,15 @@ func TestClassifyError_StatusCodes(t *testing.T) {
 		{408, FailoverTimeout},
 		{429, FailoverRateLimit},
 		{400, FailoverFormat},
-		{500, FailoverTimeout},
-		{502, FailoverTimeout},
-		{503, FailoverTimeout},
-		{521, FailoverTimeout},
+		{500, FailoverOverloaded},
+		{502, FailoverOverloaded},
+		{503, FailoverOverloaded},
+		{504, FailoverOverloaded},
+		{521, FailoverOverloaded},
 		{522, FailoverTimeout},
-		{523, FailoverTimeout},
+		{523, FailoverOverloaded},
 		{524, FailoverTimeout},
-		{529, FailoverTimeout},
+		{529, FailoverOverloaded},
 	}
 
 	for _, tt := range tests {
@@ -117,9 +118,8 @@ func TestClassifyError_OverloadedPatterns(t *testing.T) {
 			t.Errorf("pattern %q: expected non-nil", msg)
 			continue
 		}
-		// Overloaded is treated as rate_limit
-		if result.Reason != FailoverRateLimit {
-			t.Errorf("pattern %q: reason = %q, want rate_limit", msg, result.Reason)
+		if result.Reason != FailoverOverloaded {
+			t.Errorf("pattern %q: reason = %q, want overloaded", msg, result.Reason)
 		}
 	}
 }

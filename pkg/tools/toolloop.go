@@ -67,7 +67,9 @@ func RunToolLoop(
 		}
 		SetNativeSearch(ctx, config.Tools, llmOpts)
 		// 3. Call LLM
-		response, err := config.Provider.Chat(ctx, messages, providerToolDefs, config.Model, llmOpts)
+		response, err := providers.Retry(ctx, "toolloop", func() (*providers.LLMResponse, error) {
+			return config.Provider.Chat(ctx, messages, providerToolDefs, config.Model, llmOpts)
+		})
 		if err != nil {
 			logger.ErrorCF("toolloop", "LLM call failed",
 				map[string]any{

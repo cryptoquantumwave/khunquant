@@ -1,0 +1,54 @@
+# agentic.mode full with a model that fails: the digest is not lost and not late, it goes out as code
+# writes it, once.
+version: 1
+scenario: digest-with-the-model-down
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T15:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx, webull]
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+  webull: { balances: { USD: 1000 } }
+llm_script:
+  - id: down
+    match: { turn: proactive }
+    respond: { error: "provider unavailable" }
+timeline:
+  - run_until: "+12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - fault.add:
+      match: { venue: webull }
+      effect: { status: 401, body: { error_code: "UNAUTHORIZED", message: "token expired" } }
+  - run_until: "+2h"
+  - fault.clear: {}
+  - run_until: "+15h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-digest-of-code
+    message: { to: owner, contains: ["Daily digest — ", "Data sources", "• Can't read: main (OKX) since 06:"], count: 1 }
+    within: { from: "+16h59m", to: "+17h15m" }
+  - id: two-messages-in-all
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+17h15m" }

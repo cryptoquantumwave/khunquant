@@ -133,7 +133,7 @@ func TestDCAOneShot_BitkubFilled(t *testing.T) {
 
 			sink := &noticeSink{}
 			job := &cron.CronJob{ID: "j", Payload: cron.CronPayload{Channel: "telegram", To: "owner"}}
-			dcaGateDeps{pub: sink, thai: func() bool { return tc.thai }}.report(context.Background(), job, config.DefaultConfig(), store, id)
+			dcaGateDeps{pub: sink, thai: func() bool { return tc.thai }}.report(context.Background(), job, config.DefaultConfig(), store, id, nil)
 			if got := sink.texts; len(got) != 1 || got[0] != tc.want {
 				t.Errorf("receipt: %+v\nwant %s", got, tc.want)
 			}

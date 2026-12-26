@@ -302,7 +302,7 @@ type sourceLine struct {
 func (s *dataSection) add(d Decision) (line *digestLine, ok bool) {
 	ev := d.Candidate.Evidence
 	newLine := func() *digestLine {
-		return &digestLine{group: "\x00stale", heading: staleHeading(s.thai)}
+		return &digestLine{group: groupData, heading: staleHeading(s.thai)}
 	}
 	names := append(slices.Clone(stringList(ev["accounts_back"])), s.k.stillOut(d)...)
 	name, e, isSource := staleItem(d)
@@ -348,7 +348,9 @@ func (s *dataSection) addNames(names []string) {
 // finish writes the lines, once every item is in.
 func (s *dataSection) finish() {
 	for name, l := range s.bySource {
-		l.line.text = []string{s.sourceText(name, l.from)}
+		text := s.sourceText(name, l.from)
+		l.line.text = []string{text}
+		l.line.tell = []Item{tellSource(name, text, s.k.source(name).bad, s.thai)}
 	}
 	portfolio := s.bySource[portfolioSource]
 	if portfolio != nil && !s.k.source(portfolioSource).bad {
@@ -359,30 +361,36 @@ func (s *dataSection) finish() {
 			}
 		}
 	}
-	text := append(s.accountText(), s.extra...)
+	text, tell := s.accountText()
+	for _, e := range s.extra {
+		// Accounts named in the sentence of an older notice: which ones is not known here.
+		tell = append(tell, Item{Candidate: proactive.Candidate{Facts: e}, untold: true})
+	}
+	text = append(text, s.extra...)
 	switch {
 	case s.accounts != nil:
-		s.accounts.text = text
+		s.accounts.text, s.accounts.tell = text, tell
 	case portfolio != nil:
-		portfolio.line.text = append(portfolio.line.text, text...)
+		portfolio.line.text, portfolio.line.tell = append(portfolio.line.text, text...), append(portfolio.line.tell, tell...)
 	}
 }
 
 // accountText is the accounts the digest is about, each once: those that cannot be read,
-// those that can again, and those nothing is known of now.
-func (s *dataSection) accountText() []string {
+// those that can again, and those nothing is known of now. tell is the same for the agent,
+// an item an account.
+func (s *dataSection) accountText() (lines []string, tell []Item) {
 	names := make([]string, 0, len(s.mention))
 	for n := range s.mention {
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	var out, back, unknown []string
+	var out, back, unknown []accountState
 	for _, n := range names {
 		f := s.k.account(n)
 		label := s.k.labelOf(n)
 		readable := f.health == proactive.DataOK
 		if !f.current {
-			unknown = append(unknown, label+s.lastKnown(readable, f))
+			unknown = append(unknown, accountState{label, s.lastKnown(readable, f), !readable && !f.closed})
 			continue
 		}
 		var when string
@@ -397,29 +405,33 @@ func (s *dataSection) accountText() []string {
 			when = " since " + s.at(f.since)
 		}
 		if readable {
-			back = append(back, label+when)
+			back = append(back, accountState{label, when, false})
 		} else {
-			out = append(out, label+when)
+			out = append(out, accountState{label, when, true})
 		}
 	}
-	var lines []string
 	for _, l := range []struct {
-		en, th string
-		names  []string
+		en, th   string
+		accounts []accountState
 	}{
 		{"Can't read: ", "อ่านไม่ได้: ", out},
 		{"Can read again: ", "กลับมาอ่านได้แล้ว: ", back},
 		{"Last known: ", "ทราบล่าสุด: ", unknown},
 	} {
-		if len(l.names) == 0 {
+		if len(l.accounts) == 0 {
 			continue
 		}
 		head := l.en
 		if s.thai {
 			head = l.th
 		}
-		text := head + strings.Join(l.names[:min(len(l.names), maxDigestAccounts)], ", ")
-		if more := len(l.names) - maxDigestAccounts; more > 0 {
+		var texts []string
+		for _, a := range l.accounts[:min(len(l.accounts), maxDigestAccounts)] {
+			texts = append(texts, a.label+a.when)
+			tell = append(tell, tellAccount(head, a))
+		}
+		text := head + strings.Join(texts, ", ")
+		if more := len(l.accounts) - maxDigestAccounts; more > 0 {
 			if s.thai {
 				text += " และอีก " + strconv.Itoa(more) + " บัญชี"
 			} else {
@@ -428,7 +440,14 @@ func (s *dataSection) accountText() []string {
 		}
 		lines = append(lines, text)
 	}
-	return lines
+	return lines, tell
+}
+
+// accountState is an account as a line shows it. down: it cannot be read, or could not when
+// last known.
+type accountState struct {
+	label, when string
+	down        bool
 }
 
 func (s *dataSection) lastKnown(readable bool, f accountFact) string {

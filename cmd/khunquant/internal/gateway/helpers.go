@@ -816,13 +816,13 @@ func setupCronTool(
 			return handleIndicatorAlertJob(ctx, job, cfg, cronService, alerts)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
-			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences, copies: h.Copies}
+			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences, copies: h.Copies, desk: h.Desk}
 			if msgBus != nil {
 				gate.pub = msgBus
 			}
 			res, err := handleDCAAutoJob(ctx, job, cfg, dcaStore, cronTool, gate)
 			if msgBus != nil {
-				notifyDCAJobNotPlanOwned(msgBus, h.Copies, job, err)
+				notifyDCAJobNotPlanOwned(msgBus, h.Copies, h.Desk, job, err)
 			}
 			return res, err
 		}

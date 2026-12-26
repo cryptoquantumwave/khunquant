@@ -112,7 +112,7 @@ func TestDCACopies_EveryMessageAboutAPlan(t *testing.T) {
 		r.job.Payload.To = "1001"
 		forgetNotice(t, r.job.ID)
 		for range 2 {
-			notifyDCAJobNotPlanOwned(r.sink, c.copies, r.job, notPlanOwned(1, "once"))
+			notifyDCAJobNotPlanOwned(r.sink, c.copies, nil, r.job, notPlanOwned(1, "once"))
 		}
 		c.assertCopied(t, r.sink.texts, 1)
 	})

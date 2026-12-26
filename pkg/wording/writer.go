@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
@@ -26,9 +27,35 @@ type Message struct {
 	// Outside is what in Text did not originate in this process: a note a person typed, a
 	// name, an error. The agent is told none of it; code shows it under the facts.
 	Outside []Field
+	// Whole has all of Text under the agent's words, in place of the Facts and the Outside:
+	// for money the facts are the full message.
+	Whole bool
+	// Side ("buy" or "sell") and Outcome (proactive.OutcomeDone and so on) are of the order the
+	// message is about: the words may not say another. Say is what else they may not leave
+	// out, each entry with the forms one of which is enough.
+	Side, Outcome string
+	Say           [][]string
+	// AtOnce has code write the message because it may not wait: an earlier try of it failed,
+	// or nothing would send it again if the process ended meanwhile.
+	AtOnce bool
+	// Per names what the message is about when that can make many a day ("plan 3"): the agent
+	// writes the first MaxWordedADay of them, code the rest.
+	Per string
 	// Channel and ChatID are where the message goes. The agent writes to the owner only.
 	Channel, ChatID string
 }
+
+// MaxWordedADay is how many messages about one thing (Message.Per) the agent writes in a day. A
+// plan that buys once a day has a receipt, and a run or two that goes wrong; one that is
+// checked every few minutes would use up the budget of everything else.
+const MaxWordedADay = 3
+
+// rePlainName is a symbol or a provider as the tools store them.
+var rePlainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9/:._-]{0,39}$`)
+
+// PlainName reports whether a symbol or a provider that is kept in a file or a database may
+// stand in the Facts: anybody with the workspace can write those.
+func PlainName(s string) bool { return rePlainName.MatchString(s) }
 
 // Field is a piece of outside text and the words code puts before it.
 type Field struct{ Label, Text string }
@@ -68,6 +95,8 @@ const (
 	ReasonRefused    Reason = "refused" // the words broke a rule, twice
 	ReasonSilent     Reason = "silent"  // the model had nothing to say
 	ReasonUnsuitable Reason = "unsuitable" // nothing in it may be told to a model
+	ReasonOften      Reason = "often"      // Per had its messages in the agent's words today
+	ReasonAtOnce     Reason = "at_once"    // it could not wait: an earlier try failed, or nothing else would send it
 )
 
 func (r Reason) Error() string { return "the agent did not write it: " + string(r) }

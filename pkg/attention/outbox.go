@@ -84,6 +84,11 @@ type Item struct {
 	// AgentWritten says the item's text is already the agent's own words (a heartbeat's
 	// message), so a message of such items alone is not written a second time.
 	AgentWritten bool
+	// Say is what words about the item may not leave out: each entry has the forms one of
+	// which is enough. Only the digest and the messages about orders ask for it.
+	Say [][]string
+
+	untold bool // the agent may not hear of it, so it may not write the message (see toldItems)
 }
 
 // Message is what the deliverer sends. It carries no actions and no footer: the
@@ -179,7 +184,8 @@ var _ Gate = (*Governor)(nil)
 // wrote itself (Item.AgentWritten) is not written again.
 //
 // Compose receives the template message m and the items in the order of
-// m.Decisions, and returns the message to send in its place. The outbox keeps
+// m.Decisions (for the digest, Message.Digest, the items are its lines: see
+// digest_words.go), and returns the message to send in its place. The outbox keeps
 // the intervention ID and the decisions of m whatever the result says.
 //
 // A Composer that has words of its own to add sets Message.Note and leaves the rest as
@@ -235,6 +241,7 @@ type Outbox struct {
 	closed        bool
 	lastDigestMin int64
 	digestBusy    bool
+	digestAsked   string // the day whose digest the model was last asked to write
 	lastTickWarn  time.Time
 	ticking       atomic.Int32 // tick passes running, for Idle: a due group is in no queue between its take and its hand-over
 
@@ -538,7 +545,9 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing)
 			why = o.Desk.Obstacle() // an explanation does not need what this asks for
 		}
 		if why == "" {
-			m, why, composedOK = o.withWords(ctx, m, items, escalate)
+			m, why, composedOK = o.withWords(ctx, m, items, escalate, func(note string) Message {
+				return withVoice(m, items, note, o.thai())
+			})
 		}
 		m.agentKinds, m.byTemplate = kinds, why
 	}
@@ -569,9 +578,10 @@ func (o *Outbox) agentWrites(items []Item) (kinds []wording.Kind, ok bool) {
 	return kinds, true
 }
 
-// withWords asks the Composer for m. It returns the message to send, why it is still the
-// template's ("" when it is not), and whether the Composer ran to its end.
-func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalate bool) (Message, wording.Reason, bool) {
+// withWords asks the Composer for m, which lead lays out behind its words. It returns the
+// message to send, why it is still the template's ("" when it is not), and whether the
+// Composer ran to its end.
+func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalate bool, lead func(note string) Message) (Message, wording.Reason, bool) {
 	cctx, done, limit := ctx, func() {}, composeTimeout
 	if !escalate {
 		cctx, done = o.untilClosing(ctx)
@@ -600,14 +610,14 @@ func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalat
 	if note != "" {
 		// The note leads and the facts follow it, written by code whatever else the composer
 		// did to the message.
-		return withVoice(m, items, note, o.thai()), "", true
+		return lead(note), "", true
 	}
 	if why == "" && composed.Body == m.Body && composed.Title == m.Title {
 		why = wording.ReasonSilent
 	}
 	composed.Note, composed.Why = "", ""
 	composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
-	composed.Digest = false
+	composed.Digest = m.Digest
 	// The session copy of a restricted message keeps its withheld form. A composer that
 	// rewrote the body leaves the session with the template alone.
 	composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
@@ -722,9 +732,48 @@ func (o *Outbox) digestDone() {
 	o.mu.Unlock()
 }
 
+// digestInWords has the agent write m, the digest of day, when the digest is the agent's to
+// write: once a day at most. A digest that could not be sent goes out as code writes it the
+// next time, made of what is known then: words of ten minutes ago may no longer be true.
+//
+// Whose words it is in is the setting of the digest. What is in it of a kind the owner gave
+// to the template stays unknown to the agent, as text from outside does.
+func (o *Outbox) digestInWords(ctx context.Context, m Message, day string, w digestWords) (Message, bool) {
+	if !o.Desk.AgentWrites(wording.Digest) {
+		return m, false
+	}
+	for i := range w.items {
+		if it := &w.items[i]; !o.Desk.AgentWrites(wording.Kind(it.Candidate.TriggerID)) {
+			it.Candidate.Trust, it.Say = proactive.TrustUntrusted, nil
+		}
+	}
+	o.mu.Lock()
+	asked := o.digestAsked == day
+	o.mu.Unlock()
+	why, composed := o.Desk.Obstacle(), false
+	switch {
+	case o.Composer == nil:
+		why = wording.ReasonOff
+	case why != "":
+	case len(w.items) == 0:
+		why = wording.ReasonUnsuitable
+	case asked:
+		why = wording.ReasonAtOnce
+	case !o.voiceFits():
+		why = wording.ReasonBusy
+	default:
+		o.mu.Lock()
+		o.digestAsked = day
+		o.mu.Unlock()
+		m, why, composed = o.withWords(ctx, m, w.items, false, func(note string) Message { return w.lead(m, note) })
+	}
+	m.agentKinds, m.byTemplate = []wording.Kind{wording.Digest}, why
+	return m, composed
+}
+
 // sendDigest delivers dg and reports the outcome to the governor.
 func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
-	title, body, sessionBody := dg.render(liveData(&o.dataView))
+	title, body, sessionBody, words := dg.write(liveData(&o.dataView))
 	m := Message{
 		InterventionID: proactive.NewID(),
 		Severity:       proactive.SeverityInfo,
@@ -738,6 +787,7 @@ func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
 	if sessionBody != "" {
 		m.SessionRestricted, m.SessionBody = true, sessionBody
 	}
+	m, composed := o.digestInWords(ctx, m, dg.Day, words)
 	ok, derr := o.deliver(ctx, m)
 	if derr != nil || !ok {
 		fields := map[string]any{"items": len(dg.Items), "retry_after": digestRetry.String()}
@@ -749,7 +799,10 @@ func (o *Outbox) sendDigest(ctx context.Context, dg *Digest) error {
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepTimeout)
 	defer cancel()
 	err := o.g.CompleteDigest(bctx, dg, Delivery{Delivered: ok, InterventionID: m.InterventionID})
-	o.observe(Outcome{Message: m, Delivered: ok, At: o.clock()})
+	if ok && len(m.agentKinds) > 0 {
+		o.Desk.Note(m.byTemplate, m.agentKinds...)
+	}
+	o.observe(Outcome{Message: m, Delivered: ok, Composed: composed, At: o.clock()})
 	return err
 }
 

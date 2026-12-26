@@ -46,6 +46,10 @@ const (
 	kindPrefixRebase       = "drawdown:rebase:"
 
 	maxMergedOutages = 3
+
+	// Groups of lines that say themselves what they are about.
+	groupData    = "\x00stale"
+	groupGeneral = "s:"
 )
 
 // digestTitle is the title of a digest of n decisions.
@@ -74,13 +78,15 @@ type digestLine struct {
 	text           []string
 	decisions      int
 	first, last    time.Time // when its items happened; zero for a line that says so itself
+	// whole: the text says itself what it is about, so that it needs no heading.
+	whole bool
+	// tell is the line for the agent that writes the digest: one item a thing (see digest_words.go).
+	tell []Item
 }
 
-func renderOthers(items []Decision, know *knownData, thai bool, now time.Time) string {
-	n := len(items)
-	if n == 0 {
-		return ""
-	}
+// digestLines are the lines of the ordinary items, the first maxDigestItems of them, and how
+// many decisions those leave out.
+func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (shown []*digestLine, more int) {
 	ranked := append([]Decision(nil), items...)
 	sort.SliceStable(ranked, func(i, j int) bool { return ranksBefore(ranked[i], ranked[j]) })
 
@@ -102,6 +108,7 @@ func renderOthers(items []Decision, know *knownData, thai bool, now time.Time) s
 		key := group + "\x00" + text
 		if l := byText[key]; l != nil {
 			l.decisions++
+			l.tell[0].Candidate.Trust = min(l.tell[0].Candidate.Trust, d.Candidate.Trust)
 			if at.Before(l.first) {
 				l.first = at
 			}
@@ -110,7 +117,8 @@ func renderOthers(items []Decision, know *knownData, thai bool, now time.Time) s
 			}
 			continue
 		}
-		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at}
+		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at,
+			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)}}
 		byText[key] = l
 		lines = append(lines, l)
 	}
@@ -128,36 +136,47 @@ func renderOthers(items []Decision, know *knownData, thai bool, now time.Time) s
 		}
 	}
 
-	shownLines := lines[:min(len(lines), maxDigestItems)]
-	shown := 0
-	var order []string
-	byGroup := map[string][]string{}
-	headings := map[string]string{}
-	for _, l := range shownLines {
-		shown += l.decisions
-		if _, seen := byGroup[l.group]; !seen {
-			order = append(order, l.group)
-			headings[l.group] = l.heading
-		}
-		for _, text := range l.text {
-			byGroup[l.group] = append(byGroup[l.group], "• "+text)
-		}
+	for _, l := range byText {
+		l.tell[0].Candidate.Facts = l.sentence(l.text[0])
 	}
 
-	var b strings.Builder
-	for _, g := range order {
-		if b.Len() > 0 {
-			b.WriteString("\n")
+	shown, more = lines[:min(len(lines), maxDigestItems)], len(items)
+	for _, l := range shown {
+		more -= l.decisions
+	}
+	return shown, more
+}
+
+// byGroup is the lines under each heading, the headings in the order their best line ranks.
+func byGroup(lines []*digestLine) [][]*digestLine {
+	var out [][]*digestLine
+	at := map[string]int{}
+	for _, l := range lines {
+		i, seen := at[l.group]
+		if !seen {
+			i = len(out)
+			at[l.group], out = i, append(out, nil)
 		}
-		b.WriteString(headings[g])
-		for _, line := range byGroup[g] {
-			b.WriteString("\n" + line)
+		out[i] = append(out[i], l)
+	}
+	return out
+}
+
+// bulletLines is the lines as code writes the digest, under their headings.
+func bulletLines(lines []*digestLine, more int, thai bool) string {
+	var out []string
+	for _, g := range byGroup(lines) {
+		out = append(out, g[0].heading)
+		for _, l := range g {
+			for _, text := range l.text {
+				out = append(out, "• "+text)
+			}
 		}
 	}
-	if shown < n {
-		b.WriteString("\n\n" + digestMore(n-shown, thai))
+	if more > 0 {
+		out = append(out, "", digestMore(more, thai))
 	}
-	return b.String()
+	return strings.Join(out, "\n")
 }
 
 // ordinaryLine is the group, heading and text of an item that is not merged, without the
@@ -167,7 +186,7 @@ func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 	notes := delayedNote(d, thai) + heldNote(d.Reason, thai)
 	switch {
 	case strings.HasPrefix(c.DedupKey, kindPrefixStale): // one that names no source or account
-		return "\x00stale", staleHeading(thai), titleLine(c) + notes
+		return groupData, staleHeading(thai), titleLine(c) + notes
 	case strings.HasPrefix(c.DedupKey, kindPrefixExternal):
 		// The name is the candidate's Subject (the validated name of the request). An item
 		// queued by an older build has the name as its Title and no Subject.
@@ -201,12 +220,13 @@ func ordinaryLine(d Decision, thai bool) (group, heading, text string) {
 	}
 	subject := oneLine(c.Subject, maxDigestSubject)
 	if subject == "" {
-		subject = digestNoSubject
+		heading = digestNoSubject
 		if thai {
-			subject = "ทั่วไป"
+			heading = "ทั่วไป"
 		}
+		return groupGeneral, heading, factLine(c, heading) + notes
 	}
-	return "s:" + subject, subject, factLine(c, subject) + notes
+	return groupGeneral + subject, subject, factLine(c, subject) + notes
 }
 
 // externalNameOf reads the name out of the title of an external alert: the sentence the

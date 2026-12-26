@@ -438,10 +438,16 @@ func renderDigest(items []Decision, thai bool) (title, body, sessionBody string)
 // stands in for it), so that a fact nobody approved is in no prompt. live is what is known
 // of the data sources at this moment. With a zero Now no time is taken to be old.
 func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody string) {
+	title, body, sessionBody, _ = dg.write(live)
+	return title, body, sessionBody
+}
+
+// write is render, and what the agent may tell of the same digest in its own words.
+func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody string, w digestWords) {
 	items, thai := dg.Items, dg.Thai
 	n := len(items)
 	if n == 0 {
-		return "", "", ""
+		return "", "", "", w
 	}
 	var memory, reflect, others []Decision
 	for _, d := range items {
@@ -454,14 +460,20 @@ func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody stri
 			others = append(others, d)
 		}
 	}
-	body = renderOthers(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
+	if len(others) > 0 {
+		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
+		body = bulletLines(lines, more, thai)
+		w.facts, w.items = shortLines(lines, more, thai), toldItems(lines)
+	}
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary
 		// items and never the end of a fact or a change the owner is about to approve.
-		sessionBody = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld, body)
-		body = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true), body)
+		w.first = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true))
+		w.firstInSession = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld)
+		sessionBody = joinBlocks(w.firstInSession, body)
+		body = joinBlocks(w.first, body)
 	}
-	return digestTitle(n, thai), body, sessionBody
+	return digestTitle(n, thai), body, sessionBody, w
 }
 
 // withItems is notices and those of items that are not among them.

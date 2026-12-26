@@ -1,0 +1,65 @@
+# A buy under a mandate, which the workflow engine places and tells, in the agent's words: the words,
+# then the whole notice. The first try claims that nothing was bought and is refused.
+version: 1
+scenario: mandate-receipt-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T10:30:00+07:00", mode: manual }
+instance:
+  accounts: [settrade]
+  config:
+    # A key-less Bitkub account: the only thing in the lab that can say what a baht is worth
+    # in dollars (a stock broker cannot price a currency pair), and the mandate's limits are in
+    # USD. It has no credentials, so it can read a public ticker and place nothing.
+    exchanges: { bitkub: { enabled: true, accounts: [{ name: main }] } }
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      cognition: { enabled: true }
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers: { mode: live }
+      approvals: { enabled: true }
+      mandates: { enabled: true }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  PTT/THB: { venue: settrade, model: set, price: 30 }
+  USDT/THB: { venue: bitkub, model: set, price: 35 }
+account:
+  settrade: { balances: { THB: 1000000 } }
+llm_script:
+  - id: denies-it
+    match: { turn: proactive, prompt_contains: ["DCA plan 1 · bought 10 PTT"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "DCA plan 1 did not buy today." } }
+    times: 1
+  - id: the-words
+    match: { turn: proactive, prompt_contains: ["DCA plan 1 · bought 10 PTT"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "DCA plan 1 bought its 10 PTT at 30 this morning." } }
+  - id: the-account-without-a-key
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "I can't read your Bitkub account." } }
+setup:
+  - call_tool:
+      as: owner
+      name: create_dca_plan
+      args: { plan_name: ptt-daily, provider: settrade, symbol: PTT/THB, amount_per_order: 10, amount_unit: base, schedule: { cron: "0 11 * * *", timezone: Asia/Bangkok }, propose_mandate: true, mandate_months: 1, mandate_max_per_period: 20000, mandate_period: week }
+  - chat.press:
+      on: { to: "dm:owner", contains: ["Allow KhunQuant to BUY"] }
+      action: approve
+timeline:
+  - advance: 2h
+expect:
+  - id: bought-once
+    order: { venue: settrade, symbol: PTT/THB, side: buy, count: 1 }
+  - id: the-words-then-the-whole-notice
+    message: { to: owner, contains: ["DCA plan 1 bought its 10 PTT at 30 this morning.", "──────────", "DCA plan 1: bought PTT/THB", "Bought 10 PTT/THB at 30 "], count: 1 }
+    within: { from: "25m", to: "40m" }
+  - id: not-the-refused-words
+    message: { to: owner, contains: ["did not buy"], count: 0 }
+    within: { from: "0m", to: "2h" }
+  - id: one-notice
+    message: { to: owner, contains: ["Bought 10"], count: 1 }

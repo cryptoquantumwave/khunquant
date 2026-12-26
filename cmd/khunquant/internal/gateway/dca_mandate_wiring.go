@@ -23,6 +23,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 func evidenceInt(m map[string]any, k string) int64 {
@@ -100,7 +101,7 @@ func (r *sharedResources) promotedMandate(planID int64) string {
 
 // dcaMuteNotifier tells the owner, once a day per plan, that a mute stopped a
 // mandated buy. The day and the count live in the DCA store, so a restart does not
-// repeat the notice. It is built by code, delivered through dcaTeller (notify.Deliver
+// repeat the notice. It is written by code, delivered through dcaTeller (notify.Deliver
 // directly, not the attention outbox), so the mute that caused the skip, which is on
 // the dca_due trigger's candidates, cannot silence it.
 type dcaMuteNotifier struct {
@@ -253,7 +254,7 @@ func buildDCAFlow(d assemblyDeps, ns *notify.Service) *dcaFlowRuntime {
 		Tag: func(ctx context.Context, origin, sender string) context.Context {
 			return tools.WithToolSender(tools.WithToolOrigin(ctx, origin), sender)
 		},
-		Tell:  dcaTeller(ns),
+		Tell:  dcaTeller(ns, d.Desk),
 		Clock: d.Shared.clk(),
 	}
 	if sandbox.Locked() {
@@ -274,11 +275,14 @@ func buildDCAFlow(d assemblyDeps, ns *notify.Service) *dcaFlowRuntime {
 	return &dcaFlowRuntime{store: store, deps: deps, shared: d.Shared}
 }
 
-// dcaTeller delivers a templated notice to the owner.
-func dcaTeller(ns *notify.Service) func(ctx context.Context, n dca.Notice) {
+// dcaTeller delivers a notice to the owner, in the words of whoever writes it. A notice of a
+// run's end is sent from a step of the workflow engine, whose workers are few: one at a time
+// waits for the agent's words, and what comes meanwhile is written by code.
+func dcaTeller(ns *notify.Service, desk *wording.Desk) func(ctx context.Context, n dca.Notice) {
 	if ns == nil {
 		return nil
 	}
+	var waiting sync.Mutex
 	return func(ctx context.Context, n dca.Notice) {
 		sev := proactive.SeverityNotice
 		switch n.Severity {
@@ -287,13 +291,38 @@ func dcaTeller(ns *notify.Service) func(ctx context.Context, n dca.Notice) {
 		case "warning":
 			sev = proactive.SeverityWarning
 		}
-		res, err := ns.Deliver(context.WithoutCancel(ctx), notify.Notification{
+		out := notify.Notification{
 			Severity: sev, Title: n.Title, Body: n.Body, DedupKey: n.DedupKey, DisableNotification: n.Silent,
-		})
+		}
+		m := n.Message
+		if m.Kind == "" {
+			m = wording.Message{Kind: wording.DCA, AtOnce: true}
+		}
+		m.Text = n.Title + "\n\n" + n.Body
+		route, _ := ns.OwnerRoute()
+		m.Channel, m.ChatID = route.Channel, route.ChatID
+		w := writeOneAtATime(ctx, desk, &waiting, m)
+		if w.Words != "" {
+			session := attention.SessionNoteMark + w.Text
+			out.Title, out.Body, out.SessionBody = "", w.Text, &session
+		}
+		res, err := ns.Deliver(context.WithoutCancel(ctx), out)
 		if err != nil || !res.Delivered {
 			logger.WarnCF("dca", "Could not tell the owner about a mandated DCA run", map[string]any{"dedup": n.DedupKey})
+			return
+		}
+		desk.Sent(w, m.Kind)
+	}
+}
+
+func writeOneAtATime(ctx context.Context, desk *wording.Desk, waiting *sync.Mutex, m wording.Message) wording.Written {
+	if !m.AtOnce {
+		if m.AtOnce = !waiting.TryLock(); !m.AtOnce {
+			defer waiting.Unlock()
 		}
 	}
+	w, _ := desk.Write(ctx, m) // it always has a text
+	return w
 }
 
 // attach connects the flow to the engine and starts the sync. Without an engine

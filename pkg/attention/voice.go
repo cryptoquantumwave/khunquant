@@ -14,9 +14,10 @@ import (
 // Checks on the words the agent writes about the items of a message.
 //
 // The words lead the message and the owner may act on them, so they may not say more than
-// the code's facts do. CheckVoice holds them to the items: the figures, the symbols and the
-// venues have to be there, a direction may not be the opposite of the item's, and what was
-// so already may not be told as if it had just happened. What it
+// the code's facts do. CheckVoice holds them to the items: the figures, the times, the symbols
+// and the venues have to be there, a direction may not be the opposite of the item's, what was
+// so already may not be told as if it had just happened, an order has the side and the outcome
+// it had (checkTrade), and what an item says must be named (Item.Say) may not be left out. What it
 // cannot check it does not claim to: a right number put to a wrong use passes, and so does a
 // wrong direction next to a right one. The facts line under the words is always the code's.
 //
@@ -33,7 +34,11 @@ func CheckVoice(note string, items []Item) error {
 		return nil
 	}
 	facts := itemsText(items)
-	if err := checkFigures(note, facts, len(items)); err != nil {
+	noteRest, factsRest, err := checkMoments(asciiDigits(note), asciiDigits(facts))
+	if err != nil {
+		return err
+	}
+	if err := checkFigures(noteRest, factsRest, len(items)); err != nil {
 		return err
 	}
 	if err := checkNames(note, facts); err != nil {
@@ -42,7 +47,13 @@ func CheckVoice(note string, items []Item) error {
 	if err := checkAlready(note, items); err != nil {
 		return err
 	}
-	return checkDirection(note, items)
+	if err := checkDirection(note, items); err != nil {
+		return err
+	}
+	if err := checkTrade(note, items); err != nil {
+		return err
+	}
+	return checkSaid(note, items)
 }
 
 // itemsText is all the code's text about items. The Quote is not in it: it came from
@@ -137,10 +148,10 @@ func figures(s string) []figure {
 
 func isLatin(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
 
-// checkFigures refuses a note with a number the facts do not have. n is how many items the
+// checkFigures refuses a note with a number the facts do not have, both without their times
+// and dates and with 0-9 only. n is how many items the
 // message has, which a note may say.
 func checkFigures(note, facts string, n int) error {
-	note, facts = asciiDigits(note), asciiDigits(facts)
 	for _, r := range note {
 		if unicode.IsNumber(r) && (r < '0' || r > '9') {
 			return refuse(RuleWords, "note writes a number with %q, which cannot be checked", r)
@@ -249,6 +260,44 @@ func checkNames(note, facts string) error {
 	}
 	return nil
 }
+
+// checkSaid refuses a note that leaves out what an item says has to be in it.
+func checkSaid(note string, items []Item) error {
+	for _, it := range items {
+		for _, forms := range it.Say {
+			if !slices.ContainsFunc(forms, func(form string) bool { return names(note, form) }) {
+				return refuse(RuleLeftOut, "note leaves out %s", strings.Join(forms, " or "))
+			}
+		}
+	}
+	return nil
+}
+
+// names reports whether note has form as a word of its own, in capitals or not, or is one of
+// the ways people write an asset or a venue of that name (knownNames).
+func names(note, form string) bool {
+	low, form := strings.ReplaceAll(strings.ToLower(note), "\u2019", "'"), strings.ToLower(form)
+	for _, n := range knownNames {
+		if slices.Contains(n.have, form) && n.re.MatchString(note) {
+			return true
+		}
+	}
+	joins := func(s string, i, j int) bool { return i >= 0 && j < len(s) && isWord(s[i]) && isWord(s[j]) }
+	for from := 0; form != ""; {
+		i := strings.Index(low[from:], form)
+		if i < 0 {
+			return false
+		}
+		i += from
+		if end := i + len(form); !joins(low, i-1, i) && !joins(low, end-1, end) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}
+
+func isWord(b byte) bool { return isLatin(b) || b >= '0' && b <= '9' }
 
 var (
 	// Words that say a thing went up or down, or stands above or below. Only past forms in

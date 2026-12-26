@@ -337,6 +337,17 @@ const MaxFactsRunes = 200
 // it was looked at: nobody saw it begin, so no text may say that it has just happened.
 const EvidenceAlready = "already"
 
+// The Evidence keys of a message about an order: its side ("buy" or "sell") and what became
+// of it, by which attention.CheckVoice judges words about it.
+const (
+	EvidenceSide    = "order_side"
+	EvidenceOutcome = "order_outcome"
+
+	OutcomeDone = "done" // it filled
+	OutcomeNone = "none" // no order was placed
+	OutcomeOpen = "open" // anything else: nothing is known to have filled, or not all of it
+)
+
 // Candidate is "something might deserve attention", produced by triggers (or,
 // in Phase 1, by a heartbeat turn's respond_proactive call).
 type Candidate struct {

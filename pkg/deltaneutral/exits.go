@@ -230,6 +230,25 @@ func (d *Deps) changedSince(ctx context.Context, exec *Execution, status string,
 	default:
 		return ""
 	}
+	return d.releaseChanged(ctx, exec, why)
+}
+
+// notionalChanged is changedSince for the plan's own notional and capital, which a resize
+// adds its amount to: a resize that ended after validate read the plan, but before it read
+// the legs, left only these different.
+func (d *Deps) notionalChanged(ctx context.Context, exec *Execution, was *Plan) string {
+	cur, err := d.Store.GetPlan(ctx, exec.PlanID)
+	switch {
+	case err != nil:
+		return d.releaseChanged(ctx, exec, fmt.Sprintf("cannot re-read plan %d after reserving it", exec.PlanID))
+	case cur.FuturesNotionalUSDT != was.FuturesNotionalUSDT || cur.CapitalUSDT != was.CapitalUSDT:
+		return d.releaseChanged(ctx, exec, fmt.Sprintf("plan %d changed while this operation was being validated; nothing was placed, try again", exec.PlanID))
+	}
+	return ""
+}
+
+// releaseChanged ends a just-created execution as failed, for the reason it returns.
+func (d *Deps) releaseChanged(ctx context.Context, exec *Execution, why string) string {
 	if uerr := d.advance(ctx, exec, func(e *Execution) error {
 		e.ErrorMsg = why
 		return e.Transition(ExecutionStateFailed)
@@ -745,11 +764,14 @@ func (d *Deps) validateResize(c *journal.Ctx, in ResizeInput) func(context.Conte
 		if dec {
 			ex = ex.Exits()
 		}
-		sz, err := ex.QuoteDelta(ctx, plan, in.DeltaUSD, dec)
+		// Before the quote: another operation that ends after this read has left the legs
+		// different, and changedSince refuses. Read after it, they would hide that the
+		// quote is from before that operation.
+		exp, err := d.Store.OpenLegExposure(ctx, plan.ID)
 		if err != nil {
 			return nil, err
 		}
-		exp, err := d.Store.OpenLegExposure(ctx, plan.ID)
+		sz, err := ex.QuoteDelta(ctx, plan, in.DeltaUSD, dec)
 		if err != nil {
 			return nil, err
 		}
@@ -798,7 +820,11 @@ func (d *Deps) validateResize(c *journal.Ctx, in ResizeInput) func(context.Conte
 				return nil, err
 			}
 			if created {
-				if why := d.changedSince(ctx, exec, plan.Status, exp); why != "" {
+				why := d.changedSince(ctx, exec, plan.Status, exp)
+				if why == "" {
+					why = d.notionalChanged(ctx, exec, plan)
+				}
+				if why != "" {
 					return refuse(why)
 				}
 			}
@@ -855,10 +881,13 @@ func (d *Deps) settleResize(ctx context.Context, c *journal.Ctx, s *resizeState)
 		}
 		return res, d.endExec(ctx, exec, ExecutionStateFailed, s.msg, mid...)
 	case ResultResized:
+		// The notionals before the execution ends: its end releases the plan, and another
+		// resize would then add its amount to the old figure. A re-run sets the same values.
+		aerr := d.applyResize(ctx, s, &res)
 		if err := d.endExec(ctx, exec, ExecutionStateBothLegsFilled, ""); err != nil {
 			return res, err
 		}
-		if err := d.applyResize(ctx, s, &res); err != nil {
+		if err := aerr; err != nil {
 			// Both legs are on the exchange and recorded: the plan is recovery_required, not lost.
 			res.Result, res.Message = ResultRecovery, fmt.Sprintf("both legs resized but the plan notionals could not be updated (%v)", err)
 			_ = d.Store.UpdatePlanStatus(ctx, s.in.PlanID, PlanStatusRecoveryRequired)

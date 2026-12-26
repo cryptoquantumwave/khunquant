@@ -286,3 +286,35 @@ func TestNativeSearch_ADelegatedTaskInheritsIt(t *testing.T) {
 		eqBools(t, tc.name+": own search", prov.native, []bool{tc.want})
 	}
 }
+
+// The follow-up nudge asks a model that answered at once to call the tool it may have left
+// out. A model that searched the web by itself in that answer has acted: its answer stands
+// and is not made again. Every other first answer without a tool call still gets the nudge.
+func TestFollowUpNudge_NotAfterTheModelsOwnSearch(t *testing.T) {
+	answer := func(r providers.LLMResponse) providers.LLMResponse { r.Content = "the news"; return r }
+	thought := func(r providers.LLMResponse) providers.LLMResponse { r.ReasoningContent = "let me look"; return r }
+	for name, tc := range map[string]struct {
+		first providers.LLMResponse
+		calls int
+	}{
+		"searched":                  {answer(searched()), 1},
+		"cites pages":               {answer(providers.LLMResponse{Citations: []string{"https://example.com/a"}}), 1},
+		"answered from memory":      {answer(providers.LLMResponse{}), 2},
+		"searched but said nothing": {searched(), 2},
+		"searched and only thought": {thought(searched()), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prov := &searchingProvider{responses: []providers.LLMResponse{tc.first, {Content: "a second answer"}}}
+			al, _ := ownerLoop(t, prov)
+			al.registry.GetDefaultAgent().FollowUpNudge = true
+			got, err := al.processMessage(context.Background(), dmFrom("424242", "any news on btc?"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[int]string{1: "the news", 2: "a second answer"}[tc.calls]
+			if len(prov.msgs) != tc.calls || got != want {
+				t.Errorf("%d model calls, answer %q; want %d, %q", len(prov.msgs), got, tc.calls, want)
+			}
+		})
+	}
+}

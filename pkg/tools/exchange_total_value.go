@@ -143,13 +143,13 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 			continue
 		}
 
+		subtotal, unpriced, balances := foreignCash(ctx, t.cfg, eQuote, balances)
 		totals := make(map[string]float64)
 		for _, b := range balances {
 			totals[b.Asset] += b.Free + b.Locked
 		}
 
-		var subtotal float64
-		var unpriced, held []string
+		var held []string
 		for asset, amount := range totals {
 			if amount == 0 {
 				continue
@@ -241,6 +241,25 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 	}
 	fmt.Fprintf(&sb, "  %-30s  %10.2f %s\n", "TOTAL", grandTotal, quote)
 	return UserResult(sb.String())
+}
+
+// foreignCash values the cash rows of a broker that are in another currency than quote. It
+// returns their value, the currencies with no rate, and the other rows.
+func foreignCash(ctx context.Context, cfg *config.Config, quote string, balances []exchanges.WalletBalance) (value float64, unpriced []string, rest []exchanges.WalletBalance) {
+	for _, b := range balances {
+		amount := b.Free + b.Locked
+		if b.WalletType != exchanges.WalletCash || strings.EqualFold(b.Asset, quote) || amount == 0 {
+			rest = append(rest, b)
+			continue
+		}
+		rate, err := broker.CashPrice(ctx, cfg, b.Asset, quote)
+		if err != nil {
+			unpriced = append(unpriced, b.Asset)
+			continue
+		}
+		value += amount * rate
+	}
+	return value, unpriced, rest
 }
 
 // positionCurrency is the currency of the values in a broker's position data: its only
@@ -351,6 +370,8 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 		return UserResult(fmt.Sprintf("No non-zero balances found on %s (%s wallet).", exchangeHeader, walletType))
 	}
 
+	totalValue, unpriced, balances := foreignCash(ctx, t.cfg, quote, balances)
+
 	// Aggregate total quantity per asset across all wallets.
 	totals := make(map[string]float64)
 	for _, b := range balances {
@@ -358,9 +379,7 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 	}
 
 	// Price each asset and accumulate total value.
-	var totalValue float64
-	var unpriced, held []string
-
+	var held []string
 	for asset, amount := range totals {
 		if amount == 0 {
 			continue

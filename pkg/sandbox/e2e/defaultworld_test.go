@@ -116,7 +116,7 @@ func requiredEndpoints() map[string][]requiredEndpoint {
 	add("binanceth",
 		get("/api/v1/accountV2", nil), get("/api/v1/exchangeInfo", nil),
 		get("/api/v1/openOrders", nil), get("/api/v1/allOrders", nil), get("/api/v1/userTrades", nil))
-	for _, s := range []string{"BTCTHB", "ETHTHB", "USDTTHB", "THBUSDT", "BTCUSDT", "ETHUSDT", "BTC/THB", "ETH/THB"} {
+	for _, s := range []string{"BTCTHB", "ETHTHB", "USDTTHB", "THBUSDT", "BTCUSDT", "ETHUSDT", "BTC/THB", "ETH/THB", "USDT/THB"} {
 		add("binanceth", get("/api/v1/ticker/price", q("symbol", s)))
 	}
 	for _, s := range []string{"BTCTHB", "ETHTHB", "USDTTHB"} {

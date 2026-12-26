@@ -88,7 +88,12 @@ func (t *PortfolioAllocationTool) Execute(ctx context.Context, args map[string]a
 			if qty == 0 {
 				continue
 			}
-			price, err := pp.FetchPrice(ctx, b.Asset, quote)
+			var price float64
+			if p.Category() == broker.CategoryStock { // its balances are cash
+				price, err = broker.CashPrice(ctx, t.cfg, b.Asset, quote)
+			} else {
+				price, err = pp.FetchPrice(ctx, b.Asset, quote)
+			}
 			value := 0.0
 			if err == nil {
 				if price == 0 {

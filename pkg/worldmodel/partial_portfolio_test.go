@@ -30,6 +30,58 @@ func TestPersist_StateFromBeforeMissingAccountsDoesNotRebase(t *testing.T) {
 	}
 }
 
+// A state stored by a release that counted Webull's THB cash at the value of the holdings
+// is no baseline for the right value: the day-start and the peak move to the next snapshot,
+// once, and no change is told. Without such cash nothing is re-based.
+func TestPersist_OldCashValueIsNoBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name, asset, venue, class string
+		rebased                   bool
+	}{
+		{"webull THB cash", "THB", "webull", "cash", true},
+		{"webull USD cash", "USD", "webull", "cash", false},
+		{"bitkub THB", "THB", "bitkub", "cash", false},
+		{"webull shares", "AAPL", "webull", "us_equity", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, clk := openDB(t), newClock()
+			newDBStore(t, db, clk) // creates the tables
+			old := `{"At":"2026-03-10T05:00:00Z","SnapshotID":1,"TotalUSD":2000,"ByClass":{"us_equity":1000,"cash":1000},` +
+				`"Positions":[{"Asset":"` + tc.asset + `","Venue":"` + tc.venue + `","Class":"` + tc.class + `","Value":1000,"Qty":5}],` +
+				`"Truncated":false,"Key":"","DayDate":"2026-03-10","DayStartUSD":2000,"DayStartAt":"2026-03-10T05:00:00Z","DayKey":"",` +
+				`"Peaks":[{"date":"2026-03-09","max":2100},{"date":"2026-03-10","max":2000}],"PeakKey":"","Trust":3,"Src":"portfolio"}`
+			if _, err := db.ExecContext(context.Background(),
+				`INSERT INTO wm_facts (subject, key, value_json, at_ms, source, trust) VALUES ('portfolio', 'state', ?, ?, 'portfolio', 3)`,
+				old, t0.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			s := newDBStore(t, db, clk)
+			d := apply(t, s, snapshotEvent(t0.Add(15*time.Minute), 1000))
+			pf, _ := s.View().Portfolio()
+			wantStart, wantPeak := 2000.0, 2100.0
+			if tc.rebased {
+				wantStart, wantPeak = 1000, 1000
+			}
+			if pf.DayStartUSD != wantStart || pf.Peak30dUSD != wantPeak || pf.DayStartRebased != tc.rebased {
+				t.Errorf("day start %v, peak %v, rebased %v; want %v, %v, %v", pf.DayStartUSD, pf.Peak30dUSD, pf.DayStartRebased, wantStart, wantPeak, tc.rebased)
+			}
+			if told := len(d.Changes) != 0; told == tc.rebased {
+				t.Errorf("changes = %+v", d.Changes)
+			}
+
+			// Only once: the next fall is a fall, also after a restart.
+			if err := s.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			s = newDBStore(t, db, clk)
+			apply(t, s, snapshotEvent(t0.Add(30*time.Minute), 800))
+			if pf, _ = s.View().Portfolio(); pf.DayStartUSD != wantStart || pf.Peak30dUSD != wantPeak {
+				t.Errorf("after a restart: day start %v, peak %v", pf.DayStartUSD, pf.Peak30dUSD)
+			}
+		})
+	}
+}
+
 // Another account missing, the count unchanged, is still a change and a re-base.
 func TestApply_MissingAccountSetChanges(t *testing.T) {
 	s := newMemStore(t, newClock())

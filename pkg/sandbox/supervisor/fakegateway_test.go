@@ -193,6 +193,12 @@ func TestHelperFakeGateway(t *testing.T) {
 	if ms, err := strconv.Atoi(flagValue("--bind-after-ms=")); err == nil {
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
+	// Before it serves: the supervisor may stop it as soon as it answers, and a SIGTERM that
+	// comes before Notify ends the process at once (exit 143).
+	term := make(chan os.Signal, 1)
+	if !hasFlag("--ignore-term") {
+		signal.Notify(term, syscall.SIGTERM)
+	}
 	go func() {
 		// Like the real gateway (channels.Manager.StartAll): a server that cannot listen
 		// ends the process with exit 1.
@@ -213,8 +219,6 @@ func TestHelperFakeGateway(t *testing.T) {
 	if hasFlag("--ignore-term") {
 		select {} // Notify would undo signal.Ignore; only SIGKILL ends this
 	}
-	term := make(chan os.Signal, 1)
-	signal.Notify(term, syscall.SIGTERM)
 	<-term
 	pid.RemovePidFile(home)
 	os.Exit(0)

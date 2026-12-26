@@ -39,14 +39,13 @@ func newScriptedBackend(t *testing.T, contentType string, replies ...string) *sc
 			return
 		}
 		reply, status := b.replies[n], http.StatusOK
-		for _, s := range []int{400, 429, 500} {
+		for _, s := range []int{400, 429, 500, 503} {
 			if rest, ok := strings.CutPrefix(reply, fmt.Sprint(s, " ")); ok {
 				reply, status = rest, s
 			}
 		}
 		if status != http.StatusOK {
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Should-Retry", "false") // the SDK would ask a 429 or a 500 again
 		} else {
 			w.Header().Set("Content-Type", contentType)
 		}
@@ -435,6 +434,10 @@ func TestSearchCall_ARefusedToolIsSaidSo(t *testing.T) {
 		{"claude, no such tool", claude("tools.0: Input tag 'web_search_20250305' found using 'type' does not match any of the expected tags"), true},
 		{"claude, no money", claude("Your credit balance is too low to access the Anthropic API."), false},
 		{"claude, busy", `429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of requests exceeded"}}`, false},
+		{"google, busy said as a bad request", google("The model is overloaded."), false},
+		{"google, no room for the search", google("No capacity available for web_search."), false},
+		{"claude, busy said as a bad request", claude("Overloaded"), false},
+		{"google, the tool down for now", google("web_search is temporarily unavailable."), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ask := func(p LLMProvider) {
@@ -468,5 +471,41 @@ func TestAntigravity_TheOtherRequestTypeIsTried(t *testing.T) {
 	}
 	if a, z := dig(b.bodies[0], "requestType"), dig(b.bodies[1], "requestType"); a != "web_search" || z != "agent" {
 		t.Errorf("request types %v, %v", a, z)
+	}
+}
+
+// Under providers.Retry, as the agent makes a search: a refused tool is asked once per
+// request type, and a momentary failure of the first type is no refusal, so the second
+// type is not tried for it.
+func TestSearchCall_WhatIsMadeAgain(t *testing.T) {
+	search := func(p LLMProvider) error {
+		_, err := Retry(t.Context(), "test", func() (*LLMResponse, error) {
+			return p.Chat(t.Context(), searchPrompt, nil, "gemini-4-hydrogen-medium", searchOptions())
+		})
+		return err
+	}
+	types := func(b *scriptedBackend) (got []any) {
+		for _, body := range b.bodies {
+			got = append(got, body["requestType"])
+		}
+		return got
+	}
+
+	const refusal = `400 {"error":{"code":400,"message":"Tool use with google_search is unsupported","status":"INVALID_ARGUMENT"}}`
+	b := newScriptedBackend(t, "", refusal, refusal)
+	if err := search(antigravityAt(b.URL)); !isRefused(err) || !slices.Equal(types(b), []any{"web_search", "agent"}) {
+		t.Errorf("refusal: %v, request types %v", err, types(b))
+	}
+	for name := range claudeSearchers("") {
+		b = newScriptedBackend(t, "", refusal)
+		if err := search(claudeSearchers(b.URL)[name]); !isRefused(err) || len(b.bodies) != 1 {
+			t.Errorf("%s refusal: %v, %d requests", name, err, len(b.bodies))
+		}
+	}
+
+	b = newScriptedBackend(t, "text/event-stream",
+		`503 {"error":{"code":503,"message":"No capacity available","status":"UNAVAILABLE"}}`, grounded("w"))
+	if err := search(antigravityAt(b.URL)); err != nil || !slices.Equal(types(b), []any{"web_search", "web_search"}) {
+		t.Errorf("busy once: %v, request types %v", err, types(b))
 	}
 }

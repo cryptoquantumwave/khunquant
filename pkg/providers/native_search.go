@@ -97,6 +97,10 @@ func searchToolRefused(status int, body string) bool {
 		return false
 	}
 	body = strings.ToLower(body)
+	// No room for the call, or a failing server, passes, even where the text names the tool.
+	if matchesAny(body, overloadedPatterns) || matchesAny(body, serverFailurePatterns) {
+		return false
+	}
 	if strings.Contains(body, "web search") || strings.Contains(body, "web_search") || strings.Contains(body, "googlesearch") {
 		return true
 	}

@@ -153,11 +153,15 @@ func (s agentModelSearch) Search(ctx context.Context, query, rangeCode string) (
 	}
 	cctx, cancel := context.WithTimeout(ctx, modelSearchTimeout)
 	defer cancel()
-	resp, err := provider.Chat(cctx, []providers.Message{
-		{Role: "system", Content: system},
-		{Role: "user", Content: query},
-	}, nil, model, map[string]any{
-		"max_tokens": modelSearchMaxTokens, providers.OptionNativeSearch: true, providers.OptionSearchCaller: tools.NameWebSearch,
+	// A call made again is the same search: it is counted once, above.
+	resp, err := providers.Retry(cctx, "agent", func() (*providers.LLMResponse, error) {
+		return provider.Chat(cctx, []providers.Message{
+			{Role: "system", Content: system},
+			{Role: "user", Content: query},
+		}, nil, model, map[string]any{
+			"max_tokens": modelSearchMaxTokens, providers.OptionNativeSearch: true,
+			providers.OptionSearchCaller: tools.NameWebSearch,
+		})
 	})
 	if err != nil {
 		return none, err

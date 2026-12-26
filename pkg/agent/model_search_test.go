@@ -172,6 +172,37 @@ func TestModelSearch_ARefusalIsRemembered(t *testing.T) {
 	}
 }
 
+// A model with no room for the search is asked again, and that is still one search: one
+// of the day, one result for the turn.
+func TestModelSearch_ABusySearchIsMadeAgain(t *testing.T) {
+	m := &apartModel{script: []providers.LLMResponse{askSearch("s1", "a"), {Content: "BTC rose 2%."}}}
+	m.search = func(q string) (*providers.LLMResponse, error) {
+		if len(m.searches) == 1 {
+			return nil, errors.New("antigravity API error (status: 503 UNAVAILABLE): No capacity available")
+		}
+		return found(q)
+	}
+	al, _ := ownerLoop(t, m, webOnly)
+	if _, err := al.processMessage(context.Background(), dmFrom("424242", "news?")); err != nil {
+		t.Fatal(err)
+	}
+	if res := m.result(t, "s1"); !strings.Contains(res, "BTC rose 2% today.") {
+		t.Errorf("result = %s", res)
+	}
+	if len(m.searches) != 2 || al.modelSearches.used != 1 {
+		t.Errorf("%d search calls, %d searches of the day", len(m.searches), al.modelSearches.used)
+	}
+	results := 0
+	for _, msg := range m.lastMsgs {
+		if msg.Role == "tool" {
+			results++
+		}
+	}
+	if results != 1 {
+		t.Errorf("%d tool results", results)
+	}
+}
+
 // Anything else that goes wrong is not remembered.
 func TestModelSearch_ABusyModelIsAskedAgain(t *testing.T) {
 	m := &apartModel{search: func(string) (*providers.LLMResponse, error) { return nil, errors.New("status 429: rate limit") }}

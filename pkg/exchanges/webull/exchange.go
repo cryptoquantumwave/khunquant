@@ -58,6 +58,10 @@ func (e *WebullExchange) SupportedQuotes() []string {
 	return []string{"USD"}
 }
 
+// ValuationRevision implements exchanges.RevaluedExchange. Cash in another currency than
+// USD was once counted at the market value of the holdings.
+func (e *WebullExchange) ValuationRevision() string { return "cash-at-rate" }
+
 // Reconnect implements exchanges.ReauthExchange by forcing a fresh
 // token/create request. See Client.getOrRefreshToken / CreateToken for why
 // this is a fast, synchronous "start a login" step distinct from the

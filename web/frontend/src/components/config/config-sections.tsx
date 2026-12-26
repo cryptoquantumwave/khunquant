@@ -552,7 +552,7 @@ export function DebugSection({ form, onFieldChange }: DebugSectionProps) {
         <div className="bg-blue-50 px-3 py-2 text-sm text-blue-700">
           {t(
             "pages.config.debug_dev_mcp_info",
-            "Connect MCP clients to http://127.0.0.1:18790/dev-mcp — token available in gateway logs on startup",
+            "Connect MCP clients to http://127.0.0.1:18790/dev-mcp — the token is in the config file, key debug.dev_mcp.token",
           )}
         </div>
       )}

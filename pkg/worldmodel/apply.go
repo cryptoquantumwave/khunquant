@@ -439,6 +439,7 @@ func (s *Store) applyPortfolio(ev events.Event, at time.Time, d *Diff) error {
 		Key: key, UnpricedN: len(p.Unpriced), UnpricedTruncated: p.UnpricedTruncated,
 		Trust: trust, Src: sourceTag(ev.Source.Name), Missing: missing,
 		MissingClasses: knownClasses(p.MissingClasses, missing), Read: readRefs(p.ReadAccounts),
+		CashAtRate: true,
 	}
 
 	cur.Since = accountSince(prev, cur)
@@ -555,6 +556,26 @@ func coverageKey(unpriced string, missing []string) string {
 		_, _ = h.Write([]byte{0})
 	}
 	return unpriced + "|missing:" + strconv.FormatUint(h.Sum64(), 16)
+}
+
+// revaluedKey is the key of a stored state that no snapshot is comparable with: neither
+// unpricedKey nor coverageKey makes it.
+const revaluedKey = "revalued"
+
+// forgetOldCashValue makes a stored state incomparable when its values may count Webull
+// cash in another currency than USD at the value of the holdings, as releases without
+// CashAtRate did. The next snapshot then re-bases the day-start and the 30-day peak; against
+// the old ones it would read as a fall by the whole of that value.
+func (p *portfolioState) forgetOldCashValue() {
+	if p.CashAtRate {
+		return
+	}
+	for _, q := range p.Positions {
+		if q.Venue == "webull" && q.Class == string(perception.ClassCash) && q.Asset != "USD" {
+			p.Key, p.DayKey, p.PeakKey = revaluedKey, revaluedKey, revaluedKey
+			return
+		}
+	}
 }
 
 func (s *Store) portfolioChanges(d *Diff, at time.Time, prev, cur *portfolioState, trust proactive.Trust) {

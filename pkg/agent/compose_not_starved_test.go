@@ -31,7 +31,7 @@ type sweepRig struct {
 	firstSweepCall *signal // the sweep's first model call is in flight
 	releaseFirst   *signal // lets that call return its tool call
 	toolRuns       atomic.Int32
-	composeAt      atomic.Int64 // unix nanos at which the compose turn's model call began
+	composeEnds    atomic.Int64 // unix nanos: the deadline the compose turn's model call runs under
 
 	mu    sync.Mutex
 	order []string // the turns whose model calls began, in order, other than the sweep's
@@ -72,10 +72,12 @@ func newSweepRig(t *testing.T, sweepCalls int) *sweepRig {
 			}
 			return textResponse("HEARTBEAT_OK")
 		}).
-		on(composeToken, func(_ context.Context, call int, _ []providers.Message) (*providers.LLMResponse, error) {
+		on(composeToken, func(ctx context.Context, call int, _ []providers.Message) (*providers.LLMResponse, error) {
 			if call == 1 {
 				r.note("compose")
-				r.composeAt.Store(time.Now().UnixNano())
+				if d, ok := ctx.Deadline(); ok {
+					r.composeEnds.Store(d.UnixNano())
+				}
 				return toolCallResponse(tools.NameRespondProactive, map[string]any{
 					"decision": "notify", "severity": "warning", "text": "Drawdown crossed the 30-day tier.",
 					"dedup_key": "dd:30d", "candidate_ids": []any{"c1"},
@@ -138,39 +140,33 @@ func receive(t *testing.T, what string, ch <-chan turnOutcome) turnOutcome {
 func queuedAt(sched *cognition.Scheduler, priority string) int { return sched.Stats().Queued[priority] }
 
 // The scenario of the live miss, shortened: the sweep holds the only slot with a
-// model call in flight, the compose turn queues behind it for longer than its own
-// 150ms deadline, and still gets the slot and writes its note, because the
-// sweep stands down after the call in flight and the deadline starts at the start.
+// model call in flight, the compose turn queues behind it, and gets the slot and writes
+// its note, because the sweep stands down after the call in flight. Its deadline is the
+// whole of it from the moment it starts: nothing of it went on the wait in the queue.
 func TestComposeTurn_NotStarvedBySweep(t *testing.T) {
 	r := newSweepRig(t, 4)
 	sweep := r.runSweep()
 	r.firstSweepCall.wait(t, "the sweep's first model call")
 
-	composeStart := time.Now()
-	compose := r.runCompose(150 * time.Millisecond)
+	const deadline = 30 * time.Second // roomy: how fast the turn runs is not the question
+	compose := r.runCompose(deadline)
 	waitUntil(t, "the compose job to queue", func() bool { return queuedAt(r.sched, "proactive") == 1 })
-
-	// The queue wait outlasts the compose turn's own deadline several times over.
-	time.Sleep(450 * time.Millisecond)
-	select {
-	case o := <-compose:
-		t.Fatalf("the compose turn ended while the sweep's model call was still in flight: %+v", o)
-	default:
-	}
 	if got := r.prov.callCount(sweepToken); got != 1 {
 		t.Fatalf("sweep model calls = %d while waiting, want 1 (a call in flight is never cut)", got)
 	}
 
+	released := time.Now()
 	r.releaseFirst.fire() // the call in flight returns its tool call
 	c := receive(t, "the compose turn", compose)
 	if c.err != nil {
-		t.Fatalf("compose turn: %v (its deadline must start when it starts, not while it queued)", c.err)
+		t.Fatalf("compose turn: %v", c.err)
 	}
 	if len(c.res.Decisions) != 1 || c.res.Decisions[0].Text != "Drawdown crossed the 30-day tier." {
 		t.Fatalf("compose decisions = %+v, want the model's note", c.res.Decisions)
 	}
-	if waited := time.Duration(r.composeAt.Load() - composeStart.UnixNano()); waited < 150*time.Millisecond {
-		t.Errorf("the compose turn's model call began %s after submit: it did not wait out a deadline it was meant not to be charged for", waited)
+	if ends := time.Unix(0, r.composeEnds.Load()); ends.Before(released.Add(deadline)) {
+		t.Errorf("the compose turn could run until %s after the slot was free, want its whole %s: the deadline must start when it starts, not while it queued",
+			ends.Sub(released), deadline)
 	}
 
 	s := receive(t, "the sweep", sweep)
@@ -186,6 +182,25 @@ func TestComposeTurn_NotStarvedBySweep(t *testing.T) {
 	if got := r.toolRuns.Load(); got != 1 {
 		t.Errorf("sweep tool runs = %d, want 1: the tool call of the finished model call still got its result", got)
 	}
+	waitUntil(t, "the scheduler to be idle", func() bool { return r.sched.Pending() == 0 })
+}
+
+// A wait in the queue that outlasts the compose turn's own deadline does not end the turn.
+// What it does with so short a deadline once it runs is not asked here.
+func TestComposeTurn_QueuesPastItsOwnDeadline(t *testing.T) {
+	r := newSweepRig(t, 4)
+	sweep := r.runSweep()
+	r.firstSweepCall.wait(t, "the sweep's first model call")
+	const deadline = 50 * time.Millisecond
+	compose := r.runCompose(deadline)
+	waitUntil(t, "the compose job to queue", func() bool { return queuedAt(r.sched, "proactive") == 1 })
+	select {
+	case o := <-compose:
+		t.Errorf("the compose turn ended while it was still queued: %+v", o)
+	case <-time.After(5 * deadline):
+	}
+	r.releaseFirst.fire()
+	receive(t, "the sweep", sweep)
 	waitUntil(t, "the scheduler to be idle", func() bool { return r.sched.Pending() == 0 })
 }
 

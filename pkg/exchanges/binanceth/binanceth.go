@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -363,7 +364,7 @@ func (b *BinanceTHExchange) signedGet(ctx context.Context, path string, extraPar
 
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 
@@ -377,6 +378,16 @@ func (b *BinanceTHExchange) signedGet(ctx context.Context, path string, extraPar
 	}
 
 	return json.Unmarshal(body, out)
+}
+
+// withoutQuery drops the query, which holds the signature, from the URL a
+// transport error quotes. The error keeps its type and cause.
+func withoutQuery(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		ue.URL, _, _ = strings.Cut(ue.URL, "?")
+	}
+	return err
 }
 
 // sign computes the HMAC-SHA256 signature for a Binance TH API request.
@@ -410,7 +421,7 @@ func (b *BinanceTHExchange) signedPost(ctx context.Context, path string, extraPa
 
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 
@@ -448,7 +459,7 @@ func (b *BinanceTHExchange) signedDelete(ctx context.Context, path string, extra
 
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 

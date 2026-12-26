@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral"
 	"github.com/cryptoquantumwave/khunquant/pkg/journal"
+	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
 )
 
 // holdPlan writes an execution of another workflow in state: an operation that is
@@ -22,57 +24,85 @@ func (r *dnRig) holdPlan(n *dnNode, attempt string, state deltaneutral.Execution
 	}
 }
 
-// bothInValidate makes the first two workflows that reach a step wait for each other
-// (the Tag hook runs at the top of every step), so that two operations on one plan
-// really are inside validate at once. Bounded, so a mistake cannot hang the suite.
-func bothInValidate(nodes ...*dnNode) {
-	var mu sync.Mutex
-	arrived := 0
-	gate := make(chan struct{})
-	for _, n := range nodes {
-		tag := n.deps.Tag
-		n.deps.Tag = func(ctx context.Context, origin, sender string) context.Context {
-			mu.Lock()
-			arrived++
-			if arrived == len(nodes) {
-				close(gate)
-			}
-			first := arrived <= len(nodes)
-			mu.Unlock()
-			if first {
-				select {
-				case <-gate:
-				case <-time.After(5 * time.Second):
-				}
-			}
-			return tag(ctx, origin, sender)
-		}
-	}
-}
-
-// quoteBarrier is an Exchange whose QuoteDelta waits until `want` callers are inside it:
-// validateResize calls it after its busy() look and before its reservation, so both
-// resizes have passed the early check when either reserves.
-type quoteBarrier struct {
-	deltaneutral.Exchange
+// duel makes two workflows on one plan really collide, however the goroutines are
+// scheduled. They wait for each other inside validate, and the one that gets the plan waits
+// with its first order until the other workflow has ended: a fast one would otherwise be
+// done, and the plan free again, before the other asks for it. Every wait is bounded, so a
+// mistake cannot hang the suite.
+type duel struct {
 	mu      sync.Mutex
 	arrived int
-	want    int
-	gate    chan struct{}
+	met     chan struct{} // both are inside validate
+	ended   chan struct{} // one of the two workflows has ended
+	endOnce sync.Once
 }
 
-func (q *quoteBarrier) QuoteDelta(ctx context.Context, p *deltaneutral.Plan, usd float64, decrease bool) (deltaneutral.Sizing, error) {
-	q.mu.Lock()
-	q.arrived++
-	if q.arrived == q.want {
-		close(q.gate)
-	}
-	q.mu.Unlock()
+const duelWait = 10 * time.Second
+
+func (d *duel) wait(c chan struct{}) {
 	select {
-	case <-q.gate:
-	case <-time.After(5 * time.Second):
+	case <-c:
+	case <-time.After(duelWait):
 	}
-	return q.Exchange.QuoteDelta(ctx, p, usd, decrease)
+}
+
+func (d *duel) meet() {
+	d.mu.Lock()
+	d.arrived++
+	if d.arrived == 2 {
+		close(d.met)
+	}
+	d.mu.Unlock()
+	d.wait(d.met)
+}
+
+// duelExchange is the exchange of one of the two. Its first Gate comes after validate's
+// busy() look and before its reservation.
+type duelExchange struct {
+	deltaneutral.Exchange
+	d    *duel
+	once *sync.Once // the meeting
+}
+
+func (e duelExchange) Exits() deltaneutral.Exchange {
+	return duelExchange{e.Exchange.Exits(), e.d, e.once}
+}
+
+func (e duelExchange) Gate(ctx context.Context, p *deltaneutral.Plan, sz deltaneutral.Sizing, o deltaneutral.LegOrder) error {
+	e.once.Do(e.d.meet)
+	return e.Exchange.Gate(ctx, p, sz, o)
+}
+
+func (e duelExchange) Place(ctx context.Context, p *deltaneutral.Plan, sz deltaneutral.Sizing, o deltaneutral.LegOrder, key string, attempt int, first time.Time) (deltaneutral.Order, error) {
+	e.d.wait(e.d.ended)
+	return e.Exchange.Place(ctx, p, sz, o, key, attempt, first)
+}
+
+// runDuel drives workflow ida on a and idb on b at once. An open takes the plan before its
+// first Gate, so with atTag the two meet where validate begins (the Tag hook) instead.
+func (r *dnRig) runDuel(a *dnNode, ida string, b *dnNode, idb string, atTag bool) {
+	r.t.Helper()
+	d := &duel{met: make(chan struct{}), ended: make(chan struct{})}
+	for _, n := range []*dnNode{a, b} {
+		once := &sync.Once{}
+		n.deps.Exchange = duelExchange{n.deps.Exchange, d, once}
+		if tag := n.deps.Tag; atTag {
+			n.deps.Tag = func(ctx context.Context, origin, sender string) context.Context {
+				once.Do(d.meet)
+				return tag(ctx, origin, sender)
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for id, n := range map[string]*dnNode{ida: a, idb: b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer d.endOnce.Do(func() { close(d.ended) })
+			r.drive(n, id, true)
+		}()
+	}
+	wg.Wait()
 }
 
 func busyMessage(msg string) bool {
@@ -130,17 +160,8 @@ func TestDNReserve_RefusesWhileAnotherOperationHoldsThePlan(t *testing.T) {
 func TestDNReserve_TwoConcurrentOpensPlaceOnce(t *testing.T) {
 	r := newDNRig(t, true)
 	a, b := r.node(), r.node()
-	bothInValidate(a, b)
 	ida, idb := r.start(a, deltaneutral.LegTypeFutures), r.start(b, deltaneutral.LegTypeFutures)
-	var wg sync.WaitGroup
-	for _, c := range []struct {
-		n  *dnNode
-		id string
-	}{{a, ida}, {b, idb}} {
-		wg.Add(1)
-		go func() { defer wg.Done(); r.drive(c.n, c.id, true) }()
-	}
-	wg.Wait()
+	r.runDuel(a, ida, b, idb, true)
 	ra, rb := finalizeOf(t, a, ida), finalizeOf(t, b, idb)
 	opened, refused := 0, 0
 	for _, res := range []deltaneutral.OpenResult{ra, rb} {
@@ -171,17 +192,8 @@ func TestDNReserve_TwoConcurrentUnwindsCloseOnce(t *testing.T) {
 	r := newDNRig(t, true)
 	a, b := r.node(), r.node()
 	r.seedHeld(a)
-	bothInValidate(a, b)
 	ida, idb := r.startUnwind(a), r.startUnwind(b)
-	var wg sync.WaitGroup
-	for _, c := range []struct {
-		n  *dnNode
-		id string
-	}{{a, ida}, {b, idb}} {
-		wg.Add(1)
-		go func() { defer wg.Done(); r.drive(c.n, c.id, true) }()
-	}
-	wg.Wait()
+	r.runDuel(a, ida, b, idb, false)
 	ra, rb := r.unwindResult(a, ida), r.unwindResult(b, idb)
 	closed, refused := 0, 0
 	for _, res := range []deltaneutral.UnwindResult{ra, rb} {
@@ -209,21 +221,8 @@ func TestDNReserve_TwoConcurrentResizesResizeOnce(t *testing.T) {
 	r := newDNRig(t, true)
 	a, b := r.node(), r.node()
 	r.seedHeld(a)
-	q := &quoteBarrier{want: 2, gate: make(chan struct{})}
-	for _, n := range []*dnNode{a, b} {
-		q.Exchange = n.deps.Exchange
-		n.deps.Exchange = q
-	}
 	ida, idb := r.startResize(a, deltaneutral.DirIncrease, exIncreaseUSD), r.startResize(b, deltaneutral.DirIncrease, exIncreaseUSD)
-	var wg sync.WaitGroup
-	for _, c := range []struct {
-		n  *dnNode
-		id string
-	}{{a, ida}, {b, idb}} {
-		wg.Add(1)
-		go func() { defer wg.Done(); r.drive(c.n, c.id, true) }()
-	}
-	wg.Wait()
+	r.runDuel(a, ida, b, idb, false)
 	resized, refused := 0, 0
 	for _, res := range []deltaneutral.ResizeResult{r.resizeResult(a, ida), r.resizeResult(b, idb)} {
 		switch res.Result {
@@ -231,6 +230,9 @@ func TestDNReserve_TwoConcurrentResizesResizeOnce(t *testing.T) {
 			resized++
 		case deltaneutral.ResultRefused:
 			refused++
+			if !busyMessage(res.Message) {
+				t.Errorf("the loser must be told the plan is in use: %+v", res)
+			}
 		default:
 			t.Errorf("result: %+v", res)
 		}
@@ -339,5 +341,102 @@ func TestDNReserve_PlanChangedBeforeTheReservationIsRefused(t *testing.T) {
 	}
 	if e := r.opExec(n, "resize_"); e.State != string(deltaneutral.ExecutionStateFailed) {
 		t.Errorf("the refused operation must release the plan: execution %q", e.State)
+	}
+}
+
+// laterQuote is an Exchange that runs fn once, when validateResize has its quote and before
+// it goes on.
+type laterQuote struct {
+	deltaneutral.Exchange
+	fn   func()
+	once sync.Once
+}
+
+func (h *laterQuote) QuoteDelta(ctx context.Context, p *deltaneutral.Plan, usd float64, decrease bool) (deltaneutral.Sizing, error) {
+	sz, err := h.Exchange.QuoteDelta(ctx, p, usd, decrease)
+	h.once.Do(h.fn)
+	return sz, err
+}
+
+// A whole other resize that runs while a resize is being validated leaves its quote and the
+// notional it read stale: it would add its amount to the old notional, and the plan would
+// show one resize where the exchange has two. It is refused and places nothing.
+func TestDNReserve_ResizeValidatedAcrossAnotherResizeIsRefused(t *testing.T) {
+	r := newDNRig(t, true)
+	a, b := r.node(), r.node()
+	r.seedHeld(a)
+	b.deps.Exchange = &laterQuote{Exchange: b.deps.Exchange, fn: func() {
+		id := r.startResize(a, deltaneutral.DirIncrease, exIncreaseUSD)
+		r.drive(a, id, true)
+		if res := r.resizeResult(a, id); res.Result != deltaneutral.ResultResized {
+			t.Errorf("the other resize: %+v", res)
+		}
+	}}
+	id := r.startResize(b, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(b, id, true)
+	if res := r.resizeResult(b, id); res.Result != deltaneutral.ResultRefused || !strings.Contains(res.Message, "changed while this operation was being validated") {
+		t.Errorf("result: %+v", res)
+	}
+	if n := r.world.placed("futures"); n != 1 {
+		t.Errorf("%d futures orders, want the other resize's one", n)
+	}
+	if p := r.plan(b); !near(p.FuturesNotionalUSDT, 5000+exIncreaseUSD) {
+		t.Errorf("plan notional %v after %d resizes of %v", p.FuturesNotionalUSDT, r.world.placed("futures"), exIncreaseUSD)
+	}
+}
+
+// The same when validate saw the legs of the other resize but not yet the notional it set.
+func TestDNReserve_ResizeFromAStaleNotionalIsRefused(t *testing.T) {
+	r := newDNRig(t, true)
+	n := r.node()
+	r.seedHeld(n)
+	n.deps.Exchange = &laterQuote{Exchange: n.deps.Exchange, fn: func() {
+		p := r.plan(n)
+		p.FuturesNotionalUSDT += 100
+		if err := n.store.UpdatePlan(context.Background(), p); err != nil {
+			t.Error(err)
+		}
+	}}
+	id := r.startResize(n, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(n, id, true)
+	if res := r.resizeResult(n, id); res.Result != deltaneutral.ResultRefused || r.world.placed("futures") != 0 {
+		t.Errorf("result: %+v, %d orders", res, r.world.placed("futures"))
+	}
+	if e := r.opExec(n, "resize_"); e.State != string(deltaneutral.ExecutionStateFailed) {
+		t.Errorf("the refused operation must release the plan: execution %q", e.State)
+	}
+}
+
+// The end of a resize releases the plan, so the new notional is on it by then: a resize that
+// takes the plan right after must not find the old one.
+func TestDNReserve_ResizeSetsTheNotionalBeforeItReleasesThePlan(t *testing.T) {
+	r := newDNRig(t, true)
+	n := r.node()
+	r.seedHeld(n)
+	db, err := sqlitex.Open(filepath.Join(r.dir, "memory", "delta_neutral", "delta_neutral.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE seen (notional REAL)`,
+		`CREATE TRIGGER at_release AFTER UPDATE ON delta_neutral_executions WHEN NEW.state = 'both_legs_filled' AND OLD.state != NEW.state
+		 BEGIN INSERT INTO seen SELECT futures_notional_usdt FROM delta_neutral_plans WHERE id = NEW.plan_id; END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := r.startResize(n, deltaneutral.DirIncrease, exIncreaseUSD)
+	r.drive(n, id, true)
+	if res := r.resizeResult(n, id); res.Result != deltaneutral.ResultResized {
+		t.Fatalf("result: %+v", res)
+	}
+	var got float64
+	if err := db.QueryRow(`SELECT notional FROM seen`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !near(got, 5000+exIncreaseUSD) {
+		t.Errorf("the plan was released with the notional %v, want %v", got, 5000+exIncreaseUSD)
 	}
 }

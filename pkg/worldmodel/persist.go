@@ -289,6 +289,7 @@ func (s *Store) restoreFact(f storedFact) {
 		var p portfolioState
 		if json.Unmarshal([]byte(f.value), &p) == nil && validPortfolio(&p) {
 			p.Trust, p.Src = trust, f.source
+			p.forgetOldCashValue()
 			s.pf = &p
 			ok = true
 		}

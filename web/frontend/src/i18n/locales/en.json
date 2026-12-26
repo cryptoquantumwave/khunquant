@@ -1165,7 +1165,7 @@
       },
       "debug_dev_mcp_enabled": "Developer MCP Server (Debug)",
       "debug_dev_mcp_hint": "Exposes redacted runtime data over localhost. Keep disabled in production.",
-      "debug_dev_mcp_info": "Connect MCP clients to http://127.0.0.1:18790/dev-mcp — token available in gateway logs on startup",
+      "debug_dev_mcp_info": "Connect MCP clients to http://127.0.0.1:18790/dev-mcp — the token is in the config file, key debug.dev_mcp.token",
       "debug_sandbox_enabled": "Sandbox Mode (Mock Data)",
       "debug_sandbox_hint": "All exchange HTTP traffic is intercepted and mock data is returned. For development only.",
       "debug_sandbox_warning": "SANDBOX MODE ENABLED — All exchange responses are mock data. Prices, balances, and fills are fabricated. No real orders are placed. Disable before trading with real credentials.",

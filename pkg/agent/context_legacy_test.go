@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/providers"
@@ -414,4 +415,16 @@ func TestLegacyContextManager_SummarizeSession_LargeBatch(t *testing.T) {
 	agent.Sessions.SetHistory(sessionKey, history)
 	mgr.summarizeSession(agent, sessionKey)
 	// Just verify no panic and something happened
+}
+
+// A spent usage limit is not asked about again; an unknown failure is, as before.
+func TestLegacyContextManager_RetryLLMCall_NotOnAUsageLimit(t *testing.T) {
+	for want, fail := range map[int]error{1: errUsageLimit, 3: errors.New("something odd")} {
+		prov := failing(answers("late"), fail, fail, fail)
+		al := proactiveLoop(t, prov)
+		mgr := &legacyContextManager{al: al}
+		if _, err := mgr.retryLLMCall(context.Background(), al.registry.GetDefaultAgent(), "sum", 3); err == nil || prov.callCount() != want {
+			t.Errorf("%v: %d calls, err %v; want %d calls and the failure", fail, prov.callCount(), err, want)
+		}
+	}
 }

@@ -283,6 +283,9 @@ func (p *TavilySearchProvider) Search(ctx context.Context, query string, count i
 		}
 
 		results := searchResp.Results
+		if results == nil {
+			return "", unansweredSearch("Tavily", "answered without a result list")
+		}
 		if len(results) == 0 {
 			return fmt.Sprintf("No results for: %s", query), nil
 		}
@@ -333,6 +336,9 @@ func (p *DuckDuckGoSearchProvider) Search(ctx context.Context, query string, cou
 	if err != nil {
 		return "", fmt.Errorf("failed to read response: %w", err)
 	}
+	if resp.StatusCode != http.StatusOK {
+		return "", duckDuckGoStatusError(resp.StatusCode)
+	}
 
 	return p.extractResults(string(body), count, query)
 }
@@ -347,7 +353,10 @@ func (p *DuckDuckGoSearchProvider) extractResults(html string, count int, query 
 	matches := reDDGLink.FindAllStringSubmatch(html, count+5)
 
 	if len(matches) == 0 {
-		return fmt.Sprintf("No results found or extraction failed. Query: %s", query), nil
+		if err := duckDuckGoNoLinks(html); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("No results for: %s", query), nil
 	}
 
 	var lines []string
@@ -490,8 +499,8 @@ func (p *PerplexitySearchProvider) Search(ctx context.Context, query string, cou
 			return "", fmt.Errorf("failed to parse response: %w", err)
 		}
 
-		if len(searchResp.Choices) == 0 {
-			return fmt.Sprintf("No results for: %s", query), nil
+		if len(searchResp.Choices) == 0 || strings.TrimSpace(searchResp.Choices[0].Message.Content) == "" {
+			return "", unansweredSearch("Perplexity", "gave an empty answer")
 		}
 
 		return fmt.Sprintf("Results for: %s (via Perplexity)\n%s", query, searchResp.Choices[0].Message.Content), nil
@@ -545,6 +554,9 @@ func (p *SearXNGSearchProvider) Search(ctx context.Context, query string, count 
 			Engine  string  `json:"engine"`
 			Score   float64 `json:"score"`
 		} `json:"results"`
+		// Unresponsive lists the engines behind SearXNG that did not answer, most often
+		// because they asked it for a bot check. Its shape differs between versions.
+		Unresponsive json.RawMessage `json:"unresponsive_engines"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -552,6 +564,9 @@ func (p *SearXNGSearchProvider) Search(ctx context.Context, query string, count 
 	}
 
 	if len(result.Results) == 0 {
+		if jsonHolds(result.Unresponsive) {
+			return "", unansweredSearch("SearXNG", "found nothing, and search engines behind it did not answer it")
+		}
 		return fmt.Sprintf("No results for: %s", query), nil
 	}
 
@@ -637,6 +652,7 @@ func (p *GLMSearchProvider) Search(ctx context.Context, query string, count int,
 			Content string `json:"content"`
 			Link    string `json:"link"`
 		} `json:"search_result"`
+		Error json.RawMessage `json:"error"`
 	}
 
 	if err := json.Unmarshal(body, &searchResp); err != nil {
@@ -645,6 +661,9 @@ func (p *GLMSearchProvider) Search(ctx context.Context, query string, count int,
 
 	results := searchResp.SearchResult
 	if len(results) == 0 {
+		if jsonHolds(searchResp.Error) {
+			return "", unansweredSearch("GLM Search", "answered with an error")
+		}
 		return fmt.Sprintf("No results for: %s", query), nil
 	}
 
@@ -840,7 +859,7 @@ func (t *WebSearchTool) Execute(ctx context.Context, args map[string]any) *ToolR
 
 	result, err := t.provider.Search(ctx, query, count, rangeCode)
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("search failed: %v", err))
+		return ErrorResult(fmt.Sprintf("search failed: %v", err)).WithError(err)
 	}
 
 	return &ToolResult{

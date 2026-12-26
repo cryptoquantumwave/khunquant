@@ -21,12 +21,21 @@ var newsNow = time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
 
 // ---- fakes ---------------------------------------------------------------
 
+// newsOut keeps the news items (evs) and the health reports apart.
 type newsOut struct {
-	mu  sync.Mutex
-	evs []events.Event
+	mu          sync.Mutex
+	evs, health []events.Event
 }
 
-func (o *newsOut) Emit(ev events.Event)       { o.mu.Lock(); o.evs = append(o.evs, ev); o.mu.Unlock() }
+func (o *newsOut) Emit(ev events.Event) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if ev.Kind == events.KindPerceptionSourceHealth {
+		o.health = append(o.health, ev)
+		return
+	}
+	o.evs = append(o.evs, ev)
+}
 func (o *newsOut) EmitLatest(ev events.Event) { o.Emit(ev) }
 func (o *newsOut) EmitNonBlocking(ev events.Event) bool {
 	o.Emit(ev)
@@ -586,6 +595,7 @@ func TestNewsSource_SearchOutageIsAFailure(t *testing.T) {
 		t.Errorf("health = %+v", h)
 	}
 	r.search.err = nil
+	r.article("BTC", "https://news.example.com/a", "x")
 	r.src.Run(context.Background(), r.out)
 	if h := r.src.Health(); h.ConsecutiveErrors != 0 {
 		t.Errorf("health = %+v", h)

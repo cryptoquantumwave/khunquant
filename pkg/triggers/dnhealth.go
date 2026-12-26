@@ -193,6 +193,7 @@ func (t *dnHealth) candidate(code string, h planhealth.Health, trust proactive.T
 		Subject:     t.subject(plan),
 		Title:       dnTitle(thai, plan, t.p.Symbol, code, h),
 		Detail:      dnDetail(thai, h, code),
+		Facts:       factsLine(say(thai, "delta-neutral plan ", "แผน delta-neutral ")+plan, t.p.Symbol, dnFinding(thai, code)),
 		Quote:       CleanAlertMessage(t.p.Name),
 		Evidence:    t.evidence(plan, code, h),
 		Trust:       trust,
@@ -269,6 +270,15 @@ func dnTitle(thai bool, plan, symbol, code string, h planhealth.Health) string {
 	if symbol != "" {
 		who += " (" + symbol + ")"
 	}
+	finding := dnFindingWithFigure(thai, code, h)
+	if thai {
+		return clipTitle(who + " " + finding + "ครับ")
+	}
+	return clipTitle(who + ": " + finding + ".")
+}
+
+// dnFindingWithFigure is dnFinding with the figure that matters.
+func dnFindingWithFigure(thai bool, code string, h planhealth.Health) string {
 	finding := dnFinding(thai, code)
 	switch code {
 	case planhealth.CodeLiquidationDistanceLow:
@@ -280,10 +290,7 @@ func dnTitle(thai bool, plan, symbol, code string, h planhealth.Health) string {
 	case planhealth.CodeLegMismatch:
 		finding += say(thai, " (by "+pctText(h.LegMismatchPct)+")", " ต่างกัน "+pctText(h.LegMismatchPct))
 	}
-	if thai {
-		return clipTitle(who + " " + finding + "ครับ")
-	}
-	return clipTitle(who + ": " + finding + ".")
+	return finding
 }
 
 var dnFindingsEN = map[string]string{
@@ -352,18 +359,33 @@ func dnFinding(thai bool, code string) string {
 }
 
 func dnAction(thai bool, code string) string {
-	if thai {
-		if s, ok := dnActionsTH[code]; ok {
-			return s
-		}
+	if !thai {
+		return planhealth.ActionText(code)
 	}
-	return planhealth.ActionText(code)
+	if s, ok := dnActionsTH[code]; ok {
+		return s
+	}
+	return "แผนเกินเกณฑ์ที่กำหนด ตรวจสอบตัวเลขของแผนและพิจารณาว่าควรทำอะไร"
 }
 
 // dnHealthLabelTH is the Thai word for a health label.
 var dnHealthLabelTH = map[string]string{
 	planhealth.LabelExcellent: "ดีเยี่ยม", planhealth.LabelHealthy: "ปกติดี", planhealth.LabelWatch: "ต้องจับตา",
 	planhealth.LabelDanger: "อันตราย", planhealth.LabelCritical: "วิกฤต",
+}
+
+// dnHealthLine is the plan's health with the distance to a liquidation.
+func dnHealthLine(thai bool, h planhealth.Health) string {
+	label := h.Label()
+	if !thai {
+		return "The plan's health is " + strconv.Itoa(h.Score) + " (" + label + "). It is " + pctText(h.LiquidationDistancePct) +
+			" from liquidation and its margin ratio is " + dnMarginText(false, h) + "."
+	}
+	if l, ok := dnHealthLabelTH[label]; ok {
+		label = l
+	}
+	return "สุขภาพของแผนอยู่ที่ " + strconv.Itoa(h.Score) + " (" + label + ") ห่างจุดล้างพอร์ต " + pctText(h.LiquidationDistancePct) +
+		" อัตรามาร์จิน " + dnMarginText(true, h) + " ครับ"
 }
 
 // dnDetail is the evidence block: the recommended action first (a message that groups
@@ -373,18 +395,14 @@ var dnHealthLabelTH = map[string]string{
 func dnDetail(thai bool, h planhealth.Health, code string) string {
 	var lines []string
 	if thai {
-		label := h.Label()
-		if l, ok := dnHealthLabelTH[label]; ok {
-			label = l
-		}
 		lines = append(lines,
 			"สิ่งที่แนะนำ: "+dnAction(true, code),
-			"สุขภาพของแผนอยู่ที่ "+strconv.Itoa(h.Score)+" ("+label+") ห่างจุดล้างพอร์ต "+pctText(h.LiquidationDistancePct)+" อัตรามาร์จิน "+dnMarginText(true, h)+" ครับ",
+			dnHealthLine(true, h),
 			"เดลต้าคลาดเคลื่อน "+pctText(h.DeltaDriftPct)+" ปริมาณสองฝั่งต่างกัน "+pctText(h.LegMismatchPct)+" ฟันดิ้ง "+pctText(h.FundingAPYPct)+" ต่อปี ครับ")
 	} else {
 		lines = append(lines,
 			"My suggestion: "+dnAction(false, code),
-			"The plan's health is "+strconv.Itoa(h.Score)+" ("+h.Label()+"). It is "+pctText(h.LiquidationDistancePct)+" from liquidation and its margin ratio is "+dnMarginText(false, h)+".",
+			dnHealthLine(false, h),
 			"Delta has drifted "+pctText(h.DeltaDriftPct)+", the two legs differ by "+pctText(h.LegMismatchPct)+" and funding is "+pctText(h.FundingAPYPct)+" a year.")
 	}
 	if h.PnLKnown {

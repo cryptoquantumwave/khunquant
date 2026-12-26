@@ -227,7 +227,7 @@ func TestSubsystemsPut_CannotTouchOtherConfig(t *testing.T) {
 	for k := range top {
 		switch k {
 		case "enabled", "owner_configured", "owner", "effective", "configured", "downgrades",
-			"validation_error", "subsystems", "paper_trading_mode":
+			"validation_error", "subsystems", "paper_trading_mode", "voice_tokens_per_notice", "agentic":
 		default:
 			t.Errorf("unexpected key %q in the response", k)
 		}
@@ -321,6 +321,17 @@ func TestSubsystemsStatus_NewsNeedsWebSearch(t *testing.T) {
 	})
 	if s := e.status(t); !hasNote(s, noteNewsNeedsWebSearch) {
 		t.Errorf("no provider: notes = %v", s.Subsystems.Notes)
+	}
+	set(func(c *config.Config) {
+		c.Agents.Defaults.ModelName = "gpt"
+		c.ModelList = []config.ModelConfig{{ModelName: "gpt", Model: "openai/gpt-5", AuthMethod: "oauth"}}
+	})
+	if s := e.status(t); hasNote(s, noteNewsNeedsWebSearch) {
+		t.Errorf("a ChatGPT login, no provider: notes = %v", s.Subsystems.Notes)
+	}
+	set(func(c *config.Config) { c.ModelList[0].AuthMethod = "" })
+	if s := e.status(t); !hasNote(s, noteNewsNeedsWebSearch) {
+		t.Errorf("an API key, no provider: notes = %v", s.Subsystems.Notes)
 	}
 	set(func(c *config.Config) { c.Tools.Web.DuckDuckGo.Enabled = true })
 	if s := e.status(t); hasNote(s, noteNewsNeedsWebSearch) {

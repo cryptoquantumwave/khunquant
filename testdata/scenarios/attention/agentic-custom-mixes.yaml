@@ -1,0 +1,56 @@
+# agentic.mode custom: the owner hears of the market from the template and of their own alerts from
+# the agent. ETH rises, then BTC crosses the line of the alert, an hour later, so that they are two
+# messages. A move needs a price an hour old, hence the flat start.
+version: 1
+scenario: agentic-custom-mixes
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: custom, custom: { market: template, alerts: agent } }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+  ETH/USDT: { venue: binance, model: set, price: 3500 }
+account:
+  # The lab account holds 100000 USD more besides.
+  binance.spot: { balances: { USDT: 0, ETH: 1 } }
+llm_script:
+  - id: words
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "BTC has gone past the 98,500 you asked me to watch." } }
+setup:
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
+timeline:
+  - run_until: "+75m"
+  - market.set: { symbol: ETH/USDT, price: 3710 }
+  - run_until: "+140m"
+  - market.set: { symbol: BTC/USDT, price: 98600 }
+  - run_until: "+150m"
+expect:
+  - id: the-market-by-the-template
+    message: { to: owner, contains: ["ETH rose 6.0%"], count: 1 }
+    within: { from: "+75m", to: "+140m" }
+  - id: the-alert-by-the-agent
+    message: { to: owner, contains: ["BTC has gone past the 98,500 you asked me to watch.", "BTC/USDT · 98,600 · line 98,500 · Binance"], count: 1 }
+    within: { from: "+140m", to: "+150m" }
+  - id: two-messages
+    message: { to: owner, count: 2 }
+  - id: one-model-call
+    llm: {}
+    count: 1

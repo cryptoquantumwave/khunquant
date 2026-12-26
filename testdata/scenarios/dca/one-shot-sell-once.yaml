@@ -92,9 +92,10 @@ expect:
     order: { venue: binance, count: 1 }
   - id: it-is-a-market-order
     event: { kind: exchange.order, fields: { venue: binance, event: create, type: market }, count: 1 }
-  - id: the-owner-is-told-it-is-finished
-    message: { to: owner, contains: ["ONESHOT-FINISHED"], count: 1 }
-  # Sent by code, whatever the model does with the tool result.
+  # The receipt is sent by code, and the model's own words after the run are not sent.
+  - id: the-models-answer-is-not-sent
+    message: { to: owner, contains: ["ONESHOT-FINISHED"], count: 0 }
+    within: { from: "+0m", to: "+4h" }
   - id: the-system-sends-the-trade-once
     message: { to: owner, contains: ["DCA plan 1: sold", "BTC/USDT", "Execution 1 of 1"], count: 1 }
   - id: nothing-for-anyone-else

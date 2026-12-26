@@ -47,7 +47,8 @@ type cognitionRuntime struct {
 // shared proactive database, so a reload keeps the day's spend.
 func buildCognition(d assemblyDeps) *cognitionRuntime {
 	d.AgentLoop.SetScheduler(nil)
-	if !d.Cfg.Proactive.Effective().Cognition {
+	eff := d.Cfg.Proactive.Effective()
+	if !eff.Cognition {
 		return nil
 	}
 	db, err := proactiveDB(d)
@@ -61,6 +62,9 @@ func buildCognition(d assemblyDeps) *cognitionRuntime {
 		logger.WarnCF("cognition", "Cognition scheduler not started; turns run as they do without it",
 			map[string]any{"error": err.Error()})
 		return nil
+	}
+	if agentWritesNotices(d.Cfg) {
+		sched.ReserveForNotices()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	rt := &cognitionRuntime{al: d.AgentLoop, sched: sched, cancel: cancel, done: make(chan struct{})}
@@ -135,6 +139,7 @@ type cognitionBudgetUse struct {
 	Wakes        int `json:"wakes"`
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
+	Skipped      int `json:"skipped"` // not run for want of budget
 }
 
 // stats returns the scheduler's counters, at most cognitionStatsTTL old, or nil
@@ -156,7 +161,7 @@ func (rt *cognitionRuntime) stats() *cognitionStatsResponse {
 		Budget: make(map[string]cognitionBudgetUse, len(st.Budget)),
 	}
 	for k, u := range st.Budget {
-		out.Budget[k] = cognitionBudgetUse{Wakes: u.Wakes, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens}
+		out.Budget[k] = cognitionBudgetUse{Wakes: u.Wakes, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, Skipped: u.Skipped}
 	}
 	//simclock:wall a diagnostic stats cache, not a domain decision
 	rt.cached, rt.cachedAt = out, time.Now()

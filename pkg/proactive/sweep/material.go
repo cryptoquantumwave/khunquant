@@ -43,6 +43,30 @@ func Material(d worldmodel.Diff) (worldmodel.Diff, int) {
 	return out, noise
 }
 
+// accountsTopic is listed as handled while a live trigger tells the owner which accounts of
+// the portfolio cannot be read, and when they can again (Config.AccountsTold). It has no
+// kind, so that only a decision that cites the key is dropped for it.
+var accountsTopic = Topic{
+	Key:  "data_stale:accounts",
+	Says: "portfolio accounts that cannot be read, or can again, the PARTIAL ones above included: the owner is told by an alert of its own",
+}
+
+// withoutAccounts returns the diff without the changes that are those accounts: how many the
+// portfolio leaves out, and the state of the portfolio source, which is degraded for as long
+// as some account of it fails.
+func withoutAccounts(d worldmodel.Diff) (worldmodel.Diff, int) {
+	out := d
+	out.Changes = nil
+	for _, c := range d.Changes {
+		if c.Subject == "portfolio" && c.Key == "missing_accounts" ||
+			c.Subject == "source:"+worldmodel.PortfolioSource && c.Key == "state" {
+			continue
+		}
+		out.Changes = append(out.Changes, c)
+	}
+	return out, len(d.Changes) - len(out.Changes)
+}
+
 func isNoise(c worldmodel.Change) bool {
 	switch {
 	case c.Subject == "portfolio" && (c.Key == "total_usd" || strings.HasPrefix(c.Key, "class:")):

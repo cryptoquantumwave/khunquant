@@ -33,6 +33,21 @@ type LLMResponse struct {
 	Usage            *UsageInfo        `json:"usage,omitempty"`
 	Reasoning        string            `json:"reasoning"`
 	ReasoningDetails []ReasoningDetail `json:"reasoning_details"`
+	// NativeSearches are the web searches the model made by itself, inside this one
+	// call. They ran before the response arrived, so nothing can refuse them any more;
+	// what the turn may still do after them is the tool loop's business.
+	NativeSearches []NativeSearch `json:"native_searches,omitempty"`
+	// Citations are the addresses of the pages the provider's own search says the answer
+	// rests on, from the API's citation data and never from the text, each once.
+	Citations []string `json:"citations,omitempty"`
+}
+
+// NativeSearch is one step of a provider's own web search, as the provider reports it.
+// Every step sent text out and most brought outside text in, a failed one included.
+type NativeSearch struct {
+	Action string `json:"action,omitempty"` // "search", "open_page" or "find_in_page"; empty when not reported
+	Query  string `json:"query,omitempty"`  // the search words, or the pattern looked for in a page
+	URL    string `json:"url,omitempty"`    // the page that was opened or searched
 }
 
 type ReasoningDetail struct {

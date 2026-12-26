@@ -139,6 +139,7 @@ var toolClasses = map[string]Class{
 	NameListDeltaNeutralPlans:         ClassRead,
 	NameGetProfile:                    ClassRead,
 	NameListIntents:                   ClassRead,
+	NameListRecentNotices:             ClassRead,
 	NameGetDeltaNeutralPlan:           ClassRead,
 	NameGetDeltaNeutralSummary:        ClassRead,
 	NameGetDeltaNeutralHistory:        ClassRead,

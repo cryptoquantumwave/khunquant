@@ -372,6 +372,22 @@ func quoteToUSDWithFallback(ctx context.Context, cache *usdRateCache, cfg *confi
 	return usdRate{}, fmt.Errorf("%w: %s (no rate from: %s; first error: %v)", ErrNoUSDRate, q, strings.Join(tried, ", "), err)
 }
 
+// CashPrice is what one unit of currency, held as cash at a broker, is worth in quote: the
+// currency the broker prices in. The same currency, or two USD-like ones, are 1:1. Any
+// other needs a USD-like quote and the rate of QuoteToUSDWithFallback; the broker itself is
+// never asked, since a stock broker answers "THB" or "EUR" with the stock of that ticker.
+// With no rate the error wraps ErrNoUSDRate and the cash is unpriced, not worth 0.
+func CashPrice(ctx context.Context, cfg *config.Config, currency, quote string) (float64, error) {
+	if strings.EqualFold(currency, quote) || exchanges.USDLike(currency) && exchanges.USDLike(quote) {
+		return 1, nil
+	}
+	if !exchanges.USDLike(quote) {
+		return 0, fmt.Errorf("%w: %s cash in %s", ErrNoUSDRate, currency, quote)
+	}
+	rate, _, err := QuoteToUSDWithFallback(ctx, cfg, nil, currency)
+	return rate, err
+}
+
 // EstimateNotionalUSD values an order in USD. When price is nil it resolves one
 // from md's ticker (ask for a buy, bid for a sell, last as the fallback), then
 // converts the symbol's quote currency with QuoteToUSD.

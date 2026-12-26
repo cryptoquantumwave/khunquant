@@ -539,6 +539,7 @@ func (o *Outbox) laneLoop(stop <-chan struct{}, wake <-chan struct{}, step func(
 // shutdown stops accepting, delivers what is buffered and queued once and waits
 // (bounded) for the workers.
 func (o *Outbox) shutdown(ctx context.Context, l *lanes) {
+	o.closingNow()
 	h := o.hand
 	o.mu.Lock()
 	o.closed = true
@@ -712,7 +713,7 @@ func (o *Outbox) protectiveStep(ctx context.Context) bool {
 	}
 	defer o.jobDone()
 	defer o.recoverLane("protective lane")
-	if err := o.flushWith(ctx, g, false); err != nil {
+	if err := o.flushWith(ctx, g, neverCompose); err != nil {
 		logger.WarnCF("attention", "protective delivery bookkeeping failed", map[string]any{"error": err.Error()})
 	}
 	return true

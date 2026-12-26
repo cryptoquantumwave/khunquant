@@ -33,7 +33,7 @@ type trigStage struct{ r *triggers.Registry }
 func (t trigStage) Evaluate(ctx context.Context, v View, d Diff) ([]proactive.Candidate, error) {
 	return t.r.Evaluate(ctx, v.(worldmodel.View), d.(worldmodel.Diff))
 }
-func (t trigStage) Committed(ctx context.Context, ids []string) { t.r.Committed(ctx, ids) }
+func (t trigStage) Committed(ctx context.Context, ids, unheard []string) { t.r.Committed(ctx, ids, unheard...) }
 
 const (
 	secretMessage = "SECRET-BACKUP-MESSAGE-7731"
@@ -269,7 +269,7 @@ func TestExternalTrigger_QuietHoursGoToTheDigest(t *testing.T) {
 	p.g.clock.Advance(6*time.Hour + 5*time.Minute)
 	waitFor(t, "the digest", func() bool { return len(p.del.messages()) == 1 })
 	m := p.del.messages()[0]
-	if !m.Digest || !m.Silent || !strings.Contains(m.Body, "External alert: disk-full\n• Alert received") || strings.Contains(m.Body, "root volume") {
+	if !m.Digest || !m.Silent || !strings.Contains(m.Body, "External alert: disk-full\n• 02:00 · Alert received") || strings.Contains(m.Body, "root volume") {
 		t.Fatalf("digest = %+v", m)
 	}
 	if m.SessionRestricted || m.SessionBody != "" { // the digest carries no quote
@@ -332,13 +332,13 @@ func TestPriceAlert_TheNoteIsNotKeptInTheOwnersSession(t *testing.T) {
 
 	waitFor(t, "the delivery", func() bool { return len(sender.Sent()) == 1 })
 	chat := sender.Sent()[0].Content
-	if !strings.Contains(chat, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+	if !strings.Contains(chat, "BTC/USDT is already above your 60,000 line on OKX — it's at 61,000 now.") ||
 		!strings.Contains(chat, "Your note (set with the alert):") || !strings.Contains(chat, "> "+note) {
 		t.Fatalf("the owner was sent %q", chat)
 	}
 	waitFor(t, "the session write", func() bool { return len(appender.Appends()) == 1 })
 	got := appender.Appends()[0].Content
-	if !strings.Contains(got, "BTC/USDT just crossed above your 60,000 line on OKX — it's at 61,000 now.") ||
+	if !strings.Contains(got, "BTC/USDT is already above your 60,000 line on OKX — it's at 61,000 now.") ||
 		!strings.Contains(got, "Your note (set with the alert):") || !strings.Contains(got, attention.SessionWithheld) {
 		t.Fatalf("session = %q", got)
 	}

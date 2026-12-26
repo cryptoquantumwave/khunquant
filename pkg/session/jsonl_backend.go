@@ -32,6 +32,11 @@ func (b *JSONLBackend) AddFullMessage(sessionKey string, msg providers.Message) 
 	}
 }
 
+// ReadHistory is GetHistory for a caller that must tell a failed read from an empty session.
+func (b *JSONLBackend) ReadHistory(key string) ([]providers.Message, error) {
+	return b.store.GetHistory(context.Background(), key)
+}
+
 func (b *JSONLBackend) GetHistory(key string) []providers.Message {
 	msgs, err := b.store.GetHistory(context.Background(), key)
 	if err != nil {

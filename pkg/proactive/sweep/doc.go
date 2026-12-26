@@ -12,8 +12,9 @@
 //  2. settle: it waits for the pipeline to process what that queued, so that the
 //     world model has moved and the triggers that fired are decided;
 //  3. diff: what changed since the sweep's own mark, less what is below the noise
-//     floor (Material). With nothing material there is no model call, and one INFO
-//     line says so;
+//     floor (Material) and, while a live trigger tells the owner of them itself, the
+//     accounts that cannot be read. With nothing left there is no model call, and one
+//     INFO line says so;
 //  4. ask: the model is given the changes, a summary of the portfolio from the latest
 //     snapshot (RenderPortfolio: every figure written by code, so that the common
 //     sweep needs no tool call), the topics the triggers already decided (as advice),
@@ -25,6 +26,10 @@
 //  5. mark: only after the decisions were handed over does the mark move. A failed
 //     or interrupted turn leaves it, so the next sweep sees the same changes; after
 //     several failures over the same range the sweep moves past it and says which.
+//
+// Step 4 is code's when the owner has the background check written by the template
+// (Config.ByCode): summary.go writes one message at most about what clears a bar, and no model
+// is called. HEARTBEAT.md is not read for it: nobody could carry out what it says.
 //
 // The package decides nothing about delivery and runs no tool: the model turn and
 // the hand-over to attention are functions the gateway gives it.

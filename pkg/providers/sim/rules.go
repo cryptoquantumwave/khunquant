@@ -41,6 +41,7 @@ type Respond struct {
 	Args      map[string]any           `json:"args,omitempty"`
 	ToolCalls []ToolCallSpec           `json:"tool_calls,omitempty"`
 	ThenText  *string                  `json:"then_text,omitempty"` // the answer after our own tool calls; default "OK."
+	Citations []string                 `json:"citations,omitempty"` // the model searched the web and cites these addresses
 	Error     string                   `json:"error,omitempty"`     // returned as the provider's error
 	Usage     *protocoltypes.UsageInfo `json:"usage,omitempty"`
 }
@@ -54,9 +55,10 @@ type ToolCallSpec struct {
 const (
 	turnComplete = "complete" // CallInfo.Turn of a providers.Complete call
 
-	callerNews     = "news"
-	callerSeahorse = "seahorse"
-	callerComplete = "complete"
+	callerNews       = "news"
+	callerNewsSearch = "news_search"
+	callerSeahorse   = "seahorse"
+	callerComplete   = "complete"
 
 	toolIDPrefix   = "sim_"
 	maxToolRounds  = 8 // consecutive tool-call responses to one turn
@@ -87,8 +89,8 @@ func validateRules(rules []Rule) error {
 			return fmt.Errorf("%s: times must not be negative", at)
 		case r.Match.Turn != "" && !slices.Contains(knownTurns, r.Match.Turn):
 			return fmt.Errorf("%s: unknown turn %q (known: %s)", at, r.Match.Turn, strings.Join(knownTurns, ", "))
-		case r.Match.Complete != "" && !slices.Contains([]string{callerNews, callerSeahorse, callerComplete}, r.Match.Complete):
-			return fmt.Errorf("%s: unknown complete caller %q (news, seahorse or complete)", at, r.Match.Complete)
+		case r.Match.Complete != "" && !slices.Contains([]string{callerNews, callerNewsSearch, callerSeahorse, callerComplete}, r.Match.Complete):
+			return fmt.Errorf("%s: unknown complete caller %q (news, news_search, seahorse or complete)", at, r.Match.Complete)
 		}
 		seen[r.ID] = true
 		p := r.Respond
@@ -100,8 +102,8 @@ func validateRules(rules []Rule) error {
 		switch {
 		case p.Tool != "" && len(p.ToolCalls) > 0:
 			return fmt.Errorf("%s: give tool or tool_calls, not both", at)
-		case p.Error != "" && (p.Text != "" || p.Tool != "" || len(p.ToolCalls) > 0):
-			return fmt.Errorf("%s: error cannot be combined with text or tool calls", at)
+		case p.Error != "" && (p.Text != "" || p.Tool != "" || len(p.ToolCalls) > 0 || len(p.Citations) > 0):
+			return fmt.Errorf("%s: error cannot be combined with text, citations or tool calls", at)
 		case p.Text == "" && p.Tool == "" && len(p.ToolCalls) == 0 && p.Error == "":
 			return fmt.Errorf("%s: respond needs text, tool, tool_calls or error", at)
 		}

@@ -35,8 +35,8 @@ func TestNotifyDCAJobNotPlanOwned(t *testing.T) {
 	forgetNotice(t, job.ID)
 	pub := &recordingPublisher{}
 
-	notifyDCAJobNotPlanOwned(pub, job, err)
-	notifyDCAJobNotPlanOwned(pub, job, err) // the next tick
+	notifyDCAJobNotPlanOwned(pub, nil, nil, job, err)
+	notifyDCAJobNotPlanOwned(pub, nil, nil, job, err) // the next tick
 	want := []bus.OutboundMessage{{
 		Channel: "telegram", ChatID: "chat-1",
 		Content: "DCA plan 7 (btc weekly) is not running: its schedule is not linked to the plan. " +
@@ -50,11 +50,11 @@ func TestNotifyDCAJobNotPlanOwned(t *testing.T) {
 	other := &cron.CronJob{ID: "notice-job-2", Name: "dca:7:x"}
 	other.Payload.Channel, other.Payload.To = "telegram", "chat-1"
 	forgetNotice(t, other.ID)
-	notifyDCAJobNotPlanOwned(pub, other, errors.New("provider down"))
-	notifyDCAJobNotPlanOwned(pub, other, nil)
+	notifyDCAJobNotPlanOwned(pub, nil, nil, other, errors.New("provider down"))
+	notifyDCAJobNotPlanOwned(pub, nil, nil, other, nil)
 	untargeted := &cron.CronJob{ID: "notice-job-3", Name: "dca:7:x"}
 	forgetNotice(t, untargeted.ID)
-	notifyDCAJobNotPlanOwned(pub, untargeted, err)
+	notifyDCAJobNotPlanOwned(pub, nil, nil, untargeted, err)
 	if n := len(pub.messages()); n != 1 {
 		t.Fatalf("%d message(s) in total, want 1", n)
 	}
@@ -63,8 +63,8 @@ func TestNotifyDCAJobNotPlanOwned(t *testing.T) {
 	retry := &cron.CronJob{ID: "notice-job-4", Name: "dca:7:x"}
 	retry.Payload.Channel, retry.Payload.To = "telegram", "chat-2"
 	forgetNotice(t, retry.ID)
-	notifyDCAJobNotPlanOwned(&recordingPublisher{err: errors.New("bus is full")}, retry, err)
-	notifyDCAJobNotPlanOwned(pub, retry, err)
+	notifyDCAJobNotPlanOwned(&recordingPublisher{err: errors.New("bus is full")}, nil, nil, retry, err)
+	notifyDCAJobNotPlanOwned(pub, nil, nil, retry, err)
 	if n := len(pub.messages()); n != 2 {
 		t.Fatalf("the retry sent %d message(s) in total, want 2", n)
 	}
@@ -97,7 +97,7 @@ func TestStalePlanLink_IsReportedAndTheRemedyWorks(t *testing.T) {
 	pub := &recordingPublisher{}
 	tick := func(job *cron.CronJob) error {
 		_, err := handleDCAAutoJob(context.Background(), job, cfg, store, cronTool)
-		notifyDCAJobNotPlanOwned(pub, job, err)
+		notifyDCAJobNotPlanOwned(pub, nil, nil, job, err)
 		return err
 	}
 

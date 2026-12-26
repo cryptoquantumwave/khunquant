@@ -20,6 +20,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers/intents"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // The management routes the web launcher's Proactive page uses to see and manage
@@ -62,6 +63,8 @@ type manageDeps struct {
 	// its clock, nil for the wall clock.
 	db  *sql.DB
 	now func() time.Time
+	// wording is who wrote the messages of the day; nil without a count.
+	wording *wording.Tally
 }
 
 // clock is the gateway clock the routes stamp "server_time" and validate with.
@@ -80,6 +83,9 @@ func (rt *controlRuntime) attachManage(d assemblyDeps, p *perceptionRuntime) {
 		return
 	}
 	m := &manageDeps{cfg: d.Cfg, disp: rt.disp, now: d.nowFn()}
+	if d.Shared != nil {
+		m.wording = &d.Shared.wording
+	}
 	// Approvals are listed only under the rule attach applies to the dispatcher: an
 	// approval service with no engine could record a decision and execute nothing.
 	if d.Approval != nil && d.Approval.svc != nil && d.Approval.cancel != nil {

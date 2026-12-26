@@ -232,6 +232,9 @@ func countUndelivered(ds []proactive.Decision) int {
 // so it is TrustUntrusted: the least trust, as for any value with unknown
 // inputs. The heartbeat has no evidence and no subject of its own, and is never
 // protective.
+//
+// The first line is the title. A line longer than a title is divided (attention.SplitTitle)
+// and the rest of it is delivered in the body.
 func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why string) {
 	switch d.Kind {
 	case proactive.DecideNotify, proactive.DecideAsk, proactive.DecidePropose:
@@ -256,8 +259,8 @@ func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why stri
 		return attention.Item{}, false, "no text"
 	}
 
-	title, rest, _ := strings.Cut(text, "\n")
-	title = strings.TrimSpace(title)
+	first, rest, _ := strings.Cut(text, "\n")
+	title, titleRest := attention.SplitTitle(first)
 	prose := strings.TrimSpace(rest)
 	if question != "" && question != text {
 		// The question stands on its own last line.
@@ -279,7 +282,9 @@ func heartbeatItem(d proactive.Decision) (item attention.Item, ok bool, why stri
 			Trust:      proactive.TrustUntrusted,
 			Compose:    proactive.ComposeTemplate,
 		},
-		Prose: prose,
+		TitleRest:    titleRest,
+		Prose:        prose,
+		AgentWritten: true,
 	}, true, ""
 }
 

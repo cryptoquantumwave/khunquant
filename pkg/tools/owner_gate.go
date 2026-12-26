@@ -42,6 +42,7 @@ var ownerDataReadTools = map[string]bool{
 	NameListDCAPlans: true, NameGetDCAHistory: true, NameGetDCASummary: true, NameListDeltaNeutralPlans: true,
 	NameGetDeltaNeutralPlan: true, NameGetDeltaNeutralSummary: true, NameGetDeltaNeutralHistory: true,
 	NameGetDeltaNeutralEarn: true, NameEarnOverview: true, NameGetProfile: true, NameListIntents: true,
+	NameListRecentNotices: true,
 }
 
 // nonOwnerPersonTurn reports whether the turn carried by ctx is a person who is not

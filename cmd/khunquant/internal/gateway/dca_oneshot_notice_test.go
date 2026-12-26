@@ -72,15 +72,19 @@ type receiptRig struct {
 	venue *receiptVenue
 	model *dyingModel
 	cron  *tools.CronTool
+	dir   string // the workspace
 	sink  *noticeSink
+
+	copies *sentCopies
 }
 
 func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
 	t.Helper()
 	ownOrderLimiter(t)
+	tools.SetKillFlag(nil) // an earlier test's gateway may have left its own armed
 	ctx := context.Background()
 	ws := t.TempDir()
-	r := &receiptRig{cfg: config.DefaultConfig(), sink: &noticeSink{}, venue: &receiptVenue{}}
+	r := &receiptRig{cfg: config.DefaultConfig(), sink: &noticeSink{}, venue: &receiptVenue{}, dir: ws}
 	r.venue.tickerPrice = 24
 	broker.RegisterFactory(provider, func(*config.Config) (broker.Provider, error) { return r.venue, nil })
 	t.Cleanup(func() { broker.RegisterFactory(provider, nil) })
@@ -113,7 +117,7 @@ func newReceiptRig(t *testing.T, provider string, max int) *receiptRig {
 func (r *receiptRig) tick(thai bool) {
 	// The model's error is the job's; the notices are what is under test.
 	_, _ = handleDCAAutoJob(context.Background(), r.job, r.cfg, r.store, r.cron,
-		dcaGateDeps{jobs: r.jobs, pub: r.sink, thai: func() bool { return thai }})
+		dcaGateDeps{jobs: r.jobs, pub: r.sink, thai: func() bool { return thai }, copies: r.copies})
 }
 
 func (r *receiptRig) enabled() bool { return r.jobs.GetJob(r.job.ID).Enabled }

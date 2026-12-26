@@ -9,6 +9,9 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/snapshot"
 )
 
+// brokerPricedNote opens the list of a snapshot's holdings whose price is not a quote.
+const brokerPricedNote = "Priced from the broker's position data, not a live quote: "
+
 // TakeSnapshotTool captures the current portfolio state from exchanges.
 type TakeSnapshotTool struct {
 	cfg   *config.Config
@@ -65,7 +68,7 @@ func (t *TakeSnapshotTool) Execute(ctx context.Context, args map[string]any) *To
 			return res
 		}
 	}
-	opts := snapshot.CollectOptions{}
+	opts := snapshot.CollectOptions{LastPriceFallback: true}
 	if v, ok := args["source"].(string); ok {
 		opts.Source = strings.TrimSpace(v)
 	}
@@ -116,6 +119,9 @@ func (t *TakeSnapshotTool) Execute(ctx context.Context, args map[string]any) *To
 		id, snap.TakenAt.Format("2006-01-02 15:04:05 UTC"), len(snap.Positions), snap.TotalValue, snap.Quote, pctChange)
 	if snap.Label != "" {
 		result += fmt.Sprintf(" [%s]", snap.Label)
+	}
+	if held := snap.BrokerPriced(); len(held) > 0 {
+		result += "\n\n" + brokerPricedNote + strings.Join(held, ", ")
 	}
 	if len(collected.Errors) > 0 {
 		result += "\n\nWarnings:\n"

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/dashboard"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/routing"
@@ -201,4 +202,26 @@ func proposalTools(cfg *config.Config) []tools.Tool {
 		return nil
 	}
 	return []tools.Tool{tools.NewProposeOrderTool(cfg)}
+}
+
+// noticeTools builds list_recent_notices, or nothing while proactive is off: then no
+// notice is raised, and what an earlier time recorded is not worth a tool on every turn.
+func noticeTools(cfg *config.Config, profiles *intent.Store) []tools.Tool {
+	if profiles == nil || !cfg.Proactive.Effective().Enabled || !cfg.Tools.IsToolEnabled(tools.NameListRecentNotices) {
+		return nil
+	}
+	db, err := sqlitex.Shared(DefaultAgentWorkspace(cfg))
+	if err != nil {
+		logger.ErrorCF("agent", "The record of notices is unavailable; its tool is disabled", map[string]any{"error": err.Error()})
+		return nil
+	}
+	reader := &dashboard.Reader{DB: db, Now: ProcessNow, Zone: func(ctx context.Context) *time.Location {
+		prof, err := profiles.Profile(ctx)
+		if err != nil {
+			prof = intent.DefaultProfile()
+		}
+		loc, _ := prof.Location()
+		return loc
+	}}
+	return []tools.Tool{tools.NewListRecentNoticesTool(reader, cfg)}
 }

@@ -54,3 +54,28 @@ func TestTaint_ContextAndRace(t *testing.T) {
 		t.Fatalf("floor = %v, want exchange", got)
 	}
 }
+
+// Outside text that came in with a model response closes egress for the calls of that
+// response and of every later one, and drops the floor.
+func TestTaint_ReadOutside(t *testing.T) {
+	tn := NewTaint(TrustExchange)
+	if tn.SeenOutside() {
+		t.Fatal("a fresh turn has read nothing")
+	}
+	tn.ReadOutside()
+	if !tn.SeenOutside() || tn.Trust() != TrustUntrusted || tn.ClaimEgress() {
+		t.Errorf("after ReadOutside: seen %v, trust %v", tn.SeenOutside(), tn.Trust())
+	}
+	for range 2 {
+		tn.BeginBatch(1, false)
+		if tn.ClaimEgress() {
+			t.Error("egress granted after outside text was read")
+		}
+	}
+
+	var none *Taint
+	none.ReadOutside() // must not panic
+	if !none.SeenOutside() {
+		t.Error("a turn that lost its ledger counts as having read outside text")
+	}
+}

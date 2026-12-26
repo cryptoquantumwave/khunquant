@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +19,12 @@ type CollectOptions struct {
 	Quote   string // default "USDT"
 	Label   string
 	Note    string
+
+	// LastPriceFallback values a holding that has neither a quote nor a market value
+	// at the last price in the broker's position data (WalletBalance.LastPriceValue).
+	// The daily loss guard's sampler leaves it off: that price may be old, and an
+	// account valued with it would count as known and let orders through.
+	LastPriceFallback bool
 }
 
 // exchangeAccount pairs an exchange name with an account name for iteration.
@@ -50,7 +55,8 @@ type CollectResult struct {
 	// that were successfully read (sorted; empty wallets count). Two totals for
 	// the same account are comparable only if their wallet lists are equal: a
 	// wallet type that failed this time but not last time makes the total look
-	// like a loss.
+	// like a loss. An exchange valued in another way than an earlier release did
+	// (exchanges.RevaluedExchange) also lists its revision, for the same reason.
 	AccountWallets map[string][]string
 
 	// WalletErrorsByAccount records wallet types that failed inside an
@@ -359,6 +365,10 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 			wallets[acctLabel] = read
 		}
 
+		if re, ok := ex.(exchanges.RevaluedExchange); ok {
+			wallets[acctLabel] = append(wallets[acctLabel], "valued:"+re.ValuationRevision())
+		}
+
 		pe, canPrice := ex.(exchanges.PricedExchange)
 		var unpriced []string
 
@@ -378,7 +388,12 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 			}
 
 			priced := false
-			if canPrice {
+			if b.WalletType == exchanges.WalletCash && !strings.EqualFold(b.Asset, eQuote) {
+				if rate, err := broker.CashPrice(ctx, cfg, b.Asset, eQuote); err == nil {
+					pos.Price, pos.Value = rate, qty*rate
+					priced = true
+				}
+			} else if canPrice {
 				price, err := pe.FetchPrice(ctx, b.Asset, eQuote)
 				if err == nil {
 					pos.Price = price
@@ -395,9 +410,16 @@ func CollectFromExchanges(ctx context.Context, cfg *config.Config, opts CollectO
 				// Fall back to the provider's own valuation (e.g. Webull
 				// positions carry market_value even when live market data is
 				// unavailable or subscription-gated).
-				if mv, err := strconv.ParseFloat(b.Extra["market_value"], 64); err == nil && mv > 0 {
-					pos.Value = mv
-					pos.Price = mv / qty
+				value, source := 0.0, ""
+				if mv, ok := b.MarketValue(); ok {
+					value, source = mv, PriceSourceMarketValue
+				} else if v, ok := b.PositionValue(); ok && opts.LastPriceFallback {
+					value, source = v, PriceSourceLastPrice
+				}
+				if source != "" {
+					pos.Value = value
+					pos.Price = value / qty
+					pos.Meta = map[string]string{MetaPriceSource: source}
 					priced = true
 				}
 			}

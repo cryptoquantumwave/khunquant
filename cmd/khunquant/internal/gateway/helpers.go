@@ -59,6 +59,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/lab"
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/simclock"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // Timeout constants for service operations
@@ -77,6 +78,7 @@ type gatewayServices struct {
 	ChannelManager   *channels.Manager
 	DeviceService    *devices.Service
 	NotifyService    *notify.Service                    // nil when proactive is off or the service could not be built; nil means delivery is disabled
+	copies           *sentCopies                        // sharedResources.copies, attached to NotifyService while that runs
 	Attention        *attention.Outbox                  // nil when attention mode is off or the database is unavailable; submit candidates here
 	attentionRun     *attentionRunner                   // the outbox's Run loop; nil unless attention is live and can deliver
 	Perception       *perceptionRuntime                 // the sources, manager and engine; nil unless perception is on and the outbox exists
@@ -568,9 +570,11 @@ func startAndRegisterSandbox(mux handleMux, cfg *config.Config, services *gatewa
 	sandbox.SetInstance(srv)
 
 	// Generate or reuse bearer token for API access (persist in config like DevMCP)
+	saved := true
 	if cfg.Debug.Sandbox.Token == "" {
 		cfg.Debug.Sandbox.Token = generateDevMCPToken()
 		if err := config.SaveConfig(internal.GetConfigPath(), cfg); err != nil {
+			saved = false
 			logger.WarnCF("sandbox", "Failed to persist sandbox token to config", map[string]any{"err": err.Error()})
 		}
 	}
@@ -580,7 +584,7 @@ func startAndRegisterSandbox(mux handleMux, cfg *config.Config, services *gatewa
 	mountSandboxAPI(mux, services, store, fixturesDir)
 
 	baseURL := srv.BaseURL()
-	fmt.Printf("🏜️  Sandbox: %s\n   Token:    %s\n", baseURL, services.SandboxToken)
+	fmt.Printf("🏜️  Sandbox: %s\n   Token:    %s\n", baseURL, tokenPlace("debug.sandbox.token", "KQ_SANDBOX_TOKEN", saved))
 	logger.WarnCF("sandbox",
 		fmt.Sprintf("Developer sandbox mode enabled at %s — disable in production", baseURL),
 		nil)
@@ -723,6 +727,10 @@ type cronHooks struct {
 	Clock simclock.Clock
 	// Thai says whether code-built notices are worded in Thai; nil is English.
 	Thai func() bool
+	// Copies writes what is sent to a chat into its session; nil does not.
+	Copies *sentCopies
+	// Desk says who writes a message and writes it; nil is the template for all.
+	Desk *wording.Desk
 }
 
 func setupCronTool(
@@ -742,10 +750,15 @@ func setupCronTool(
 		cronService.SetClock(hooks[0].Clock)
 	}
 	cronService.SetOptions(cronOptionsFromConfig(cfg))
-	cronService.SetOnMissed(missedJobNotifier(msgBus))
-	if msgBus != nil {
-		sendCeilingNotices(msgBus, cronService) // once per job; see ceiling_notice.go
+	notices := &systemNotices{}
+	if len(hooks) > 0 {
+		notices.desk, notices.thai, notices.copies = hooks[0].Desk, hooks[0].Thai, hooks[0].Copies
 	}
+	if msgBus != nil {
+		notices.pub = msgBus
+	}
+	cronService.SetOnMissed(notices.missed)
+	cronService.SetOnStarted(func(ctx context.Context) { notices.sendCeilingNotices(ctx, cronService) }) // once per job
 
 	// Create and register CronTool if enabled
 	var cronTool *tools.CronTool
@@ -756,6 +769,9 @@ func setupCronTool(
 			logger.Fatalf("Critical error during CronTool initialization: %v", err)
 		}
 
+		if len(hooks) > 0 {
+			cronTool.WithThai(hooks[0].Thai)
+		}
 		agentLoop.RegisterTool(cronTool)
 	}
 
@@ -788,6 +804,8 @@ func setupCronTool(
 	// live and so owns the alert families a promotion switched off.
 	triggersLive := func() bool { return h.Alerts != nil && h.Alerts().Live() }
 
+	alerts := &alertSender{bus: msgBus, desk: h.Desk, thai: h.Thai}
+
 	// Set onJob handler — alert, DCA, and DN jobs are handled directly in code;
 	// all other jobs are routed through the agent LLM via cronTool.
 	// The ctx carries the per-run job timeout and is cancelled when the cron service
@@ -797,24 +815,24 @@ func setupCronTool(
 		// replaced that runs while they are live is said so (once per job per day).
 		legacyJobs.check(job, triggersLive)
 		if strings.HasPrefix(job.Name, tools.JobPrefixPriceAlert) {
-			return handlePriceAlertJob(ctx, job, cfg, cronService, msgBus)
+			return handlePriceAlertJob(ctx, job, cfg, cronService, alerts)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixIndicatorAlert) {
-			return handleIndicatorAlertJob(ctx, job, cfg, cronService, msgBus)
+			return handleIndicatorAlertJob(ctx, job, cfg, cronService, alerts)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
-			gate := dcaGateDeps{jobs: cronService, thai: h.Thai}
+			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences, copies: h.Copies, desk: h.Desk}
 			if msgBus != nil {
 				gate.pub = msgBus
 			}
 			res, err := handleDCAAutoJob(ctx, job, cfg, dcaStore, cronTool, gate)
 			if msgBus != nil {
-				notifyDCAJobNotPlanOwned(msgBus, job, err)
+				notifyDCAJobNotPlanOwned(msgBus, h.Copies, h.Desk, job, err)
 			}
 			return res, err
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDeltaNeutral) && dnStore != nil {
-			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus)
+			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus, dnAlertDeps{desk: h.Desk, thai: h.Thai, copies: h.Copies})
 		}
 		if cronTool != nil {
 			return cronTool.ExecuteJob(ctx, job)
@@ -932,6 +950,7 @@ func registerDevMCP(
 	// saved to config or printed. Otherwise a token is auto-generated if not configured,
 	// then persisted so the WebUI status endpoint and later restarts read the same one.
 	token := cfg.Debug.DevMCP.Token
+	saved := true
 	lk, locked := sandbox.LockInfo()
 	if locked {
 		token = lk.Token
@@ -939,6 +958,7 @@ func registerDevMCP(
 		token = generateDevMCPToken()
 		cfg.Debug.DevMCP.Token = token
 		if err := config.SaveConfig(internal.GetConfigPath(), cfg); err != nil {
+			saved = false
 			logger.WarnCF("devmcp", "Failed to persist dev-mcp token to config", map[string]any{"err": err.Error()})
 		}
 	}
@@ -970,7 +990,7 @@ func registerDevMCP(
 
 	fmt.Printf("🔌 Dev MCP: %s\n", endpoint)
 	if !locked {
-		fmt.Printf("   Token:    %s\n", token)
+		fmt.Printf("   Token:    %s\n", tokenPlace("debug.dev_mcp.token", "KQ_DEV_MCP_TOKEN", saved))
 	}
 	logger.WarnCF("devmcp",
 		fmt.Sprintf("Developer MCP server enabled at %s — disable in production", endpoint),

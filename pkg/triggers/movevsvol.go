@@ -360,6 +360,7 @@ func (t *moveVsVol) Evaluate(_ context.Context, v worldmodel.View, d worldmodel.
 		c := t.candidate(h, hit, price, weight, before, protective, MinInputTrust(d, pf.Trust), v.Now())
 		if len(pf.Missing) > 0 {
 			c.Detail += "\n" + leftOutText(t.cfg.isThai(), len(pf.Missing))
+			c.Facts = factsLine(c.Facts, leftOutFact(t.cfg.isThai(), len(pf.Missing)))
 		}
 		out = append(out, c)
 		stats.MoveFired.Add(1)
@@ -490,6 +491,16 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before fl
 		}
 	}
 	detail := strings.Join(lines, "\n")
+	share := pctText(weight*100) + say(thai, " of your portfolio", " ของพอร์ต")
+	if showBefore {
+		share = pctText(before*100) + " → " + share
+	}
+	usual := ""
+	if hit.sigmaW > 0 {
+		if mult := math.Abs(hit.ret) / hit.sigmaW; finite(mult) {
+			usual = fmtFixed(math.Round(mult*10)/10, 1) + say(thai, "x its usual swing", " เท่าของการแกว่งปกติ")
+		}
+	}
 	ev := map[string]any{
 		"asset": asset, "class": h.class, "window": hit.window, "direction": moveDirection(hit.ret), "return_pct": hit.ret * 100, "tier": hit.tier,
 		"weight_pct": weight * 100, "value_usd": h.value, "price_usd": price, "reference_usd": hit.refP,
@@ -515,6 +526,9 @@ func (t *moveVsVol) candidate(h heldAsset, hit moveHit, price, weight, before fl
 	c := proactive.Candidate{
 		DedupKey: MoveKey(asset, hit.window, moveDirection(hit.ret), keyTier),
 		Subject:  asset, Title: title, Detail: detail, Evidence: ev, Trust: trust,
+		Facts: factsLine(asset, signedPct(hit.ret*100)+" ("+hit.window+")", fmtMoney(hit.refP)+" → "+moneyUSD(price),
+			share+" ("+moneyUSD(h.value)+")", usual),
+		FactsWhole: true,
 		Salience: clamp01(weight * float64(hit.tier) / 3), DedupWindow: moveWindow, At: at,
 	}
 	switch {

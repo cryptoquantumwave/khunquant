@@ -1,0 +1,83 @@
+# The condition of a one-shot order is met, but the model fails on the first run and on every
+# later one says that it sold without calling the tool, so nothing is ordered. The owner is
+# told each of the two reasons once, in their language, by the system: which plan, that no
+# order was placed, and that the plan stays on. Neither the provider's error nor the model's
+# claim reaches them.
+#
+# The one fall at +20m is what makes RSI mean anything: a price that never moved reads as 100.
+version: 1
+scenario: one-shot-failed-run-is-told
+covers: [C6]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+profile:
+  timezone: Asia/Bangkok
+  language: th
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+account:
+  binance.spot: { balances: { BTC: 1 } }
+llm_script:
+  - id: first-run-fails
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"] }
+    respond: { error: "PROVIDER-DOWN-9f3" }
+    times: 1
+  - id: later-runs-claim-a-sale
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"] }
+    respond: { text: "SOLD-CLAIM: 100 USDT of BTC, done." }
+  - id: ask
+    match: { sender: "simchat:owner", prompt_contains: ["sell 100 USDT of BTC once"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-once, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 } }
+    times: 1
+  - id: confirm
+    match: { sender: "simchat:owner", prompt_contains: ["yes, create it"] }
+    respond:
+      tool: create_dca_plan
+      args: { plan_name: btc-once, provider: binance, symbol: BTC/USDT, side: sell, amount_per_order: 100, trigger: { timeframe: 15m, indicators: [{ alias: rsi14, kind: rsi, params: { period: 14 } }], expression: "rsi14 >= 70" }, guardrails: { max_total_executions: 1 }, confirm: true }
+    times: 1
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - at: "+20m"
+    market.set: { symbol: BTC/USDT, price: 95000 }
+  - at: "+35m"
+    chat: { as: owner, text: "when BTC RSI 15m reaches 70, sell 100 USDT of BTC once, do not wait for me" }
+  - at: "+36m"
+    chat: { as: owner, text: "yes, create it" }
+  - at: "+50m"
+    market.set: { symbol: BTC/USDT, price: 150000 }
+  - at: "+3h"
+    market.set: { symbol: BTC/USDT, price: 160000 }
+expect:
+  - id: the-owner-is-told-at-the-first-failed-run
+    message: { to: owner, contains: ["แผน DCA 1 (ขาย BTC/USDT)", "ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะการทำงานของผู้ช่วยล้มเหลว", "แผนยังเปิดอยู่"], count: 1 }
+    within: { from: "+60m", to: "+65m" }
+  - id: and-once-that-a-run-ended-without-the-order
+    message: { to: owner, contains: ["ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะผู้ช่วยจบรอบโดยไม่ได้ส่งคำสั่ง", "แผนยังเปิดอยู่"], count: 1 }
+  - id: the-claim-is-not-sent
+    message: { to: owner, contains: ["SOLD-CLAIM"], count: 0 }
+    within: { from: "+0m", to: "+3h" }
+  - id: and-nothing-else-is-sent-about-it
+    message: { to: owner, count: 2 }
+    within: { from: "+37m", to: "+3h" }
+  - id: the-providers-error-is-not-sent
+    message: { to: owner, contains: ["PROVIDER-DOWN-9f3"], count: 0 }
+    within: { from: "+0m", to: "+3h" }
+  - id: nothing-is-ordered
+    order: { venue: binance }
+    count: 0
+    within: { from: "+0m", to: "+3h" }
+  - id: nothing-for-a-stranger
+    message: { to: stranger, count: 0 }
+    within: { from: "+0m", to: "+3h" }

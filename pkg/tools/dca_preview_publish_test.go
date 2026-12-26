@@ -45,9 +45,9 @@ This plan places a REAL market order WITHOUT asking you again when its condition
   Name:       SUI once oneshot-say
   Order:      SELL 300 THB of SUI/THB (worth now: about 12.5 SUI at 24 THB, about 12.50 USD)
   Venue:      oneshot-say, account "default"
-  Condition:  rsi14 >= 70 on 15m candles, where rsi14 = RSI(14)
+  Condition:  rsi14 >= 70, where rsi14 = RSI(14) of SUI/THB on 15m candles
   Judged:     only on closed 15m candles, about 1 minute after each 15m candle closes. A move inside an open candle does not count.
-  Right now:  NOT true (candle closed 12:00 UTC: rsi14=52.14, close=20.2)
+  Right now:  NOT true (SUI/THB candle closed 12:00 UTC: rsi14=52.14, close=20.2)
   Times:      at most 1, then the plan turns itself off
   Expires:    2026-04-10 12:01 UTC (30 days from now, set because no end date was given)` +
 	"\n```\n" + `Reply yes to create it, or tell me what to change.`
@@ -59,9 +59,9 @@ const previewTH = "```\n" + `ตัวอย่างก่อนยืนยั
   ชื่อ: SUI once oneshot-say
   คำสั่ง: ขาย 300 THB ของ SUI/THB (มูลค่าตอนนี้: ประมาณ 12.5 SUI ที่ราคา 24 THB, ประมาณ 12.50 USD)
   ที่: oneshot-say บัญชี "default"
-  เงื่อนไข: rsi14 >= 70 บนแท่ง 15m โดย rsi14 = RSI(14)
+  เงื่อนไข: rsi14 >= 70 โดย rsi14 = RSI(14) ของ SUI/THB บนแท่ง 15m
   ตรวจเมื่อ: เฉพาะแท่ง 15m ที่ปิดแล้ว ประมาณ 1 นาทีหลังแต่ละแท่งปิด การแกว่งภายในแท่งที่ยังไม่ปิดไม่นับ
-  ตอนนี้: ยังไม่จริง (แท่งปิดเวลา 12:00 UTC: rsi14=52.14, close=20.2)
+  ตอนนี้: ยังไม่จริง (แท่งของ SUI/THB ปิดเวลา 12:00 UTC: rsi14=52.14, close=20.2)
   จำนวนครั้ง: ไม่เกิน 1 ครั้ง แล้วแผนจะปิดตัวเอง
   หมดอายุ: 2026-04-10 12:01 UTC (30 วันนับจากนี้ ตั้งให้เพราะไม่ได้ระบุวันสิ้นสุด)` +
 	"\n```\n" + `ตอบว่า ตกลง เพื่อสร้างแผนนี้ หรือบอกสิ่งที่อยากแก้`
@@ -74,9 +74,9 @@ This plan places a REAL market order WITHOUT asking you again when its condition
   Name:       SUI once binanceth
   Order:      SELL 300 THB of SUI/THB (worth now: about 12.5 SUI at 24 THB, about 12.50 USD)
   Venue:      binanceth, account "main"
-  Condition:  rsi14 >= 70 on 15m candles, where rsi14 = RSI(14)
+  Condition:  rsi14 >= 70, where rsi14 = RSI(14) of SUI/THB on 15m candles
   Judged:     only on closed 15m candles, at the times of your schedule '0 * * * *' (UTC). A move inside an open candle does not count.
-  Right now:  NOT true (candle closed 12:00 UTC: rsi14=52.14, close=20.2)
+  Right now:  NOT true (SUI/THB candle closed 12:00 UTC: rsi14=52.14, close=20.2)
   Times:      at most 1, then the plan turns itself off
   Expires:    2026-04-10 12:01 UTC (30 days from now, set because no end date was given)
 
@@ -101,9 +101,9 @@ const warningsTH = "```\n" + `ตัวอย่างก่อนยืนย�
   ชื่อ: SUI once binanceth
   คำสั่ง: ขาย 300 THB ของ SUI/THB (มูลค่าตอนนี้: ประมาณ 12.5 SUI ที่ราคา 24 THB, ประมาณ 12.50 USD)
   ที่: binanceth บัญชี "main"
-  เงื่อนไข: rsi14 >= 70 บนแท่ง 15m โดย rsi14 = RSI(14)
+  เงื่อนไข: rsi14 >= 70 โดย rsi14 = RSI(14) ของ SUI/THB บนแท่ง 15m
   ตรวจเมื่อ: เฉพาะแท่ง 15m ที่ปิดแล้ว ตามตารางเวลาของคุณ '0 * * * *' (UTC) การแกว่งภายในแท่งที่ยังไม่ปิดไม่นับ
-  ตอนนี้: ยังไม่จริง (แท่งปิดเวลา 12:00 UTC: rsi14=52.14, close=20.2)
+  ตอนนี้: ยังไม่จริง (แท่งของ SUI/THB ปิดเวลา 12:00 UTC: rsi14=52.14, close=20.2)
   จำนวนครั้ง: ไม่เกิน 1 ครั้ง แล้วแผนจะปิดตัวเอง
   หมดอายุ: 2026-04-10 12:01 UTC (30 วันนับจากนี้ ตั้งให้เพราะไม่ได้ระบุวันสิ้นสุด)
 
@@ -246,9 +246,9 @@ func TestPublishedPreview_OtherLines(t *testing.T) {
 		en, th []string
 	}{
 		{name: "already true", en: []string{
-			"  Right now:  ALREADY TRUE (candle closed 12:00 UTC: close=20.2). The order is placed at the first check after you confirm.",
+			"  Right now:  ALREADY TRUE (SUI/THB candle closed 12:00 UTC: close=20.2). The order is placed at the first check after you confirm.",
 		}, th: []string{
-			"  ตอนนี้: เป็นจริงแล้ว (แท่งปิดเวลา 12:00 UTC: close=20.2) คำสั่งจะถูกส่งในการตรวจครั้งแรกหลังคุณยืนยัน",
+			"  ตอนนี้: เป็นจริงแล้ว (แท่งของ SUI/THB ปิดเวลา 12:00 UTC: close=20.2) คำสั่งจะถูกส่งในการตรวจครั้งแรกหลังคุณยืนยัน",
 		}},
 		{name: "paper", change: func(_ *dca.Plan, _ *dcaPreviewOf, c *config.Config) { c.TradingRisk.PaperTradingMode = true }, en: []string{
 			"[paper] This plan places a market order without asking you again when its condition is met. Paper trading is on, so the order would only be simulated.",

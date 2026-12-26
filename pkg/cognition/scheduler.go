@@ -108,7 +108,7 @@ var (
 	ErrQueueFull = errors.New("cognition: queue full")
 	// ErrQueueWait is the Result error of a job dropped unrun because it waited
 	// longer than its MaxQueueWait. Its Fallback does not run.
-	ErrQueueWait = errors.New("cognition: waited too long for a worker")
+	ErrQueueWait = fmt.Errorf("cognition: waited too long for a worker: %w", proactive.ErrModelBusy)
 	// ErrYielded is what a job's Run returns when it stood down at a safe point
 	// because ShouldYield said a job it yields to was waiting. It is not a failure:
 	// the work was not done and is for the caller to try again.
@@ -136,6 +136,10 @@ type Job struct {
 	Deadline time.Duration
 	// Budgeted jobs count against WakesPerHour and TokensPerDay.
 	Budgeted bool
+	// Optional marks a Budgeted job whose caller has something complete to fall back on: it
+	// leaves the last part of each budget to the jobs that are not (see budgetStore.check),
+	// and no job yields to it (YieldTo).
+	Optional bool
 	// Run does the work and reports what it spent. Its ctx carries the values
 	// of the Submit ctx and is cancelled by the deadline, by CancelAll, by the
 	// scheduler stopping and by the Submit ctx.
@@ -190,6 +194,16 @@ type item struct {
 	// safe to call more than once and from any goroutine.
 	stopWait func() bool
 	endWait  context.CancelFunc
+}
+
+// ReserveForNotices keeps a share of the budget for the jobs that write notices
+// (proactive.TurnProactive), so that heartbeats cannot use up the day before the first
+// one; see budgetStore.check. Call it before Run, and only when notices are written by a
+// model at all: the share is nobody else's.
+func (s *Scheduler) ReserveForNotices() {
+	s.budget.mu.Lock()
+	s.budget.reserveNotices = true
+	s.budget.mu.Unlock()
 }
 
 type yieldKey struct{}
@@ -467,7 +481,7 @@ func (s *Scheduler) runItem(it *item) Result {
 	var day string
 	if j.Budgeted {
 		var reason string
-		day, reason = s.budget.check(it.base, j.Kind)
+		day, reason = s.budget.check(it.base, j.Kind, j.Optional)
 		if reason != "" {
 			return s.fallback(it, reason, ErrBudgetExhausted)
 		}
@@ -585,14 +599,14 @@ func (s *Scheduler) expire(it *item) {
 	it.finish(Result{Err: fmt.Errorf("%w (%s)", ErrQueueWait, it.job.MaxQueueWait)})
 }
 
-// waitingKind reports whether a job other than self, of one of kinds, is queued
-// and its submitter still waits for it.
+// waitingKind reports whether a job other than self, of one of kinds and not Optional, is
+// queued and its submitter still waits for it.
 func (s *Scheduler) waitingKind(self *item, kinds []proactive.TurnKind) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for p := range s.queues {
 		for _, c := range s.queues[p] {
-			if c != self && slices.Contains(kinds, c.job.Kind) && c.submit.Err() == nil {
+			if c != self && !c.job.Optional && slices.Contains(kinds, c.job.Kind) && c.submit.Err() == nil {
 				return true
 			}
 		}

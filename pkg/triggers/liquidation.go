@@ -321,6 +321,8 @@ func (t *liquidation) candidate(acct string, p worldmodel.FuturesView, tier int,
 		Subject:     p.Symbol,
 		Title:       liqTitle(thai, acct, p, tier, distKnown, dist, marginKnown, margin, t.p.MarginRatioCriticalPct),
 		Detail:      liqDetail(thai, p, distKnown, dist, marginKnown, margin),
+		Facts:       liqFacts(thai, acct, p, distKnown, dist, marginKnown, margin),
+		FactsWhole:  true,
 		Evidence:    ev,
 		Trust:       trust,
 		DedupWindow: time.Duration(t.p.WarningRepeatHours) * time.Hour,
@@ -334,6 +336,27 @@ func (t *liquidation) candidate(acct string, p worldmodel.FuturesView, tier int,
 		c.Severity, c.Salience, c.Compose = proactive.SeverityWarning, 0.7, proactive.ComposeLLM
 	}
 	return c
+}
+
+// liqFacts is liqDetail and the headline's figures as one line.
+func liqFacts(thai bool, acct string, p worldmodel.FuturesView, distKnown bool, dist float64, marginKnown bool, margin float64) string {
+	parts := []string{p.Symbol + " " + sideLabel(p), acct}
+	if distKnown {
+		parts = append(parts, pctText(dist)+say(thai, " from liquidation", " ถึงจุดล้างพอร์ต"),
+			say(thai, "mark ", "ราคามาร์ก ")+fmtPrice(p.MarkPrice)+say(thai, ", liquidation ", " ราคาล้างพอร์ต ")+fmtPrice(p.LiqPrice))
+	}
+	if marginKnown {
+		parts = append(parts, say(thai, "margin ratio ", "อัตรามาร์จิน ")+marginText(thai, margin))
+	}
+	size := fmtPrice(p.Contracts) + say(thai, " contracts", " สัญญา")
+	if p.ContractSizeKnown {
+		size += " x " + fmtPrice(p.ContractSize)
+	}
+	parts = append(parts, size, notionalText(thai, p))
+	if p.UnrealizedKnown {
+		parts = append(parts, say(thai, "unrealized P&L ", "กำไร/ขาดทุนที่ยังไม่รับรู้ ")+fmtMoney(p.UnrealizedPnl))
+	}
+	return factsLine(parts...)
 }
 
 func liqTitle(thai bool, acct string, p worldmodel.FuturesView, tier int, distKnown bool, dist float64,

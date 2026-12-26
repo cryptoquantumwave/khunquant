@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -17,6 +18,20 @@ func generateDevMCPToken() string {
 		panic("devmcp: failed to generate token: " + err.Error())
 	}
 	return hex.EncodeToString(b)
+}
+
+// tokenPlace says where the owner finds a token that the gateway made or read, for a start
+// message: the message goes to the log, so it never holds the token. saved is false when a
+// new token could not be written to the config and so is nowhere to be read. env is the
+// variable that sets the key.
+func tokenPlace(key, env string, saved bool) string {
+	if os.Getenv(env) != "" {
+		return "the one set in " + env
+	}
+	if !saved {
+		return "not saved; set " + key + " in the config file and restart"
+	}
+	return "in the config file, key " + key
 }
 
 // bearerTokenMiddleware rejects requests that don't carry the correct token.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -23,6 +24,7 @@ type commitEval struct {
 	err       error
 	panicOn   int
 	committed [][]string
+	unheard   []string
 }
 
 func (c *commitEval) Evaluate(_ context.Context, _ View, d Diff) ([]proactive.Candidate, error) {
@@ -32,8 +34,9 @@ func (c *commitEval) Evaluate(_ context.Context, _ View, d Diff) ([]proactive.Ca
 	return c.cands[d.(int)], nil
 }
 
-func (c *commitEval) Committed(_ context.Context, ids []string) {
+func (c *commitEval) Committed(_ context.Context, ids, unheard []string) {
 	c.mu.Lock()
+	c.unheard = append(c.unheard, unheard...)
 	c.committed = append(c.committed, append([]string(nil), ids...))
 	n := len(c.committed)
 	c.mu.Unlock()
@@ -88,6 +91,26 @@ func TestEngine_CommitterGetsOnlyDecidedCandidates(t *testing.T) {
 	}
 	if st := s.Stats(); st.StagePanics != 1 || st.StageErrors != 1 || st.Decisions != 2 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// It is also told which of them the owner hears nothing of: a repeat of what they have is not
+// one, nor is a digest item.
+func TestEngine_CommitterIsToldWhatNobodyHeard(t *testing.T) {
+	ev := &commitEval{cands: map[int][]proactive.Candidate{}}
+	at := &attentiontest.Fake{DecideFn: func(_ context.Context, c proactive.Candidate) (attention.Decision, error) {
+		disp, reason, _ := strings.Cut(c.ID, "/")
+		return attention.Decision{ID: proactive.NewID(), Disposition: proactive.Disposition(disp), Reason: reason, Candidate: c}, nil
+	}}
+	for _, id := range []string{
+		"notify/template", "escalate/compose_llm", "digest/budget", "drop/dedup_same_tier", "drop/dedup_queued",
+		"drop/muted", "drop/inhibited_by:dn:1", "log/shadow",
+	} {
+		ev.cands[0] = append(ev.cands[0], withID(id, id))
+	}
+	runCommit(t, ev, at, 1)
+	if want := []string{"drop/muted", "drop/inhibited_by:dn:1", "log/shadow"}; !reflect.DeepEqual(ev.unheard, want) || len(ev.calls()[0]) != 8 {
+		t.Fatalf("unheard = %v, want %v; decided %v", ev.unheard, want, ev.calls())
 	}
 }
 

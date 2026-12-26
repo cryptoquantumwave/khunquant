@@ -123,6 +123,7 @@ type Config struct {
 	TradingRisk TradingRiskConfig `json:"trading_risk,omitempty" yaml:"-"`
 	Heartbeat   HeartbeatConfig   `json:"heartbeat"             yaml:"-"`
 	Proactive   ProactiveConfig   `json:"proactive"             yaml:"-"`
+	Agentic     AgenticConfig     `json:"agentic"               yaml:"-"`
 	Devices     DevicesConfig     `json:"devices"               yaml:"-"`
 	Debug       DebugConfig       `json:"debug"                 yaml:"-"`
 	Voice       VoiceConfig       `json:"voice"                 yaml:"-"`
@@ -1341,6 +1342,10 @@ type ToolsConfig struct {
 	ListIntents  ToolConfig `json:"list_intents"  envPrefix:"KHUNQUANT_TOOLS_LIST_INTENTS_"`
 	UpdateIntent ToolConfig `json:"update_intent" envPrefix:"KHUNQUANT_TOOLS_UPDATE_INTENT_"`
 
+	// What the system told the owner and what it held back. The tool exists only while
+	// proactive is effectively on.
+	ListRecentNotices ToolConfig `json:"list_recent_notices" envPrefix:"KHUNQUANT_TOOLS_LIST_RECENT_NOTICES_"`
+
 	// Security tools
 	ConfigEncryptKeys ToolConfig `json:"config_encrypt_keys" envPrefix:"KHUNQUANT_TOOLS_CONFIG_ENCRYPT_KEYS_"`
 
@@ -1518,6 +1523,7 @@ func LoadConfig(path string) (*Config, error) {
 
 	// Never fails the load; see reportProactive.
 	reportProactive(cfg.Proactive)
+	reportAgentic(cfg)
 	reportTradingRisk(cfg.TradingRisk)
 
 	// Migrate legacy channel config fields to new unified structures.
@@ -1598,6 +1604,7 @@ func LoadConfigSkipSecurity(path string) (*Config, error) {
 	}
 
 	reportProactive(cfg.Proactive)
+	reportAgentic(cfg)
 	reportTradingRisk(cfg.TradingRisk)
 
 	cfg.migrateChannelConfigs()
@@ -2045,6 +2052,8 @@ func (t *ToolsConfig) IsToolEnabled(name string) bool {
 		return t.ListIntents.Enabled
 	case "update_intent":
 		return t.UpdateIntent.Enabled
+	case "list_recent_notices":
+		return t.ListRecentNotices.Enabled
 	default:
 		return true
 	}

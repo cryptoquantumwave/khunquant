@@ -953,7 +953,7 @@ func TestDNExits_TellTheOwnerWhenTheyOutlastTheWait(t *testing.T) {
 			}
 			b := r.node()
 			var told []string
-			b.deps.Tell = func(_ context.Context, title, body string) { told = append(told, title+": "+body) }
+			b.deps.Tell = func(_ context.Context, n deltaneutral.Notice) { told = append(told, n.Title+": "+n.Body) }
 			if quick {
 				r.clock.Advance(40 * time.Second) // lease and grace only: shorter than the tool's wait
 			} else {
@@ -963,7 +963,7 @@ func TestDNExits_TellTheOwnerWhenTheyOutlastTheWait(t *testing.T) {
 			switch {
 			case quick && len(told) != 0:
 				t.Errorf("an operation that ended within the wait needs no message: %v", told)
-			case !quick && (len(told) != 1 || !strings.Contains(told[0], "unwind closed")):
+			case !quick && (len(told) != 1 || !strings.Contains(told[0], ": it is closed")):
 				t.Errorf("told: %v", told)
 			}
 		})

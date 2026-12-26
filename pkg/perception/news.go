@@ -100,3 +100,14 @@ func CleanNewsLine(s string, limit int) string {
 	}
 	return out
 }
+
+// Why the news source is not working: the Reason of its perception.source.health event.
+// They are fixed words, never a provider's own error, because they reach the owner.
+const (
+	NewsSearchRefused = "the search provider refused automated searches"
+	NewsSearchFailed  = "the web searches fail"
+	NewsSearchEmpty   = "the web searches return no links for any asset"
+	// The model that answers the owner searched, and no other way worked either.
+	NewsModelSearchFailed = "the model's own web search fails"
+	NewsModelSearchEmpty  = "the model's own web search names no links"
+)

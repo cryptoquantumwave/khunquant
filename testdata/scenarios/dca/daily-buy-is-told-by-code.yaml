@@ -1,0 +1,85 @@
+# A daily DCA buy with no total cap and no condition. On the first day the model places the
+# order and its next call fails; on the second it places it and talks; on the third it says it
+# bought without calling the tool; on the fourth the exchange refuses the order. The owner is
+# told of each day once, by the system and in their language: a receipt per order, and why
+# there was none. Nothing the model says is sent, and the orders are what the plan says.
+version: 1
+scenario: daily-buy-is-told-by-code
+covers: [C6]
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+profile:
+  timezone: Asia/Bangkok
+  language: th
+market:
+  BTC/USDT: { venue: binance, model: set, price: 100000 }
+account:
+  binance.spot: { balances: { USDT: 10000 } }
+llm_script:
+  - id: buy-on-two-days
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+    times: 2
+  - id: the-call-after-the-first-order-fails
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { error: "PROVIDER-DOWN-9f3" }
+    times: 1
+  - id: its-words-after-every-later-call
+    match: { turn: cron_legacy, last_tool: execute_dca_order }
+    respond: { text: "MODEL-WORDS: the buy went through." }
+  - id: the-day-three-claim
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { text: "MODEL-WORDS: bought 100 USDT of BTC, done." }
+    times: 1
+  - id: buy-again
+    match: { turn: cron_legacy, prompt_contains: ["[DCA-AUTO]"], last_tool: "" }
+    respond: { tool: execute_dca_order, args: { plan_id: 1 } }
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+setup:
+  - call_tool:
+      as: owner
+      name: create_dca_plan
+      args: { plan_name: btc-daily, provider: binance, symbol: BTC/USDT, amount_per_order: 100, schedule: { cron: "0 10 * * *", timezone: Asia/Bangkok } }
+timeline:
+  - at: "+72h"
+    fault.add:
+      match: { venue: binance, order: create, market: spot }
+      effect: { order: reject, code: insufficient_funds }
+  - run_until: "+75h"
+expect:
+  - id: day-one-is-told-though-the-model-failed
+    message: { to: owner, contains: ["แผน DCA 1: ซื้อแล้ว 0.001 BTC (BTC/USDT) ที่ราคา 100000", "หมายเลขคำสั่ง"], count: 1 }
+    within: { from: "+1h", to: "+2h" }
+  - id: day-two-is-told-once
+    message: { to: owner, contains: ["แผน DCA 1: ซื้อแล้ว 0.001 BTC (BTC/USDT) ที่ราคา 100000", "หมายเลขคำสั่ง"], count: 1 }
+    within: { from: "+25h", to: "+26h" }
+  - id: day-three-had-no-order
+    message: { to: owner, contains: ["แผน DCA 1 (ซื้อ BTC/USDT)", "ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะผู้ช่วยจบรอบโดยไม่ได้ส่งคำสั่ง", "แผนยังเปิดอยู่"], count: 1 }
+    within: { from: "+49h", to: "+50h" }
+  - id: day-four-was-refused
+    message: { to: owner, contains: ["ไม่มีคำสั่งซื้อขายเกิดขึ้น เพราะยอดคงเหลือไม่พอ", "แผนยังเปิดอยู่"], count: 1 }
+    within: { from: "+73h", to: "+74h" }
+  - id: one-message-a-day-and-no-more
+    message: { to: owner, count: 4 }
+    within: { from: "+30m", to: "+75h" }
+  - id: the-models-words-are-not-sent
+    message: { to: owner, contains: ["MODEL-WORDS"], count: 0 }
+    within: { from: "+0m", to: "+75h" }
+  - id: the-providers-error-is-not-sent
+    message: { to: owner, contains: ["PROVIDER-DOWN-9f3"], count: 0 }
+    within: { from: "+0m", to: "+75h" }
+  - id: two-orders-were-filled
+    order: { venue: binance, symbol: BTC/USDT, side: buy, status: filled, count: 2 }
+  - id: nothing-for-a-stranger
+    message: { to: stranger, count: 0 }
+    within: { from: "+0m", to: "+75h" }

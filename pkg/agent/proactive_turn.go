@@ -32,6 +32,11 @@ var proactiveQueueWait = proactive.ComposeQueueWait
 //go:embed prompts/proactive.md
 var proactiveContract string
 
+// voiceContract is its counterpart for a turn that only words a message (Voice).
+//
+//go:embed prompts/voice.md
+var voiceContract string
+
 const (
 	// DefaultProactiveDeadline bounds a proactive turn that does not set its own.
 	DefaultProactiveDeadline = proactive.DefaultTurnDeadline
@@ -75,7 +80,7 @@ type ProactiveTurnRequest struct {
 	// list after it.
 	Prompt string
 	// Candidates are what the model may cite and what caps its severity. They are
-	// listed in the prompt by id, trigger, severity, subject and title only.
+	// listed in the prompt by id, trigger, severity, subject, title and facts only.
 	Candidates []proactive.Candidate
 	// ForcedSkills are skills carried in full in the light prompt.
 	ForcedSkills []string
@@ -125,6 +130,24 @@ type ProactiveTurnRequest struct {
 	// InterventionID is the ID of the message the turn composes for; a proposal the
 	// turn creates carries it.
 	InterventionID string
+	// Voice marks the turn that words a message in the agent's voice when no decision behind
+	// the message asked for an explanation (TurnProactive only). It may do less than any
+	// other turn, whatever the rest of the request says: see voiceRequest. It is one model
+	// call and an optional job (cognition.Job.Optional), and with no scheduler to hold it to
+	// a budget it does not run: it is skipped, and the message goes out from its template.
+	Voice bool
+}
+
+// voiceRequest is req held to what a voice turn may do: it is offered respond_proactive
+// and nothing else, it is never "delivered now", so propose_order stays closed
+// (tools.ProposalScope), and it carries no skill and no background changes, whose window
+// it would otherwise move past the next turn that needs them.
+func voiceRequest(req ProactiveTurnRequest) ProactiveTurnRequest {
+	req.Tools = []string{tools.NameRespondProactive}
+	req.DeliverNow = false
+	req.ForcedSkills = nil
+	req.CallerSuppliesChanges = true
+	return req
 }
 
 // ProactiveTurnResult is what a proactive turn decided. Nothing in it has been
@@ -201,6 +224,15 @@ func (al *AgentLoop) RunProactiveTurn(
 	ctx context.Context,
 	req ProactiveTurnRequest,
 ) (ProactiveTurnResult, error) {
+	if req.Voice {
+		if req.Kind != proactive.TurnProactive {
+			return ProactiveTurnResult{}, fmt.Errorf("proactive turn: a voice turn cannot be of kind %q", req.Kind)
+		}
+		if al.scheduler() == nil {
+			return ProactiveTurnResult{}, fmt.Errorf("%w (cognition is off)", proactive.ErrTurnSkipped)
+		}
+		req = voiceRequest(req)
+	}
 	if al.scheduler() == nil || inScheduledJob(ctx) ||
 		(req.Kind != proactive.TurnProactive && req.Kind != proactive.TurnHeartbeatLegacy) {
 		return al.runProactiveTurn(ctx, req)
@@ -228,6 +260,9 @@ func (al *AgentLoop) RunProactiveTurn(
 		// what keeps the delivery inside the decision's lease. A turn that waits
 		// out its bound is dropped unrun and its caller sends the template.
 		spec.MaxQueueWait = proactiveQueueWait
+		if req.Voice {
+			spec.Optional, spec.MaxQueueWait = true, min(proactiveQueueWait, proactive.VoiceQueueWait)
+		}
 	} else {
 		// The sweep's deadline bounds the whole turn, as it always did, so it starts
 		// here and covers the wait in the queue. It gives way to a compose turn at
@@ -244,6 +279,9 @@ func (al *AgentLoop) RunProactiveTurn(
 		return runErr
 	})
 	if !scheduled {
+		if req.Voice {
+			return ProactiveTurnResult{}, fmt.Errorf("%w (no scheduler took the job)", proactive.ErrTurnSkipped)
+		}
 		return al.runProactiveTurn(ctx, req)
 	}
 	if err != nil { // skipped, cancelled or dropped before it ran: say so
@@ -377,6 +415,12 @@ func (al *AgentLoop) runProactiveTurn(
 	if compose && len(req.Candidates) > 0 {
 		endTurnWhen = func() bool { return composeDecided(collector.Decisions(), req.Candidates) }
 	}
+	contract := proactiveContract
+	if req.Voice {
+		contract = voiceContract
+		maxIterations = 1
+		endTurnWhen = func() bool { return len(collector.Decisions()) > 0 }
+	}
 	if sweep {
 		maxIterations = sweepMaxIterations
 		// A silent decision is the whole answer ("nothing is material"): the turn ends
@@ -393,7 +437,7 @@ func (al *AgentLoop) runProactiveTurn(
 		SessionKey:           sessionKey,
 		Channel:              channel,
 		ChatID:               chatID,
-		UserMessage:          buildProactiveUserMessage(req.Prompt, block),
+		UserMessage:          buildProactiveUserMessage(contract, req.Prompt, block),
 		ForcedSkills:         req.ForcedSkills,
 		PromptMode:           PromptProactive,
 		OfferLoadSkill:       offerSkills,
@@ -540,8 +584,8 @@ func settleDecisions(c *proactive.Collector, finalText string) (decisions []proa
 
 // buildProactiveUserMessage is the turn's user message: the contract, the
 // caller's prompt, then the candidate list.
-func buildProactiveUserMessage(prompt, candidateBlock string) string {
-	parts := []string{strings.TrimSpace(proactiveContract)}
+func buildProactiveUserMessage(contract, prompt, candidateBlock string) string {
+	parts := []string{strings.TrimSpace(contract)}
 	if p := strings.TrimSpace(prompt); p != "" {
 		parts = append(parts, p)
 	}
@@ -559,6 +603,7 @@ type renderedCandidate struct {
 	Severity string `json:"severity"`
 	Subject  string `json:"subject"`
 	Title    string `json:"title"`
+	Facts    string `json:"facts,omitempty"`
 }
 
 // renderCandidates renders the candidate list for the prompt and the references
@@ -607,6 +652,7 @@ func renderCandidates(cands []proactive.Candidate, nonce string) (string, []tool
 			Severity: c.Severity.String(),
 			Subject:  sanitizeInline(c.Subject, maxCandidateTagRunes),
 			Title:    sanitizeInline(c.Title, maxCandidateTitleRune),
+			Facts:    sanitizeInline(c.Facts, proactive.MaxFactsRunes),
 		})
 		lines = append(lines, string(line))
 	}

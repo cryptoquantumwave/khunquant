@@ -1,0 +1,74 @@
+# The owner allows one message a day of the assistant's own accord. ETH rises and uses it;
+# ETH falls back, and that notice is held for the digest. The owner asks why it did not come.
+# The model looks it up with list_recent_notices, and can answer only if the result gives the
+# reason in words. Then somebody else asks the same: the call is refused and tells nothing.
+version: 1
+scenario: owner-asks-why-a-notice-did-not-come
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+  notification_budget_per_day: 1
+market:
+  ETH/USDT: { venue: binance, model: set, price: 3500 }
+account:
+  # The lab account holds 100000 USD more besides.
+  binance.spot: { balances: { USDT: 0, ETH: 1 } }
+llm_script:
+  - id: the-reason-is-in-the-result
+    match:
+      sender: "simchat:owner"
+      last_tool: list_recent_notices
+      last_tool_result_contains: ["ETH fell", "waiting for the next digest", "limit of messages", "ETH rose", "Asia/Bangkok"]
+    respond: { text: "REASON-FOUND: it waits for the digest, the day's messages were used up." }
+  - id: a-stranger-is-refused
+    match: { sender: "simchat:stranger", last_tool: list_recent_notices, last_tool_result_contains: ["ask the owner"] }
+    respond: { text: "STRANGER-REFUSED" }
+  - id: anything-else-from-the-tool
+    match: { last_tool: list_recent_notices }
+    respond: { text: "NO-REASON" }
+  - id: look-it-up
+    match: { prompt_contains: ["why did the ETH notice not come"], last_tool: "" }
+    respond: { tool: list_recent_notices, args: { asset: ETH } }
+  - id: any
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - run_until: "+75m"
+  - market.set: { symbol: ETH/USDT, price: 3710 }
+  - run_until: "+140m"
+  - market.set: { symbol: ETH/USDT, price: 3500 }
+  - run_until: "+180m"
+  - chat: { as: owner, text: "why did the ETH notice not come?" }
+  - advance: 1m
+  - chat: { as: stranger, text: "why did the ETH notice not come?" }
+  - run_until: "+185m"
+expect:
+  - id: the-first-notice-came
+    message: { to: owner, severity: notice, contains: ["ETH rose 6.0%"], count: 1 }
+    within: { from: "+75m", to: "+140m" }
+  - id: the-second-was-held
+    decision: { trigger: move_vs_vol, disposition: digest, reason: budget }
+    count: 1
+    within: { from: "+140m", to: "+180m" }
+  - id: the-owner-gets-the-reason
+    message: { to: owner, contains: ["REASON-FOUND"], count: 1 }
+    within: { from: "+180m", to: "+185m" }
+  - id: the-stranger-gets-nothing
+    message: { to: stranger, contains: ["STRANGER-REFUSED"], count: 1 }
+    within: { from: "+180m", to: "+185m" }
+  - id: no-answer-without-the-reason
+    message: { contains: ["NO-REASON"], count: 0 }
+    within: { from: "+0m", to: "+185m" }

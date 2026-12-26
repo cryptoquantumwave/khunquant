@@ -1280,17 +1280,6 @@ func TestWebFetchTool_Parameters(t *testing.T) {
 	}
 }
 
-func TestDuckDuckGoSearchProvider_ExtractResults_NoMatches(t *testing.T) {
-	p := &DuckDuckGoSearchProvider{client: &http.Client{}}
-	result, err := p.extractResults("<html><body>nothing useful</body></html>", 3, "test query")
-	if err != nil {
-		t.Fatalf("extractResults: %v", err)
-	}
-	if !strings.Contains(result, "No results found") {
-		t.Errorf("expected 'No results found' in output, got: %q", result)
-	}
-}
-
 func TestDuckDuckGoSearchProvider_ExtractResults_WithLinks(t *testing.T) {
 	p := &DuckDuckGoSearchProvider{client: &http.Client{}}
 	// Minimal DDG HTML that matches the link regex pattern
@@ -2045,27 +2034,6 @@ func TestPerplexitySearchProvider_Search_RetryableError_Exhausts(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "all api keys failed") {
 		t.Errorf("expected 'all api keys failed' error, got: %v", err)
-	}
-}
-
-func TestPerplexitySearchProvider_Search_EmptyChoices(t *testing.T) {
-	// Successful response with empty choices array → "No results for: ..." path.
-	p := &PerplexitySearchProvider{
-		keyPool: NewAPIKeyPool([]string{"test-key"}),
-		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: 200,
-				Body:       io.NopCloser(bytes.NewBufferString(`{"choices":[]}`)),
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-			}, nil
-		})},
-	}
-	result, err := p.Search(context.Background(), "empty", 3, "")
-	if err != nil {
-		t.Fatalf("Perplexity empty choices: unexpected error: %v", err)
-	}
-	if !strings.Contains(result, "No results") {
-		t.Errorf("expected 'No results' for empty choices, got: %q", result)
 	}
 }
 

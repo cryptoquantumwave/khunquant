@@ -25,6 +25,8 @@ type Topic struct {
 	Severity proactive.Severity
 	// At is when it was decided.
 	At time.Time
+	// Says is what the topic covers, for the prompt, when the key alone does not tell.
+	Says string
 }
 
 // KindOf returns the trigger kind of a dedup key: the part before the first ":".

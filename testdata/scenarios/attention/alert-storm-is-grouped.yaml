@@ -1,7 +1,7 @@
 # B10-1: a storm of alerts is grouped. Eight owner price alerts on BTC (81100 .. 81800)
 # all cross at the same instant (BTC 81000 -> 82000 in one step). The owner must get one
-# grouped message (the log saw "8 updates"; it now opens "A few things happened:"), not eight, and the model is not called: the
-# alert messages are templates. The positive checks prove the setup: all eight crossings
+# grouped message with all eight in it, not eight messages, and the model is not called:
+# cognition is off, so the messages are templates. The positive checks prove the setup: all eight crossings
 # reached the engine as candidates (so the grouping is the attention layer's doing and not
 # eight alerts that never fired).
 version: 1
@@ -67,9 +67,21 @@ expect:
     count: 8
     within: { from: "+5m", to: "+20m" }
   - id: one-grouped-message
-    message: { to: owner, contains: ["A few things happened:"] }
+    message:
+      to: owner
+      contains:
+        - "• BTC/USDT just crossed above your 81,100 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,200 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,300 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,400 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,500 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,600 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,700 line on Binance — it's at 82,000 now."
+        - "• BTC/USDT just crossed above your 81,800 line on Binance — it's at 82,000 now."
     count: 1
     within: { from: "+5m", to: "+20m" }
+  - id: no-fixed-first-line
+    message: { to: owner, contains: ["A few things happened"], count: 0 }
   - id: not-eight-messages
     message: { to: owner }
     count: 1

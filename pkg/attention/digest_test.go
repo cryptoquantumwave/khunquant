@@ -467,7 +467,7 @@ func TestDigest_UndecodableCandidateStillListed(t *testing.T) {
 	}
 	e.tickAt(bkkAt(1, 8, 0))
 	dgs := e.digests()
-	if len(dgs) != 1 || !strings.Contains(dgs[0].Body, "• broken") {
+	if len(dgs) != 1 || !strings.Contains(dgs[0].Body, "· broken") {
 		t.Fatalf("digest = %+v", dgs)
 	}
 }
@@ -510,18 +510,18 @@ func TestRenderDigest_GroupsBySubjectAndRanks(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		"ETH/USDT", // the warning ranks first, so its subject does
-		"• ETH big",
+		"• 09:01 · ETH big",
 		"BTC/USDT",
-		"• BTC bigger older", // notice, salience .9, older
-		"• BTC bigger",
-		"• BTC small",
+		"• 08:59 · BTC bigger older", // notice, salience .9, older
+		"• 09:02 · BTC bigger",
+		"• 09:00 · BTC small",
 		"General",
-		"• no subject",
+		"• 09:00 · no subject",
 	}, "\n")
 	if body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", body, want)
 	}
-	if title, body := RenderDigest(items[:1]); title != "Daily digest — 1 item" || !strings.Contains(body, "• BTC small") {
+	if title, body := RenderDigest(items[:1]); title != "Daily digest — 1 item" || !strings.Contains(body, "• 09:00 · BTC small") {
 		t.Fatalf("single = %q %q", title, body)
 	}
 	if title, body := RenderDigest(nil); title != "" || body != "" {
@@ -556,14 +556,14 @@ func TestRenderDigest_TitleIsOneCleanLine(t *testing.T) {
 		if strings.ContainsAny(line, "\r\x00\x1b\u202e\u200b") {
 			t.Errorf("control character in %q", line)
 		}
-		if utf8Len(line) > maxDigestLineRune+2 {
+		if utf8Len(line) > maxDigestLineRune+utf8Len("• 09:00 · ") {
 			t.Errorf("line of %d runes", utf8Len(line))
 		}
 	}
-	if !strings.Contains(body, "S T\n• first • INJECTED second[31m") {
+	if !strings.Contains(body, "S T\n• 09:00 · first • INJECTED second[31m") {
 		t.Errorf("newlines were not flattened:\n%s", body)
 	}
-	if !strings.Contains(body, "• c") || !strings.Contains(body, "• (no title)") {
+	if !strings.Contains(body, "· c") || !strings.Contains(body, "· (no title)") {
 		t.Errorf("fallback titles missing:\n%s", body)
 	}
 }

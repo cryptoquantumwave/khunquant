@@ -9,6 +9,11 @@ import {
   type ProactiveStatus,
   putProactiveModes,
 } from "@/api/proactive"
+import { AgenticField } from "@/components/proactive/agentic-field"
+import {
+  type AgenticDraft,
+  agenticFromStatus,
+} from "@/components/proactive/agentic-model"
 import { SwitchCardField } from "@/components/shared-form"
 import { Button } from "@/components/ui/button"
 import {
@@ -33,6 +38,7 @@ interface Draft {
   attentionMode: string
   dailyBudget: string
   digest: boolean
+  agentic: AgenticDraft
 }
 
 function fromStatus(s: ProactiveStatus): Draft {
@@ -42,6 +48,7 @@ function fromStatus(s: ProactiveStatus): Draft {
     attentionMode: s.configured.attention_mode,
     dailyBudget: String(s.configured.daily_budget),
     digest: s.configured.digest,
+    agentic: agenticFromStatus(s),
   }
 }
 
@@ -63,6 +70,11 @@ function diff(saved: ProactiveStatus, d: Draft): ModesInput {
     out.daily_budget = budget
   }
   if (d.digest !== base.digest) out.digest = d.digest
+  if (d.agentic.mode !== base.agentic.mode) out.agentic_mode = d.agentic.mode
+  const custom = Object.entries(d.agentic.custom).filter(
+    ([f, writer]) => writer !== base.agentic.custom[f],
+  )
+  if (custom.length > 0) out.agentic_custom = Object.fromEntries(custom)
   return out
 }
 
@@ -159,6 +171,12 @@ export function ModesSection({ status }: { status: ProactiveStatus }) {
             </p>
           </div>
         </div>
+
+        <AgenticField
+          status={status}
+          draft={current.agentic}
+          onChange={(agentic) => edit({ agentic })}
+        />
 
         <div className="space-y-1.5">
           <Label htmlFor="proactive-daily-budget">

@@ -66,7 +66,7 @@ func (t *ListDCAPlansTool) Execute(ctx context.Context, args map[string]any) *To
 			sb.WriteString(fmt.Sprintf("      Total cap:     %s\n", line))
 		}
 		if p.Trigger != nil {
-			sb.WriteString(fmt.Sprintf("      Trigger:       %s @ %s\n", p.Trigger.Expression, p.Trigger.Timeframe))
+			sb.WriteString(fmt.Sprintf("      Trigger:       %s\n", dcaConditionText(&p, false)))
 		}
 		if ms, err := t.store.MandateStatus(ctx, p.ID, dcaNow()); err == nil && ms != "" {
 			if reason, _ := t.store.Unproven(ctx, p.ID); reason != "" {

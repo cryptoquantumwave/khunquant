@@ -122,6 +122,7 @@ func (t newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmode
 		Salience:   salience,
 		Subject:    it.Asset,
 		Title:      newsTitle(thai, it),
+		Facts:      newsFacts(thai, it),
 		Quote:      newsQuote(thai, it, domains),
 		Evidence: map[string]any{
 			"asset": it.Asset, "direction": it.Direction, "magnitude": it.Magnitude, "event_type": it.EventType,
@@ -210,18 +211,37 @@ var newsEventTH = map[string]string{
 	"earnings": "ผลประกอบการ", "macro": "ปัจจัยเศรษฐกิจมหภาค", "partnership": "ความร่วมมือทางธุรกิจ", "other": "เหตุการณ์",
 }
 
+// newsEvent is the words for an event type.
+func newsEvent(thai bool, typ string) string {
+	words := newsEventEN
+	if thai {
+		words = newsEventTH
+	}
+	if e := words[typ]; e != "" {
+		return e
+	}
+	return words["other"]
+}
+
 // newsTitle is the headline, one sentence made of the asset symbol and three closed
 // enumerations (event type, direction, magnitude) and nothing from an article.
 func newsTitle(thai bool, it perception.NewsItem) string {
-	events, event := newsEventEN, ""
+	event := newsEvent(thai, it.EventType)
+	direction, magnitude := newsWords(thai, it)
 	if thai {
-		events = newsEventTH
+		return "ข่าวเกี่ยวกับ " + it.Asset + ": " + event + " ซึ่ง" + direction + " (" + magnitude + ") ครับ"
 	}
-	event = events[it.EventType]
-	if event == "" {
-		event = events["other"]
-	}
-	var direction, magnitude string
+	return "News on " + it.Asset + ": " + event + " that " + direction + " (" + magnitude + ")."
+}
+
+// newsFacts is newsTitle as one compact line.
+func newsFacts(thai bool, it perception.NewsItem) string {
+	direction, magnitude := newsWords(thai, it)
+	return factsLine(say(thai, "News on ", "ข่าว ")+it.Asset, newsEvent(thai, it.EventType), direction, magnitude)
+}
+
+// newsWords are the words for the item's direction and magnitude.
+func newsWords(thai bool, it perception.NewsItem) (direction, magnitude string) {
 	switch it.Direction {
 	case perception.NewsUp:
 		direction = say(thai, "looks positive", "ดูเป็นบวก")
@@ -235,8 +255,5 @@ func newsTitle(thai bool, it perception.NewsItem) string {
 	} else {
 		magnitude = say(thai, "medium impact", "ผลกระทบปานกลาง")
 	}
-	if thai {
-		return "ข่าวเกี่ยวกับ " + it.Asset + ": " + event + " ซึ่ง" + direction + " (" + magnitude + ") ครับ"
-	}
-	return "News on " + it.Asset + ": " + event + " that " + direction + " (" + magnitude + ")."
+	return direction, magnitude
 }

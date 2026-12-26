@@ -93,6 +93,10 @@ type turnState struct {
 	// Nil for root turns.
 	parentTurnState *turnState
 
+	// start is what the follow-up of a background tool needs to go on with this turn.
+	// Set once on a root turn, before it runs; nil for sub-turns.
+	start *asyncStart
+
 	// lastFinishReason stores the finish_reason from the last LLM call.
 	// Used by SubTurn to detect truncation and retry.
 	// MUST be accessed under mu lock.

@@ -177,6 +177,10 @@ func (t *timeAt) candidate(due perception.TimerDue, v worldmodel.View, missed bo
 	default:
 		title = "Here's your reminder, set for " + when + "."
 	}
+	missedText := ""
+	if missed {
+		missedText = say(thai, "missed", "พลาดไป")
+	}
 	key := TimeAtKey(t.intentID, due.Due.UnixMilli())
 	if missed {
 		key = TimeAtMissedKey(t.intentID, due.Due.UnixMilli())
@@ -188,6 +192,7 @@ func (t *timeAt) candidate(due perception.TimerDue, v worldmodel.View, missed bo
 		Salience: 0.6,
 		Title:    title,
 		Detail:   detail,
+		Facts:    factsLine(say(thai, "Reminder", "เตือนความจำ"), say(thai, "set for ", "ตั้งไว้ ")+when, missedText),
 		Quote:    CleanAlertMessage(t.p.Message),
 		Evidence: ev,
 		Trust:    proactive.TrustSystem,

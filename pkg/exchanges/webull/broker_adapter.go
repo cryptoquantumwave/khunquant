@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -314,11 +315,9 @@ func (a *webullAdapter) GetWalletBalances(ctx context.Context, walletType string
 			for _, asset := range balResp.AccountCurrencyAssets {
 				cashBal := parseFloat(asset.CashBalance)
 				if cashBal > 0 {
-					extra := map[string]string{
-						"buying_power":          asset.BuyingPower,
-						"market_value":          asset.MarketValue,
-						"net_liquidation_value": asset.NetLiquidationValue,
-					}
+					// The entry's market_value and net_liquidation_value are not passed
+					// on: they count the holdings, not this cash.
+					extra := map[string]string{"buying_power": asset.BuyingPower}
 					result = append(result, broker.WalletBalance{
 						Balance: broker.Balance{
 							Asset:  asset.Currency,
@@ -396,9 +395,43 @@ func balancesFromPositions(positions []Position, instrumentType, walletType stri
 				"unrealized_pl": p.UnrealizedProfitLoss,
 				"percent_pnl":   p.UnrealizedProfitLossRate,
 			},
+			LastPriceValue: lastPriceValue(p),
 		})
 	}
 	return result
+}
+
+// lastPriceValue values a position that has no market value at its last_price: the figure
+// for broker.WalletBalance.LastPriceValue. 0 means unknown.
+//
+// An option's last_price is taken as the premium per share only when the position's own cost
+// figures use that scale (cost = quantity x cost_price x multiplier): the API does not say
+// which it is, and the other reading is wrong by the multiplier.
+func lastPriceValue(p Position) float64 {
+	known := func(f float64) bool { return f > 0 && !math.IsInf(f, 0) }
+	if known(parseFloat(p.MarketValue)) || !strings.EqualFold(p.Currency, "USD") {
+		return 0
+	}
+	value := parseFloat(p.Quantity) * parseFloat(p.LastPrice)
+	switch p.InstrumentType {
+	case "EQUITY":
+	case "OPTION":
+		if !isOCCOptionSymbol(p.Symbol) {
+			return 0
+		}
+		// The cost may hold fees, so this tells x100 from x1 and no more.
+		scale := parseFloat(p.Cost) / (parseFloat(p.Quantity) * parseFloat(p.CostPrice))
+		if !(scale > optionContractMultiplier/2 && scale < optionContractMultiplier*2) {
+			return 0
+		}
+		value *= optionContractMultiplier
+	default:
+		return 0
+	}
+	if !known(value) || !known(parseFloat(p.LastPrice)) {
+		return 0
+	}
+	return value
 }
 
 func (a *webullAdapter) FetchPrice(ctx context.Context, asset, quote string) (float64, error) {

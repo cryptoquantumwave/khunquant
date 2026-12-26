@@ -1,0 +1,86 @@
+{
+  "allocation_drift": {
+    "Title": "BTC is 62% of your portfolio, over the 50% you aim for.",
+    "Body": "",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "data_stale": {
+    "Title": "I can't read your Bitkub account.",
+    "Body": "Since 09:10",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "drawdown": {
+    "Title": "Your portfolio is down 11.2% from its high.",
+    "Body": "High 10,000 USD\nNow 8,880 USD",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "goal_discrepancy": {
+    "Title": "Your holdings have moved away from your goal.",
+    "Body": "",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "group": {
+    "Title": "BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.",
+    "Body": "• BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.\n  Your note:\n  \u003e sell half\n• RSI(14) 15m ของ SUI/THB ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ 70.3845\n• Here is the reminder you set for 09:00.\n  \u003e rebalance\n• ETH rose 6.0% in the last hour.\n  Usually it moves 1.2% an hour.\n• Your portfolio is down 11.2% from its high.\n  High 10,000 USD\n  Now 8,880 USD\n• BTC is 62% of your portfolio, over the 50% you aim for.\n• Your BTC/USDT:USDT long is 14% from liquidation.\n  Margin ratio 40%\n• Your holdings have moved away from your goal.\n• There is news about BTC, which you hold.\n  Read at two sites.\n  \u003e ETF approved\n• I can't read your Bitkub account.\n  Since 09:10",
+    "SessionBody": "• BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.\n  Your note:\n• RSI(14) 15m ของ SUI/THB ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ 70.3845\n• Here is the reminder you set for 09:00.\n• ETH rose 6.0% in the last hour.\n  Usually it moves 1.2% an hour.\n• Your portfolio is down 11.2% from its high.\n  High 10,000 USD\n  Now 8,880 USD\n• BTC is 62% of your portfolio, over the 50% you aim for.\n• Your BTC/USDT:USDT long is 14% from liquidation.\n  Margin ratio 40%\n• Your holdings have moved away from your goal.\n• There is news about BTC, which you hold.\n  Read at two sites.\n• I can't read your Bitkub account.\n  Since 09:10\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": true,
+    "Severity": "warning"
+  },
+  "group, thai": {
+    "Title": "BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.",
+    "Body": "• BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.\n  Your note:\n  \u003e sell half\n• RSI(14) 15m ของ SUI/THB ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ 70.3845\n• Here is the reminder you set for 09:00.\n  \u003e rebalance\n• ETH rose 6.0% in the last hour.\n  Usually it moves 1.2% an hour.\n• Your portfolio is down 11.2% from its high.\n  High 10,000 USD\n  Now 8,880 USD\n• BTC is 62% of your portfolio, over the 50% you aim for.\n• Your BTC/USDT:USDT long is 14% from liquidation.\n  Margin ratio 40%\n• Your holdings have moved away from your goal.\n• There is news about BTC, which you hold.\n  Read at two sites.\n  \u003e ETF approved\n• I can't read your Bitkub account.\n  Since 09:10",
+    "SessionBody": "• BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.\n  Your note:\n• RSI(14) 15m ของ SUI/THB ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ 70.3845\n• Here is the reminder you set for 09:00.\n• ETH rose 6.0% in the last hour.\n  Usually it moves 1.2% an hour.\n• Your portfolio is down 11.2% from its high.\n  High 10,000 USD\n  Now 8,880 USD\n• BTC is 62% of your portfolio, over the 50% you aim for.\n• Your BTC/USDT:USDT long is 14% from liquidation.\n  Margin ratio 40%\n• Your holdings have moved away from your goal.\n• There is news about BTC, which you hold.\n  Read at two sites.\n• I can't read your Bitkub account.\n  Since 09:10\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": true,
+    "Severity": "warning"
+  },
+  "indicator_cross": {
+    "Title": "RSI(14) 15m ของ SUI/THB ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ 70.3845",
+    "Body": "",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "liquidation_distance": {
+    "Title": "Your BTC/USDT:USDT long is 14% from liquidation.",
+    "Body": "Margin ratio 40%",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "move_vs_vol": {
+    "Title": "ETH rose 6.0% in the last hour.",
+    "Body": "Usually it moves 1.2% an hour.",
+    "SessionBody": "",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "news_relevant": {
+    "Title": "There is news about BTC, which you hold.",
+    "Body": "Read at two sites.\n\n\u003e ETF approved",
+    "SessionBody": "Read at two sites.\n\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "price_cross": {
+    "Title": "BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now.",
+    "Body": "Your note:\n\n\u003e sell half",
+    "SessionBody": "Your note:\n\n(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": false,
+    "Severity": "warning"
+  },
+  "time_at": {
+    "Title": "Here is the reminder you set for 09:00.",
+    "Body": "\u003e rebalance",
+    "SessionBody": "(quoted text was shown to you in the message and is not kept in this conversation)",
+    "TitleInBody": false,
+    "Severity": "warning"
+  }
+}

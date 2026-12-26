@@ -1075,3 +1075,67 @@ func TestCronTool_EmptyContextDeniedForCommandJob(t *testing.T) {
 		t.Fatalf("expected remove with empty context to be denied, got: %+v", removeResult)
 	}
 }
+
+// A turn that ended without an answer is told in words the owner can act on, in
+// their language, and not in the agent loop's own.
+func TestCronTool_NoAnswerIsToldInTheOwnersLanguage(t *testing.T) {
+	for _, tc := range []struct{ job, reply, en, th string }{
+		{"morning news", EmptyReply, "Scheduled task 'morning news' ran, but the AI model gave no answer", "งานตามเวลา 'morning news' ทำงานแล้ว แต่โมเดล AI ไม่ได้ให้คำตอบ"},
+		{"morning news", ToolLimitReply, "Scheduled task 'morning news' stopped before it had an answer", "งานตามเวลา 'morning news' หยุดก่อนได้คำตอบ"},
+		{"dca:3:weekly: btc", EmptyReply, "DCA plan 'weekly: btc' ended without a summary. An order may have been placed", "แผน DCA 'weekly: btc' จบโดยไม่มีสรุปผล อาจมีคำสั่งถูกส่งไปแล้ว"},
+		{"dn:4:sui", ToolLimitReply, "no explanation for the alert of delta-neutral plan 'sui'", "ไม่ได้อธิบายการแจ้งเตือนของแผน delta-neutral 'sui'"},
+	} {
+		for _, thai := range []bool{false, true} {
+			executor := &stubJobExecutor{response: tc.reply}
+			tool := newTestCronToolWithExecutorAndConfig(t, executor, config.DefaultConfig())
+			want := tc.en
+			if thai {
+				want = tc.th
+				tool.WithThai(func() bool { return true })
+			}
+			job := &cron.CronJob{ID: "j", Name: tc.job}
+			job.Payload.Channel, job.Payload.To, job.Payload.Message = "telegram", "chat-1", "go"
+			if _, err := tool.ExecuteJob(context.Background(), job); err != nil {
+				t.Fatal(err)
+			}
+			if got := executor.publishedResp; !strings.Contains(got, want) || strings.Contains(got, tc.reply) {
+				t.Errorf("%s, thai %v: %s", tc.job, thai, got)
+			}
+		}
+	}
+}
+
+// Nothing the model says about a run that code reports on is sent.
+func TestCronTool_QuietJobPublishesNoAnswer(t *testing.T) {
+	for _, reply := range []string{"SOLD, done.", EmptyReply, ToolLimitReply, ""} {
+		for _, quiet := range []bool{true, false} {
+			executor := &stubJobExecutor{response: reply}
+			tool := newTestCronToolWithExecutorAndConfig(t, executor, config.DefaultConfig())
+			job := &cron.CronJob{ID: "j", Name: "dca:1:once"}
+			job.Payload.Message = "go"
+			ctx := WithAutomationScope(context.Background(), AutomationScope{JobName: job.Name, DCAPlanID: 1, Quiet: quiet})
+			if got, err := tool.ExecuteJob(ctx, job); err != nil || got != "ok" {
+				t.Fatalf("ExecuteJob() = %q, %v", got, err)
+			}
+			if sent := executor.publishedResp != ""; sent != (!quiet && reply != "") {
+				t.Errorf("%q, quiet %v: sent %q", reply, quiet, executor.publishedResp)
+			}
+		}
+	}
+}
+
+// The turn of a run that code reports on cannot message the owner itself.
+func TestMessageTool_QuietRunSendsNothing(t *testing.T) {
+	sent := 0
+	tool := NewMessageTool()
+	tool.SetSendCallback(func(string, string, string) error { sent++; return nil })
+	for _, quiet := range []bool{true, false} {
+		sent = 0
+		ctx := WithToolContext(WithToolOrigin(context.Background(), OriginCron), "telegram", "chat-1")
+		ctx = WithAutomationScope(ctx, AutomationScope{JobName: "dca:1:once", DCAPlanID: 1, Quiet: quiet})
+		res := tool.Execute(ctx, map[string]any{"content": "SOLD"})
+		if (sent == 0) != quiet || res.IsError != quiet {
+			t.Errorf("quiet %v: sent %d, %s", quiet, sent, res.ForLLM)
+		}
+	}
+}

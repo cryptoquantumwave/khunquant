@@ -116,7 +116,7 @@ func EvaluateTrigger(ctx context.Context, t *Trigger, md broker.MarketDataProvid
 
 	candles, err := md.FetchOHLCV(ctx, symbol, t.Timeframe, nil, GateLookback(t))
 	if err != nil {
-		return false, Snapshot{Expression: t.Expression}, fmt.Errorf("FetchOHLCV: %w", err)
+		return false, Snapshot{Expression: t.Expression}, fmt.Errorf("candles of %s: %w", symbol, err)
 	}
 	return evaluateCandles(t, candles)
 }

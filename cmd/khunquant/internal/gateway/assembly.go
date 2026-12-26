@@ -35,6 +35,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 	"github.com/cryptoquantumwave/khunquant/pkg/voice"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // This file is the one place the gateway's services are put together. The
@@ -88,6 +89,9 @@ type sharedResources struct {
 	closers []namedCloser
 	closed  bool
 
+	// chatLang is the language the owner writes in (owner_chat_language.go).
+	chatLang chatLanguage
+
 	// triggerLim is the external trigger route's rate limit, per process: a reload
 	// keeps it (see trigger_api.go).
 	triggerLim *triggerLimiter
@@ -104,6 +108,16 @@ type sharedResources struct {
 	dcaPromoted sync.Map
 	// dcaMute tells the owner of a buy a mute skipped (set with dcaStart).
 	dcaMute atomic.Pointer[dcaMuteNotifier]
+
+	// copies writes what code sends about a DCA plan into the session of the chat it
+	// went to. Per process: a job runs while no notify service does (sent_copies.go).
+	copies sentCopies
+
+	// wording counts who wrote the messages of the day. Per process: saving the setting
+	// reloads the config, and the page shows the counts next to it. A restart loses them.
+	wording wording.Tally
+	// flowWords lets one step of a workflow at a time wait for the agent's words (tellOwner).
+	flowWords sync.Mutex
 
 	// portfolioStats are the portfolio triggers' counters, per process
 	// (portfolio_triggers_wiring.go).
@@ -257,6 +271,10 @@ type assemblyDeps struct {
 	// a turn starts, and the caller never sets it.
 	Cognition *cognitionRuntime
 
+	// Desk is who writes the messages of this generation (wording_wiring.go); buildServices
+	// sets it on its own copy of the deps once Cognition is known, and the caller never does.
+	Desk *wording.Desk
+
 	// Policy is the policy engine's shadow record (policy_wiring.go); buildServices sets it
 	// on its own copy of the deps right after the control path, and the caller never sets it.
 	Policy *policyRuntime
@@ -356,6 +374,7 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	// installed on the agent loop.
 	s.Cognition = buildCognition(d)
 	d.Cognition = s.Cognition
+	d.Desk = buildDesk(d)
 
 	s.LossGuard = lossGuardStarter(cfg)
 
@@ -374,7 +393,7 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		execTimeout,
 		cfg,
 		cronHooks{Alerts: s.Alerts.resolver(), DNSync: s.Alerts.requestDNSync, Clock: d.Shared.simClock(),
-			Thai: thaiOwner(ownerLanguage(d))},
+			Thai: thaiOwner(ownerLanguage(d)), Copies: &d.Shared.copies, Desk: d.Desk},
 	)
 	d.DNStore = s.DNStore
 	s.Alerts.dn.configure(s.DNStore)
@@ -467,6 +486,8 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	// loop (to write the message into the owner's session), so it comes after
 	// both. A failure to build it leaves delivery disabled and the gateway up.
 	s.NotifyService = buildNotifyService(d, s.ChannelManager)
+	s.copies = &d.Shared.copies
+	s.copies.attach(s.NotifyService)
 
 	// Attention: the governor and the outbox that turns its decisions into
 	// messages. After notify, which it delivers through.
@@ -559,12 +580,15 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 			s.HeartbeatService.SetSweepPrompt(true)
 			s.HeartbeatService.SetContextHandler(h)
 		} else {
-			s.HeartbeatService.SetContextHandler(newGovernedHandler(
-				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools))
+			s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, newGovernedHandler(
+				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools)))
 		}
 	} else {
 		s.HeartbeatService.SetBus(msgBus)
-		s.HeartbeatService.SetHandler(heartbeatHandler(al))
+		legacy := heartbeatHandler(al)
+		s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, func(_ context.Context, prompt, channel, chatID string) *tools.ToolResult {
+			return legacy(prompt, channel, chatID)
+		}))
 		observeHeartbeatSends(al, s.HeartbeatService)
 	}
 	if err := s.HeartbeatService.Start(); err != nil {
@@ -584,8 +608,9 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		MonitorUSB: cfg.Devices.MonitorUSB,
 	}, d.State)
 	s.DeviceService.SetBus(msgBus)
+	s.DeviceService.SetWriting(d.Desk, thaiOwner(ownerLanguage(d)))
 	if s.NotifyService != nil {
-		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService})
+		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService, desk: d.Desk})
 	}
 	if err := s.DeviceService.Start(context.Background()); err != nil {
 		if d.Reload {
@@ -598,6 +623,20 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	}
 
 	return s, nil
+}
+
+// unlessByCode is h while the background check is the agent's. A heartbeat that is not a sweep is
+// a model's scan of the portfolio and nothing else: it has no list of changes that code could tell
+// instead, so where the owner has the check written by the template it does not run.
+func unlessByCode(desk *wording.Desk, h heartbeat.ContextHandler) heartbeat.ContextHandler {
+	return func(ctx context.Context, prompt, channel, chatID string) *tools.ToolResult {
+		if !desk.AgentWrites(wording.BackgroundCheck) {
+			const why = "not run: the background check is set to the template, and only a heartbeat in sweep mode can do it without a model"
+			logger.InfoCF("heartbeat", "Heartbeat "+why, nil)
+			return tools.SilentResult(why)
+		}
+		return h(ctx, prompt, channel, chatID)
+	}
 }
 
 // heartbeatHandler runs a heartbeat prompt through the agent loop.
@@ -774,7 +813,9 @@ func stopServices(s *gatewayServices, shutdownTimeout time.Duration) {
 	if s.DeviceService != nil {
 		s.DeviceService.Stop()
 	}
-	// After the device service, its last caller. Drains queued session writes.
+	// After the device service, its last caller. Drains queued session writes. What a
+	// job sends from here on waits for the next generation's service.
+	s.copies.detach()
 	stopNotifyService(s.NotifyService)
 	s.NotifyService = nil
 	if s.CronService != nil {

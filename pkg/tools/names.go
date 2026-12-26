@@ -100,6 +100,9 @@ const (
 	NameListIntents  = "list_intents"
 	NameUpdateIntent = "update_intent"
 
+	// What the system told the owner by itself, and what it held back (pkg/dashboard).
+	NameListRecentNotices = "list_recent_notices"
+
 	// Order proposals (pkg/approval): the model suggests, the owner decides.
 	NameProposeOrder = "propose_order"
 
@@ -257,6 +260,10 @@ const (
 		"The answer states what was stored and whether it is active: repeat it to the owner as it is."
 	DescListIntents  = "List the owner's intents (goals, standing orders, watches, reminders, preferences) with their status, source and expiry. By default only open ones (suggested, active, paused)."
 	DescUpdateIntent = "Pause, resume, cancel or confirm an intent by id. Confirm turns a suggestion into an active intent. Owner only, in a conversation; never available to scheduled or background turns."
+
+	DescListRecentNotices = "List the alerts and notices the system sent the owner by itself, in any chat, or held back: when, about what, " +
+		"what became of each (sent, waiting for the digest, sent in a digest, muted, dropped) and why. They need not be in this conversation, so " +
+		"call this before you say that you sent nothing, and for questions like \"what did you message me about\" or \"why did my alert not come\"."
 
 	// Options tool descriptions (single-leg only)
 	DescOptionQuote       = "Fetch market data for options contracts including price, greeks (delta, gamma, theta, vega, rho), implied volatility, and open interest. Requires underlying symbol, expiry date (yyyy-MM-dd), strike price, and option type (CALL/PUT)."

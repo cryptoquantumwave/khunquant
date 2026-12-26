@@ -170,6 +170,9 @@ func checkCandidate(kind string, c proactive.Candidate) error {
 	if err := checkDetail(c.Detail); err != nil {
 		return err
 	}
+	if n := utf8.RuneCountInString(c.Facts); n > proactive.MaxFactsRunes || !plainText(c.Facts) || !utf8.ValidString(c.Facts) {
+		return fmt.Errorf("facts must be one line of at most %d characters", proactive.MaxFactsRunes)
+	}
 	if len(c.ForcedSkills) > MaxForcedSkills {
 		return fmt.Errorf("%d forced skills, the limit is %d", len(c.ForcedSkills), MaxForcedSkills)
 	}

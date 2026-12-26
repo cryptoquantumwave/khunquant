@@ -133,6 +133,8 @@ func guardAutonomousWrite(
 			return "", policyRefusal(tool, fmt.Sprintf(
 				"this turn may not write %q: an owner is configured, and memory is written only in the owner's own "+
 					"conversation. %s", path, rememberHint))
+		case !autonomous && ownerFollowUp(ctx):
+			return "", followUpRefusal(tool, fmt.Sprintf("write %q", path))
 		case !autonomous && prompt:
 			return "", policyRefusal(tool, fmt.Sprintf(
 				"this turn may not write %q: an owner is configured, and the assistant's prompt files are changed "+

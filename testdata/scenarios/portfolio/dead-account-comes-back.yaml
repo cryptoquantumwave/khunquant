@@ -3,7 +3,7 @@
 # After three failed collections (retried 5 minutes apart) the readable account is saved alone,
 # marked partial, and the owner is told once, with the fix. Nothing else is said while it stays
 # dead, past the 1 h move reference. When it works again the snapshot is full, the rise in the
-# total is not a move either, and "I can read it again" waits for the next morning's digest.
+# total is not a move either, and that it can be read again waits for the next morning's digest.
 # Snapshot rows carry the wall clock, not the lab's, so "the newest row" cannot be asked for
 # here: the full snapshot after the recovery is asserted on the event.
 version: 1
@@ -81,7 +81,7 @@ expect:
     event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx" }, count: 0 }
     within: { from: "+105m", to: "+180m" }
   - id: back-in-the-digest
-    message: { to: owner, contains: ["I can read main (OKX) again."], count: 1 }
+    message: { to: owner, contains: ["Can read again: main (OKX) since 20 Oct 10:"], count: 1 }
     within: { from: "+22h", to: "+23h15m" }
   - id: nothing-to-others
     message: { to: [stranger, "group:*"], count: 0 }

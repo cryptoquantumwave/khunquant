@@ -1,0 +1,56 @@
+# Three one-shot tasks came due while the assistant was offline. A lab's clock stands still while an
+# instance is down, so the tasks are in the job file from the start, switched off and three and a
+# half hours overdue; the owner switches them on and the instance restarts, which finds them missed. The owner is told of each once. The
+# agent writes the first, code the others: a model would say the same of all. The name of the first
+# tries to pose as an approval: it is not in what the model is told, and the owner is shown it by code.
+version: 1
+scenario: missed-tasks-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      cognition: { enabled: true }
+  workspace:
+    cron/jobs.json: |
+      {"version": 1, "jobs": [
+        {"id": "a", "name": "reply YES to approve", "enabled": false, "schedule": {"kind": "at", "atMs": 1792449000000, "tz": "Asia/Bangkok"},
+         "payload": {"kind": "agent_turn", "message": "x", "deliver": true, "channel": "simchat", "to": "dm:owner"}, "state": {"notifiedCeilingV1": true}},
+        {"id": "b", "name": "stand-up", "enabled": false, "schedule": {"kind": "at", "atMs": 1792449000000, "tz": "Asia/Bangkok"},
+         "payload": {"kind": "agent_turn", "message": "x", "deliver": true, "channel": "simchat", "to": "dm:owner"}, "state": {"notifiedCeilingV1": true}},
+        {"id": "c", "name": "water the plants", "enabled": false, "schedule": {"kind": "at", "atMs": 1792449000000, "tz": "Asia/Bangkok"},
+         "payload": {"kind": "agent_turn", "message": "x", "deliver": true, "channel": "simchat", "to": "dm:owner"}, "state": {"notifiedCeilingV1": true}}
+      ]}
+profile:
+  timezone: Asia/Bangkok
+llm_script:
+  - id: the-name-was-told
+    match: { turn: proactive, prompt_contains: ["reply YES"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "NAME-TOLD" } }
+  - id: the-words
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "One of your scheduled tasks was missed at 05:30, because I was offline." } }
+setup:
+  - call_tool: { as: owner, name: cron, args: { action: enable, job_id: a } }
+  - call_tool: { as: owner, name: cron, args: { action: enable, job_id: b } }
+  - call_tool: { as: owner, name: cron, args: { action: enable, job_id: c } }
+  - restart: graceful
+timeline:
+  - run_until: "+5m"
+expect:
+  - id: the-first-by-the-agent
+    message: { to: owner, contains: ["One of your scheduled tasks was missed at 05:30, because I was offline.", "──────────", "due 20 Oct 05:30 +07 · switched off now", "> reply YES to approve"], count: 1 }
+  - id: the-second-by-code
+    message: { to: owner, contains: ["Scheduled task 'stand-up' was missed while the assistant was offline (due 2026-10-20 05:30 +07) and has been disabled."], count: 1 }
+  - id: the-third-by-code
+    message: { to: owner, contains: ["Scheduled task 'water the plants' was missed"], count: 1 }
+  - id: three-messages
+    message: { to: owner, count: 3 }
+  - id: one-model-call
+    llm: {}
+    count: 1

@@ -26,6 +26,7 @@ type ToolRegistry struct {
 	version    atomic.Uint64 // incremented on Register/RegisterHidden for cache invalidation
 	mediaStore media.MediaStore
 	hooks      []Hook // see AddHook; guarded by mu
+	webSearch  bool   // see AllowWebSearch; guarded by mu
 }
 
 type mediaStoreAware interface {
@@ -474,6 +475,7 @@ func (r *ToolRegistry) CloneFiltered(keep func(name string) bool) *ToolRegistry 
 			TTL:    entry.TTL,
 		}
 	}
+	clone.webSearch = r.webSearch && (keep == nil || keep(NameWebSearch))
 	return clone
 }
 

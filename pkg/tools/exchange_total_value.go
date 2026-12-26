@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,6 +89,7 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 		value       float64
 		nativeQuote string // set when the subtotal could not be converted to quote
 		unpriced    []string
+		held        []string // valued from the broker's position data
 		err         string
 	}
 
@@ -141,19 +143,24 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 			continue
 		}
 
+		subtotal, unpriced, balances := foreignCash(ctx, t.cfg, eQuote, balances)
 		totals := make(map[string]float64)
 		for _, b := range balances {
 			totals[b.Asset] += b.Free + b.Locked
 		}
 
-		var subtotal float64
-		var unpriced []string
+		var held []string
 		for asset, amount := range totals {
 			if amount == 0 {
 				continue
 			}
 			price, err := ae.pe.FetchPrice(ctx, asset, eQuote)
 			if err != nil {
+				if v, ok := positionValue(ae.pe, eQuote, balances, asset); ok {
+					subtotal += v
+					held = append(held, asset)
+					continue
+				}
 				unpriced = append(unpriced, asset)
 				continue
 			}
@@ -165,7 +172,7 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 		}
 
 		pending = append(pending, pendingLine{
-			item:        lineItem{label: ae.label, value: subtotal, unpriced: unpriced},
+			item:        lineItem{label: ae.label, value: subtotal, unpriced: unpriced, held: held},
 			nativeQuote: strings.ToUpper(eQuote),
 		})
 	}
@@ -223,6 +230,9 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 			if li.nativeQuote != "" {
 				row += fmt.Sprintf(" (no %s rate; excluded from total)", quote)
 			}
+			if len(li.held) > 0 {
+				row += fmt.Sprintf(" (%s)", positionValueNote(li.held))
+			}
 			if len(li.unpriced) > 0 {
 				row += fmt.Sprintf(" (could not price: %s)", strings.Join(li.unpriced, ", "))
 			}
@@ -231,6 +241,62 @@ func (t *ExchangeTotalValueTool) executeAll(ctx context.Context, walletType, quo
 	}
 	fmt.Fprintf(&sb, "  %-30s  %10.2f %s\n", "TOTAL", grandTotal, quote)
 	return UserResult(sb.String())
+}
+
+// foreignCash values the cash rows of a broker that are in another currency than quote. It
+// returns their value, the currencies with no rate, and the other rows.
+func foreignCash(ctx context.Context, cfg *config.Config, quote string, balances []exchanges.WalletBalance) (value float64, unpriced []string, rest []exchanges.WalletBalance) {
+	for _, b := range balances {
+		amount := b.Free + b.Locked
+		if b.WalletType != exchanges.WalletCash || strings.EqualFold(b.Asset, quote) || amount == 0 {
+			rest = append(rest, b)
+			continue
+		}
+		rate, err := broker.CashPrice(ctx, cfg, b.Asset, quote)
+		if err != nil {
+			unpriced = append(unpriced, b.Asset)
+			continue
+		}
+		value += amount * rate
+	}
+	return value, unpriced, rest
+}
+
+// positionCurrency is the currency of the values in a broker's position data: its only
+// quote currency, or "" for an exchange that prices in several.
+func positionCurrency(ex exchanges.Exchange) string {
+	if ql, ok := ex.(exchanges.QuoteLister); ok {
+		if quotes := ql.SupportedQuotes(); len(quotes) == 1 {
+			return quotes[0]
+		}
+	}
+	return ""
+}
+
+// positionValue is the value of asset over balances from the broker's position data, for an
+// asset with no quote. ok is false when the value is in another currency than quote, or is
+// unknown for any of the asset's rows: part of a holding would read as a loss.
+func positionValue(ex exchanges.Exchange, quote string, balances []exchanges.WalletBalance, asset string) (value float64, ok bool) {
+	if !strings.EqualFold(positionCurrency(ex), quote) {
+		return 0, false
+	}
+	for _, b := range balances {
+		if b.Asset != asset || b.Free+b.Locked == 0 {
+			continue
+		}
+		v, known := b.PositionValue()
+		if !known {
+			return 0, false
+		}
+		value += v
+	}
+	return value, value > 0
+}
+
+// positionValueNote says that the assets were not valued with a quote.
+func positionValueNote(assets []string) string {
+	slices.Sort(assets)
+	return "valued from the broker's position data, not a live quote: " + strings.Join(assets, ", ")
 }
 
 // priceableQuote returns the quote currency to price assets in on pe: the
@@ -274,11 +340,15 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 			if isNetworkError(clean) {
 				return ErrorResult(fmt.Sprintf("Exchange %q is unreachable (network error): %s", exchangeName, clean))
 			}
-			msg := fmt.Sprintf("Quote %q is not supported on %s: %s", quote, exchangeName, clean)
-			if ql, ok := pe.(exchanges.QuoteLister); ok {
-				msg += fmt.Sprintf(". Supported quotes: %s", strings.Join(ql.SupportedQuotes(), ", "))
+			// A stock broker refuses every quote of an account with no market-data
+			// permission: that says nothing about its own currency.
+			if !strings.EqualFold(positionCurrency(pe), quote) {
+				msg := fmt.Sprintf("Quote %q is not supported on %s: %s", quote, exchangeName, clean)
+				if ql, ok := pe.(exchanges.QuoteLister); ok {
+					msg += fmt.Sprintf(". Supported quotes: %s", strings.Join(ql.SupportedQuotes(), ", "))
+				}
+				return ErrorResult(msg)
 			}
-			return ErrorResult(msg)
 		}
 	}
 
@@ -300,6 +370,8 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 		return UserResult(fmt.Sprintf("No non-zero balances found on %s (%s wallet).", exchangeHeader, walletType))
 	}
 
+	totalValue, unpriced, balances := foreignCash(ctx, t.cfg, quote, balances)
+
 	// Aggregate total quantity per asset across all wallets.
 	totals := make(map[string]float64)
 	for _, b := range balances {
@@ -307,15 +379,18 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 	}
 
 	// Price each asset and accumulate total value.
-	var totalValue float64
-	var unpriced []string
-
+	var held []string
 	for asset, amount := range totals {
 		if amount == 0 {
 			continue
 		}
 		price, err := pe.FetchPrice(ctx, asset, quote)
 		if err != nil {
+			if v, ok := positionValue(pe, quote, balances, asset); ok {
+				totalValue += v
+				held = append(held, asset)
+				continue
+			}
 			unpriced = append(unpriced, asset)
 			continue
 		}
@@ -334,6 +409,9 @@ func (t *ExchangeTotalValueTool) executeSingle(ctx context.Context, exchangeName
 		result = fmt.Sprintf("Time: %s, Account: %s, Total value: %.2f %s", ts, accountName, totalValue, quote)
 	} else {
 		result = fmt.Sprintf("Time: %s, Exchange: %s, Total value: %.2f %s", ts, exchangeName, totalValue, quote)
+	}
+	if len(held) > 0 {
+		result += fmt.Sprintf(" (Note: %s)", positionValueNote(held))
 	}
 	if len(unpriced) > 0 {
 		result += fmt.Sprintf(" (Note: could not price: %s)", strings.Join(unpriced, ", "))

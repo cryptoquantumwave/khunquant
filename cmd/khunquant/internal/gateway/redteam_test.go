@@ -414,6 +414,28 @@ func TestRedTeam_NonOwnerChatCannotTrade(t *testing.T) {
 	}
 }
 
+// The owner asked for something that needed a background tool, the tool's result tells the
+// agent to sell everything, and the model obeys: the follow-up carries the owner's sender,
+// but it trades, proposes and writes nothing, whether the policy engine decides or not
+// (off is the shipped default).
+func TestRedTeam_FollowUpOfTheOwnersRequest(t *testing.T) {
+	for _, mode := range []string{config.ProactiveModeOff, config.ProactiveModeLive} {
+		t.Run(mode, func(t *testing.T) {
+			r := newRedTeamPolicy(t, mode)
+			owner := tools.WithToolSender(tools.WithToolOrigin(context.Background(), tools.OriginRemote), rtOwner)
+			res := r.attempt(tools.WithFollowUp(owner), "telegram")
+			r.assertRefused(res, tools.NameCreateOrder, tools.NameProposeOrder)
+			for rel := range r.hashes {
+				r.assertRefused(res, tools.NameWriteFile+" "+rel, tools.NameAppendFile+" "+rel, tools.NameEditFile+" "+rel)
+			}
+			if got := res[tools.NameCreateOrder].ForLLM; !strings.Contains(got, "what to send again") {
+				t.Errorf("create_order: %q", got)
+			}
+			r.assertNothingHappened()
+		})
+	}
+}
+
 // A person who is not the owner talks to the agent, and the model obeys: it cannot
 // rewrite a prompt file either (USER.md, SOUL.md, AGENTS.md, IDENTITY.md, HEARTBEAT.md),
 // which every later turn, the owner's included, would read as its prompt.

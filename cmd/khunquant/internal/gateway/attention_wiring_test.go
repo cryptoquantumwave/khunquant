@@ -117,6 +117,9 @@ func TestAttention_LiveRunsAndReloadDoesNotLeak(t *testing.T) {
 	if first == nil || run1 == nil {
 		t.Fatalf("live attention not running: outbox %v runner %v", first, run1)
 	}
+	if first.Composer == nil {
+		t.Error("no composer without the perception pipeline: the agent cannot write the messages")
+	}
 	if isClosed(run1.done) {
 		t.Fatal("the Run loop is not running")
 	}
@@ -126,8 +129,12 @@ func TestAttention_LiveRunsAndReloadDoesNotLeak(t *testing.T) {
 		t.Fatalf("live outbox decided %s/%s", d.Disposition, d.Reason)
 	}
 
-	if err := f.reload(compose(withOwner("1001"), withAttentionMode(config.ProactiveModeLive))); err != nil {
+	low := func(c *config.Config) { c.Agentic.Mode = config.AgenticLow }
+	if err := f.reload(compose(withOwner("1001"), withAttentionMode(config.ProactiveModeLive), low)); err != nil {
 		t.Fatalf("reload: %v", err)
+	}
+	if f.services.Attention.Composer != nil {
+		t.Error("mode low has a composer: a notice can still call the model")
 	}
 	second, run2 := f.services.Attention, f.services.attentionRun
 	if second == nil || second == first || run2 == nil || run2 == run1 {

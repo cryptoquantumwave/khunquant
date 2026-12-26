@@ -71,6 +71,7 @@ type turnSpec struct {
 	Priority cognition.Priority
 	Session  string
 	Budgeted bool
+	Optional bool // see cognition.Job
 	Deadline time.Duration
 	// MaxQueueWait and YieldTo are the job's (see cognition.Job).
 	MaxQueueWait time.Duration
@@ -103,7 +104,7 @@ func (al *AgentLoop) submit(
 	}
 	ch, err := s.Submit(ctx, cognition.Job{
 		Kind: spec.Kind, Priority: spec.Priority, SessionKey: spec.Session,
-		Deadline: spec.Deadline, Budgeted: spec.Budgeted,
+		Deadline: spec.Deadline, Budgeted: spec.Budgeted, Optional: spec.Optional,
 		MaxQueueWait: spec.MaxQueueWait, YieldTo: spec.YieldTo,
 		Run: func(jctx context.Context) (cognition.Usage, error) {
 			st.started.Store(true)
@@ -127,7 +128,7 @@ func (al *AgentLoop) submit(
 func (st *jobState) result(res cognition.Result) error {
 	switch {
 	case res.Fallback && st.reason == cognition.ReasonBudgetExhausted:
-		return fmt.Errorf("%w (%s)", proactive.ErrTurnSkipped, st.reason)
+		return fmt.Errorf("%w (%s)", proactive.ErrBudgetSpent, st.reason)
 	case res.Fallback: // overran its deadline
 		if st.err != nil {
 			return st.err
@@ -242,6 +243,18 @@ func (al *AgentLoop) inboundSpec(msg bus.InboundMessage) turnSpec {
 		spec := turnSpec{Kind: proactive.TurnApprovalFollowUp, Priority: cognition.PriApprovalFollowUp, Deadline: legacyTurnDeadline}
 		if agent := al.GetRegistry().GetDefaultAgent(); agent != nil {
 			spec.Session = routing.BuildAgentMainSessionKey(agent.ID)
+		}
+		if end := asyncEndOf(msg); end != nil {
+			spec.Session = end.start.sessionKey
+			spec.Fallback = func(ctx context.Context, reason string) error {
+				logger.WarnCF("agent", "The follow-up of a background task overran its deadline",
+					map[string]any{"session_key": spec.Session, "task": end.task})
+				text := end.failureText("It took longer than the allowed time and was stopped.")
+				if text == "" {
+					return nil
+				}
+				return al.bus.PublishOutbound(ctx, bus.OutboundMessage{Channel: end.start.channel, ChatID: end.start.chatID, Content: text})
+			}
 		}
 		return spec
 	}

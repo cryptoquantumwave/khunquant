@@ -123,20 +123,36 @@ type dcaAttempt struct {
 	failure   string
 	turnedOff bool
 
-	// receipt is what the owner is to be sent about a kept claim, set only in the
-	// plan's scheduled job: in their own conversation the result is the reply.
+	// receipt is what the owner is to be sent about a run that placed, or may have
+	// placed, an order. It is set only in the plan's scheduled job: in their own
+	// conversation the result is the reply.
 	receipt *dca.Receipt
 }
 
 // receiptNote tells a job's model turn not to repeat what the system sends.
 const receiptNote = "The system sends the owner its own notice of this run. Do not repeat it."
 
-// owe sets the receipt of a run that keeps its claim.
+// owe sets the receipt of a run that keeps its claim, or that took none because the
+// plan has no total cap. Without a claim it is owed only when code reports on the run.
 func (a *dcaAttempt) owe(kind string, qty, price float64, paper bool) {
-	if a.claimID == 0 || !(ToolOrigin(a.ctx) == OriginCron && isDCAJobScope(a.ctx)) {
+	if !(ToolOrigin(a.ctx) == OriginCron && isDCAJobScope(a.ctx)) {
+		return
+	}
+	if s, _ := AutomationScopeFrom(a.ctx); a.claimID == 0 && !s.Quiet {
 		return
 	}
 	a.receipt = &dca.Receipt{Kind: kind, Side: a.side, Symbol: a.plan.Symbol, Qty: qty, Price: price, OrderID: a.orderID, Paper: paper}
+	// A claim that is still open says that the run did not finish. Without one this
+	// does, until the row is written.
+	if a.claimID == 0 {
+		a.outcome().hold(a, *a.receipt)
+	}
+}
+
+// noOrder takes back what owe set: it is certain that nothing was traded.
+func (a *dcaAttempt) noOrder() {
+	a.receipt = nil
+	a.outcome().settle(a, false)
 }
 
 // intendedQuote is the quote amount the plan meant to trade, for the row of an
@@ -187,7 +203,15 @@ func (a *dcaAttempt) record(status, reason string) bool {
 		return false
 	}
 	a.turnedOff = exec.TurnedOff
+	a.recorded()
 	return true
+}
+
+// recorded says that the row just written holds the receipt, if one is owed.
+func (a *dcaAttempt) recorded() {
+	if a.receipt != nil {
+		a.outcome().settle(a, true)
+	}
 }
 
 // told adds receiptNote to the result of a run whose receipt is stored.
@@ -203,11 +227,11 @@ func (a *dcaAttempt) told(res *ToolResult, saved bool) *ToolResult {
 func (a *dcaAttempt) claim(barMS int64) *ToolResult {
 	id, err := a.t.store.Claim(a.ctx, a.plan.ID, barMS)
 	if err != nil {
-		return a.fail(fmt.Sprintf("could not reserve the execution: %v", err))
+		return a.because(dca.NotRecorded).fail(fmt.Sprintf("could not reserve the execution: %v", err))
 	}
 	if id == 0 {
 		reason := "nothing left to take from the plan's total cap, the plan is off, or it already acted on this bar"
-		return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan %d (%s): %s - skipping", a.plan.ID, a.plan.Name, reason)))
+		return a.because(dca.NotDue).skip(reason, SilentResult(fmt.Sprintf("DCA plan %d (%s): %s - skipping", a.plan.ID, a.plan.Name, reason)))
 	}
 	a.claimID = id
 	return nil
@@ -246,9 +270,13 @@ func (a *dcaAttempt) released(res *ToolResult) *ToolResult {
 	}
 	p := a.settleCapped()
 	if a.turnedOff {
+		tell := "Tell the user"
+		if s, ok := AutomationScopeFrom(a.ctx); ok && s.Quiet {
+			tell = "The system tells the owner"
+		}
 		res.ForLLM += fmt.Sprintf("\nDCA plan %d (%s) turned itself off after %d failed attempts in a row. Last reason: %s. "+
-			"Nothing more will be placed. Tell the user; after they fix it, update_dca_plan with enabled=true turns it on again (it shows a preview first).",
-			a.plan.ID, a.plan.Name, dca.FailedAttemptsLimit, dca.RefusalText(a.failure, false))
+			"Nothing more will be placed. %s; after they fix it, update_dca_plan with enabled=true turns it on again (it shows a preview first).",
+			a.plan.ID, a.plan.Name, dca.FailedAttemptsLimit, dca.RefusalText(a.failure, false), tell)
 	} else if p != nil && p.Enabled {
 		res.ForLLM += "\nNothing was used from the plan's total cap. It will be tried again after the next bar closes."
 	}
@@ -281,6 +309,14 @@ func dcaRefusalCode(err error) string {
 		return typ
 	}
 	return "not_sent"
+}
+
+// dcaPriceRefusal classes a failed read of the price.
+func dcaPriceRefusal(err error) string {
+	if errors.Is(err, exchanges.ErrNeedsReauth) {
+		return "reauth"
+	}
+	return dca.NoPrice
 }
 
 // skip records a "skipped" row carrying the gate's reason and returns res.
@@ -350,6 +386,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	}
 	// The kill switch stops a scheduled job from buying; the owner's own turn is not affected.
 	if refusal := killRefusal(ctx); refusal != nil {
+		(&dcaAttempt{ctx: ctx}).because(dca.Killed)
 		return refusal
 	}
 	// A plan whose mandate took over is bought by the dca.execute workflow. The legacy
@@ -357,6 +394,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// must not buy as well; a run the owner asks for in their own turn is not affected.
 	if ToolOrigin(ctx) == OriginCron && t.cfg != nil && t.store != nil && t.cfg.Proactive.Effective().Mandates {
 		if _, promoted, _ := t.store.PromotedMandate(ctx, planID); promoted {
+			(&dcaAttempt{ctx: ctx}).because(dca.NotDue)
 			return SilentResult(fmt.Sprintf("DCA plan %d is executed by its mandate; the scheduled job places nothing", planID))
 		}
 	}
@@ -372,6 +410,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		return ErrorResult(fmt.Sprintf("plan not found: %v", err))
 	}
 	if msg := contractSymbolRefusal(plan.Symbol); msg != "" {
+		(&dcaAttempt{ctx: ctx}).because(dca.OnFutures)
 		return ErrorResult(fmt.Sprintf("DCA plan %d (%s): %s", planID, plan.Name, msg))
 	}
 	if plan.Finished() {
@@ -396,7 +435,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// does not spend a token.
 	if err := broker.CheckPermission(t.cfg, plan.Provider, plan.Account, config.ScopeTrade); err != nil {
 		reason := fmt.Sprintf("permission check failed: %v", err)
-		return a.skip(reason, ErrorResult(reason))
+		return a.because(dca.NoPermission).skip(reason, ErrorResult(reason))
 	}
 
 	// Guardrail: enforce max executions per period. While paper mode is on,
@@ -405,10 +444,10 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if plan.ExecPeriod != "" && plan.MaxExecPerPeriod > 0 {
 		count, err := t.store.CountExecutionsInPeriodAt(ctx, planID, plan.ExecPeriod, now, t.cfg.TradingRisk.PaperTradingMode)
 		if err != nil {
-			return a.fail(fmt.Sprintf("guardrail check failed: %v", err))
+			return a.because(dca.NotRecorded).fail(fmt.Sprintf("guardrail check failed: %v", err))
 		}
 		if count >= plan.MaxExecPerPeriod {
-			return a.skip(
+			return a.because(dca.NotDue).skip(
 				fmt.Sprintf("period cap reached: %d/%d executions this %s", count, plan.MaxExecPerPeriod, plan.ExecPeriod),
 				SilentResult(fmt.Sprintf(
 					"guardrail: plan %d (%s) already executed %d/%d times this %s — skipping",
@@ -420,11 +459,11 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// Build provider early — needed for both trigger evaluation and order placement.
 	p, err := broker.CreateProviderForAccount(plan.Provider, plan.Account, t.cfg)
 	if err != nil {
-		return a.fail(fmt.Sprintf("failed to create provider: %v", err))
+		return a.because(dca.NoAccount).fail(fmt.Sprintf("failed to create provider: %v", err))
 	}
 	md, ok := p.(broker.MarketDataProvider)
 	if !ok {
-		return a.fail(fmt.Sprintf("provider %q does not support market data", plan.Provider))
+		return a.because(dca.NoPrice).fail(fmt.Sprintf("provider %q does not support market data", plan.Provider))
 	}
 
 	// Indicator trigger evaluation — only for plans with a trigger configured.
@@ -432,28 +471,28 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if plan.Trigger != nil {
 		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, now)
 		if err != nil {
-			return a.fail(fmt.Sprintf("trigger evaluation failed: %v", err))
+			return a.because(dca.NoPrice).fail(fmt.Sprintf("trigger evaluation failed: %v", err))
 		}
 		if !j.Judged {
-			reason := "condition not judged: no closed " + plan.Trigger.Timeframe + " candle recent enough"
-			return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
+			reason := "condition not judged: no closed " + plan.Trigger.Timeframe + " candle of " + plan.ConditionSymbol() + " recent enough"
+			return a.because(dca.NotDue).skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
 		}
 		if !j.Met {
-			return a.skip(
-				"trigger condition not met: "+plan.Trigger.Expression,
+			return a.because(dca.NotDue).skip(
+				"trigger condition not met: "+dcaConditionText(plan, false),
 				SilentResult(fmt.Sprintf(
-					"DCA plan '%s' (id=%d) skipped — expression false\n  %s",
-					plan.Name, planID, j.Snapshot.FormatSnapshot(),
+					"DCA plan '%s' (id=%d) skipped — expression false on %s\n  %s",
+					plan.Name, planID, plan.ConditionSymbol(), j.Snapshot.FormatSnapshot(),
 				)))
 		}
 		if barMS = j.BarMS; barMS > 0 {
 			done, err := t.store.BarClaimed(ctx, planID, barMS)
 			if err != nil {
-				return a.fail(fmt.Sprintf("guardrail check failed: %v", err))
+				return a.because(dca.NotRecorded).fail(fmt.Sprintf("guardrail check failed: %v", err))
 			}
 			if done {
 				reason := "already acted on this candle"
-				return a.skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
+				return a.because(dca.NotDue).skip(reason, SilentResult(fmt.Sprintf("DCA plan '%s' (id=%d) skipped — %s", plan.Name, planID, reason)))
 			}
 		}
 	}
@@ -461,17 +500,17 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// Fetch current price for quote→base conversion and diagnostics.
 	ticker, err := md.FetchTicker(ctx, plan.Symbol)
 	if err != nil {
-		if res := a.failReauth(err); res != nil {
+		if res := a.because(dcaPriceRefusal(err)).failReauth(err); res != nil {
 			return res
 		}
 		return a.fail(fmt.Sprintf("failed to fetch ticker for %s: %v", plan.Symbol, err))
 	}
 	if ticker.Last == nil {
-		return a.fail(fmt.Sprintf("ticker for %s has no last price", plan.Symbol))
+		return a.because(dca.NoPrice).fail(fmt.Sprintf("ticker for %s has no last price", plan.Symbol))
 	}
 	currentPrice := *ticker.Last
 	if !dcaPositiveFinite(currentPrice) {
-		return a.fail(fmt.Sprintf("invalid price %v for %s", currentPrice, plan.Symbol))
+		return a.because(dca.NoPrice).fail(fmt.Sprintf("invalid price %v for %s", currentPrice, plan.Symbol))
 	}
 	a.price = currentPrice
 
@@ -488,7 +527,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	// A corrupt amount_per_order (NaN, Inf, zero or negative) must not reach
 	// the exchange or the stats.
 	if !dcaPositiveFinite(baseAmount) {
-		return a.fail(fmt.Sprintf("invalid order amount %v (amount_per_order %v %s at price %v)",
+		return a.because(dca.BadAmount).fail(fmt.Sprintf("invalid order amount %v (amount_per_order %v %s at price %v)",
 			baseAmount, plan.AmountPerOrder, plan.AmountUnit, currentPrice))
 	}
 
@@ -504,14 +543,14 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if maxDCA > 0 || maxOrder > 0 {
 		est, estErr := broker.EstimateNotionalUSDWithFallback(ctx, t.cfg, md, plan.Symbol, side, baseAmount, nil)
 		if estErr != nil {
-			return a.refuse(unmeasurableDCAMessage(plan.Symbol, plan.Provider, estErr, maxDCA, maxOrder))
+			return a.because(dca.NoUSDValue).refuse(unmeasurableDCAMessage(plan.Symbol, plan.Provider, estErr, maxDCA, maxOrder))
 		}
 		if maxDCA > 0 && est.USD > maxDCA {
-			return a.refuse(fmt.Sprintf(
+			return a.because(dca.OverLimit).refuse(fmt.Sprintf(
 				"DCA order notional %.2f USD exceeds configured max_dca_amount_per_order_usd %.2f", est.USD, maxDCA))
 		}
 		if err := broker.CheckRiskNotional(t.cfg, est.USD); err != nil {
-			return a.refuse(err.Error())
+			return a.because(dca.OverLimit).refuse(err.Error())
 		}
 		nq = est
 	} else if est, estErr := broker.EstimateNotionalQuote(ctx, md, plan.Symbol, side, baseAmount, nil); estErr == nil {
@@ -526,7 +565,11 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	if side != "sell" || strings.Contains(plan.Symbol, ":") {
 		key := broker.AccountKey(t.cfg, plan.Provider, plan.Account)
 		if err := broker.GlobalLossTracker.CheckDailyLossFor(t.cfg.TradingRisk.DailyLossLimitUSD, key); err != nil {
-			return a.refuse(err.Error())
+			code := dca.LossLimit
+			if errors.Is(err, broker.ErrEquityUnknown) {
+				code = dca.EquityUnknown
+			}
+			return a.because(code).refuse(err.Error())
 		}
 	}
 
@@ -541,8 +584,8 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 			if res := a.claim(barMS); res != nil {
 				return res
 			}
-			a.owe("filled", baseAmount, currentPrice, true)
 		}
+		a.owe("filled", baseAmount, currentPrice, true)
 		saved := a.record("skipped", dca.PaperSkipReason)
 		res := UserResult(fmt.Sprintf(
 			"[paper] DCA %s for plan %d (%s) simulated — no live order placed:\n  Symbol: %s\n  Price:  %.8g\n  Qty:    %.8g\n  Amount: %.4f\n",
@@ -556,14 +599,14 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 
 	tp, ok := p.(broker.TradingProvider)
 	if !ok {
-		return a.fail(fmt.Sprintf("provider %q does not support order execution", plan.Provider))
+		return a.because(dca.NoPermission).fail(fmt.Sprintf("provider %q does not support order execution", plan.Provider))
 	}
 
 	// Rate limit: the last gate, taken immediately before the order, so only
 	// an attempt that is about to trade spends a token.
 	if !broker.DefaultLimiter.Allow(plan.Provider) {
 		reason := fmt.Sprintf("rate limit exceeded for provider %q — try again in a minute", plan.Provider)
-		return a.skip(reason, ErrorResult(reason).WithError(broker.ErrRateLimited))
+		return a.because(dca.TooManyOrders).skip(reason, ErrorResult(reason).WithError(broker.ErrRateLimited))
 	}
 
 	// A capped plan places nothing without first taking one of its executions.
@@ -574,6 +617,10 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		}
 	}
 
+	if a.claimID == 0 { // for a capped plan the open claim says it
+		a.owe("unknown", 0, 0, false)
+	}
+
 	// A market order carries no price: some adapters read a non-nil price as a
 	// limit. A lost answer is looked for, never answered by placing again
 	// (order_place_once.go).
@@ -581,9 +628,14 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 		Market: broker.OrderMarketSpot, Symbol: plan.Symbol, Type: "market", Side: side, Amount: baseAmount,
 	}, NameExecuteDCAOrder)
 	if err != nil {
+		a.noOrder()
 		a.release = a.claimID != 0
-		if a.release && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			a.failure = dcaRefusalCode(err)
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			code := dcaRefusalCode(err)
+			a.because(code)
+			if a.release {
+				a.failure = code
+			}
 		}
 		if res := a.failReauth(err); res != nil {
 			return a.released(res)
@@ -669,8 +721,15 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 	case state == dcaOrderDead && filledQty == 0:
 		// Ended with nothing filled: no position, so a failure row (carrying the
 		// order id) and an error result.
+		const code = "nothing_filled"
 		if a.claimID != 0 {
-			a.release, a.failure = true, "nothing_filled"
+			a.release, a.failure = true, code
+		}
+		if a.claimID != 0 || dcaProvenEmpty(final) {
+			a.noOrder()
+			a.because(code)
+		} else { // nothing filled as far as the exchange says, which is not proof
+			a.owe("unknown", 0, 0, false)
 		}
 		return a.released(a.fail(fmt.Sprintf("order %s ended %q with nothing filled", orElse(orderID, "(no id)"), status)))
 	case state == dcaOrderDead:
@@ -760,6 +819,7 @@ func (t *ExecuteDCAOrderTool) Execute(ctx context.Context, args map[string]any) 
 				"The exchange accepted this order; saving its record failed after %d attempts (%v), so the plan's totals and history do not include it.",
 			idLabel, planID, plan.Name, side, plan.Symbol, execStatus, filledQty, filledPrice, dcaPersistMaxAttempts, err))
 	}
+	a.recorded()
 
 	baseAsset := split(plan.Symbol)
 	var out string

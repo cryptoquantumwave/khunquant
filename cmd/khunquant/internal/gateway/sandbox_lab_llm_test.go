@@ -42,6 +42,7 @@ func TestClassifyTurnKinds(t *testing.T) {
 		{"legacy heartbeat", tools.WithToolOrigin(bg, tools.OriginHeartbeat), "heartbeat_legacy", tools.OriginHeartbeat, "", ""},
 		{"legacy cron", tools.WithToolOrigin(bg, tools.OriginCron), "cron_legacy", tools.OriginCron, "", ""},
 		{"sub-turn of a cron job", tools.WithSubTurn(tools.WithToolOrigin(bg, tools.OriginCron)), "subturn", tools.OriginCron, "", ""},
+		{"follow-up of a user turn", tools.WithFollowUp(userCtx), "approval_followup", tools.OriginRemote, "turn-1", "simchat:owner"},
 		{"sub-turn of a user turn", tools.WithSubTurn(userCtx), "subturn", tools.OriginRemote, "turn-1", "simchat:owner"},
 		{"untagged", bg, "", "", "", ""},
 	} {

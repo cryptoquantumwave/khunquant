@@ -19,6 +19,12 @@ type AutomationScope struct {
 	// DCAPlanID is the plan a "dca:" job belongs to, parsed by the gateway's DCA
 	// handler. Zero for every other job.
 	DCAPlanID int64
+	// Quiet means that code tells the owner what this run did: nothing the turn
+	// says is sent, its answer included.
+	Quiet bool
+	// Refusal, when set, receives why the run placed no order, or the order that
+	// could not be recorded.
+	Refusal *DCARefusal
 }
 
 // WithAutomationScope tags the turn with the job it runs for. Set-once, like

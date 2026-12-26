@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
-	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
@@ -93,13 +92,6 @@ func TestOwnerAlert_EveryOtherRuleStillApplies(t *testing.T) {
 		em.atNight()
 		expect(t, em.decide(cand("a", notice, ownerRequested)), proactive.DispLog, ReasonShadow)
 	})
-	t.Run("over the daily budget it is held for the digest", func(t *testing.T) {
-		e := newEnv(t)
-		e.prof.set(func(p *intent.Profile) { p.NotificationBudgetPerDay = 1 })
-		e.atNight()
-		expect(t, e.send(cand("a", notice, ownerRequested)), proactive.DispNotify, ReasonOwnerAlertQuiet)
-		expect(t, e.decide(cand("b", notice, ownerRequested)), proactive.DispDigest, ReasonBudget)
-	})
 	t.Run("info is still digest material", func(t *testing.T) {
 		e := newEnv(t)
 		e.atNight()
@@ -113,10 +105,10 @@ func TestOwnerAlert_EveryOtherRuleStillApplies(t *testing.T) {
 	})
 }
 
-// Only rules 5 (inhibition) and 6 (quiet hours) look at the mark: for every other set of
-// facts a marked candidate gets the same disposition as an unmarked one. The one reason
-// that differs is the ordinary delivery reason, which says it came at night.
-func TestOwnerAlert_OnlyQuietHoursLooksAtTheMark(t *testing.T) {
+// Only rules 5 (inhibition), 6 (quiet hours) and 8 (the budget) look at the mark: for every
+// other set of facts a marked candidate gets the same disposition as an unmarked one. The one
+// reason that differs is the ordinary delivery reason, which says it came at night.
+func TestOwnerAlert_OnlyThreeRulesLookAtTheMark(t *testing.T) {
 	for _, f := range []facts{
 		{Mode: modeLive, InActiveHours: false, Budget: 3},
 		{Mode: modeLive, InActiveHours: true, Budget: 3},
@@ -133,8 +125,11 @@ func TestOwnerAlert_OnlyQuietHoursLooksAtTheMark(t *testing.T) {
 			plain := proactive.Candidate{Severity: sev, DedupKey: "k"}
 			marked := plain
 			marked.OwnerRequested = true
-			pd, pr := evaluate(plain, f)
 			md, mr := evaluate(marked, f)
+			// The budget is not a fact about it.
+			f := f
+			f.SendsToday, f.Budget = 0, 1
+			pd, pr := evaluate(plain, f)
 			switch {
 			case strings.HasPrefix(pr, ReasonInhibitedPrefix):
 				// rule 5: the mark exempts it, and what follows is judged without the inhibitor.

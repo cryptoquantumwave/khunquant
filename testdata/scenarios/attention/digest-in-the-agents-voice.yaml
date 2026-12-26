@@ -1,0 +1,73 @@
+# The daily digest in the agent's words, over the wire. OKX and Webull fail in the afternoon and come
+# back at 17:00; OKX fails again at 06:00 and nothing says so but the digest. The first words of the
+# model leave that out and are refused; the second try names OKX and goes out before the facts, with
+# no title, heading or bullet.
+version: 1
+scenario: digest-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T15:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx, webull]
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+  webull: { balances: { USD: 1000 } }
+llm_script:
+  - id: leaves-okx-out
+    match: { turn: proactive, prompt_contains: ["the daily digest"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "Webull is back, so all is well." } }
+    times: 1
+  - id: the-digest
+    match: { turn: proactive, prompt_contains: ["the daily digest"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "I still can't read OKX this morning, but Webull is back." } }
+  - id: the-notice-of-the-afternoon
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "I lost two of your accounts just now." } }
+timeline:
+  - run_until: "+12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - fault.add:
+      match: { venue: webull }
+      effect: { status: 401, body: { error_code: "UNAUTHORIZED", message: "token expired" } }
+  - run_until: "+2h"
+  - fault.clear: {}
+  - run_until: "+15h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-agents-words-then-the-facts
+    message: { to: owner, contains: ["I still can't read OKX this morning, but Webull is back.", "──────────", "Can't read: main (OKX) since 06:", "Can read again: main (Webull) since 20 Oct 17:"], count: 1 }
+    within: { from: "+16h59m", to: "+17h15m" }
+  - id: not-the-pattern-of-code
+    message: { to: owner, contains: ["Daily digest"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: not-the-refused-words
+    message: { to: owner, contains: ["all is well"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: two-messages-in-all
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: two-calls-for-the-digest
+    llm: {}
+    count: 2
+    within: { from: "+16h59m", to: "+17h15m" }

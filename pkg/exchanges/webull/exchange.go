@@ -42,6 +42,8 @@ func (e *WebullExchange) GetWalletBalances(ctx context.Context, walletType strin
 			Balance:    exchanges.Balance{Asset: b.Asset, Free: b.Free, Locked: b.Locked},
 			WalletType: b.WalletType,
 			Extra:      b.Extra,
+
+			LastPriceValue: b.LastPriceValue,
 		}
 	}
 	return out, nil
@@ -55,6 +57,10 @@ func (e *WebullExchange) FetchPrice(ctx context.Context, asset, quote string) (f
 func (e *WebullExchange) SupportedQuotes() []string {
 	return []string{"USD"}
 }
+
+// ValuationRevision implements exchanges.RevaluedExchange. Cash in another currency than
+// USD was once counted at the market value of the holdings.
+func (e *WebullExchange) ValuationRevision() string { return "cash-at-rate" }
 
 // Reconnect implements exchanges.ReauthExchange by forcing a fresh
 // token/create request. See Client.getOrRefreshToken / CreateToken for why

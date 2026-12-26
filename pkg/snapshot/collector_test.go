@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -626,5 +628,63 @@ func TestCollectFromExchanges_MarketValueFallback(t *testing.T) {
 	}
 	if result.Snapshot.TotalValue != 500 {
 		t.Errorf("expected TotalValue 500, got %v", result.Snapshot.TotalValue)
+	}
+}
+
+// A holding with no quote and no market value is valued at the broker's last price only for
+// a caller that asks for it, the row says so, and one with neither is unpriced, not worth 0.
+func TestCollectFromExchanges_LastPriceFallback(t *testing.T) {
+	const acct = "cf-last-price-fallback"
+	stock := func(asset string, qty float64, mv string, lastPriceValue float64) exchanges.WalletBalance {
+		return exchanges.WalletBalance{
+			Balance: exchanges.Balance{Asset: asset, Free: qty}, WalletType: "stock",
+			Extra: map[string]string{"market_value": mv}, LastPriceValue: lastPriceValue,
+		}
+	}
+	ex := &crossRateQuoteLister{
+		quotes:                  []string{"USD"},
+		collectorWalletExchange: collectorWalletExchange{walletTypes: []string{"all"}, prices: map[string]float64{"USD": 0, "AAPL": 50}},
+	}
+	exchanges.RegisterAccountFactory("webull", func(*config.Config, string) (exchanges.Exchange, error) { return ex, nil })
+	collect := func(opts CollectOptions) *CollectResult {
+		t.Helper()
+		opts.Account = acct
+		res, err := CollectFromExchanges(context.Background(), webullCfgForAccount(acct), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	label := "webull/" + acct
+
+	ex.allBalances = []exchanges.WalletBalance{stock("AAPL", 2, "0", 7), stock("NVII", 8, "0", 100), stock("MVAL", 1, "30", 0)}
+	res := collect(CollectOptions{LastPriceFallback: true})
+	if len(res.Errors) != 0 || res.Snapshot.TotalValue != 230 || res.AccountTotals[label] != 230 {
+		t.Fatalf("total = %v, account %v, errors %q, want 2x50 quoted + 100 + 30", res.Snapshot.TotalValue, res.AccountTotals, res.Errors)
+	}
+	if p := res.Snapshot.Positions[1]; p.Price != 12.5 || p.Value != 100 {
+		t.Errorf("NVII = %+v, want 8 x 12.5", p)
+	}
+	if got, want := res.Snapshot.BrokerPriced(), []string{label + ":MVAL", label + ":NVII"}; !slices.Equal(got, want) {
+		t.Errorf("BrokerPriced = %q, want %q: AAPL has a quote", got, want)
+	}
+
+	// The daily loss guard's sampler does not ask: no total for the account, as before.
+	res = collect(CollectOptions{Quote: "USDT"})
+	if _, sampled := res.AccountTotals[label]; sampled || res.ErrorsByAccount[label] != "could not price: NVII" {
+		t.Errorf("totals = %v, errors %v: the last price reached a caller that did not ask for it", res.AccountTotals, res.ErrorsByAccount)
+	}
+
+	for name, unknown := range map[string]exchanges.WalletBalance{
+		"zero": stock("ZZZ", 5, "0", 0), "infinite": stock("ZZZ", 5, "Inf", math.Inf(1)), "not a number": stock("ZZZ", 5, "NaN", math.NaN()),
+	} {
+		ex.allBalances = []exchanges.WalletBalance{stock("AAPL", 2, "0", 0), unknown}
+		res = collect(CollectOptions{LastPriceFallback: true})
+		if res.Snapshot.TotalValue != 100 || !slices.Equal(res.Unpriced(), []string{label + ":ZZZ"}) || !res.OnlyUnpricedErrors() {
+			t.Errorf("%s: total %v, unpriced %q, want 100 with ZZZ unpriced", name, res.Snapshot.TotalValue, res.Unpriced())
+		}
+		if unread, _ := res.UnreadAccounts(); len(unread) != 0 {
+			t.Errorf("%s: unread accounts %q: one unpriced holding must not make the account unreadable", name, unread)
+		}
 	}
 }

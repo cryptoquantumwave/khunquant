@@ -19,7 +19,8 @@ import (
 // it, the price has to move before the alert can arm again. CooldownMinutes
 // (default 60) is the least time between two firings of a recurring alert.
 // FireIfAlready (default true) fires once on the first fresh observation when the
-// price is already on the target side, which is what the cron alerts did. Message is
+// price is already on the target side, which is what the cron alerts did; the message then
+// says that it already was, not that it crossed. Message is
 // the user's own text: outside data, cleaned and capped wherever it is used.
 type PriceCrossParams struct {
 	Provider      string   `json:"provider"`
@@ -156,16 +157,17 @@ func (t *priceCross) Evaluate(_ context.Context, v worldmodel.View, d worldmodel
 	}
 
 	cs := loadCross(st)
+	how := crossed{already: t.line.before(cs)}
 	fired := t.line.step(&cs, price, v.Now())
-	saveCross(st, cs, fired, t.p.Recurring)
+	saveCross(st, cs, fired, t.p.Recurring, v.Now())
 	if !fired {
 		return nil, nil
 	}
 	t.cfg.Stats.Fired.Add(1)
-	return []proactive.Candidate{t.candidate(price, trust, v)}, nil
+	return []proactive.Candidate{t.candidate(price, how, trust, v)}, nil
 }
 
-func (t *priceCross) candidate(price float64, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
+func (t *priceCross) candidate(price float64, how crossed, trust proactive.Trust, v worldmodel.View) proactive.Candidate {
 	thai := t.cfg.isThai()
 	thr := fmtThreshold(t.p.Threshold) // the key's form: no separators
 	shownThr := withBaht(t.p.Symbol, fmtExact(t.p.Threshold))
@@ -175,12 +177,17 @@ func (t *priceCross) candidate(price float64, trust proactive.Trust, v worldmode
 		"price": price, "threshold": t.p.Threshold, "direction": t.p.Direction,
 		"provider": t.p.Provider, "symbol": t.p.Symbol, "message": msg,
 	}
+	if how.already {
+		ev[proactive.EvidenceAlready] = true
+	}
+	above := t.p.Direction == DirAbove
 	c := crossCandidate(
 		PriceCrossKey(t.p.Provider, t.p.Symbol, t.p.Direction, thr),
 		t.p.Symbol,
-		crossTitle(thai, t.p.Symbol, t.p.Direction == DirAbove, t.p.Provider, shownThr, now),
+		crossTitle(thai, t.p.Symbol, above, t.p.Provider, shownThr, now, how),
 		"", msg, thai,
 		ev, trust, t.p.CooldownMin, v.Now())
+	c.Facts = factsLine(t.p.Symbol, now, lineText(thai, above, shownThr, how), providerName(t.p.Provider))
 	c.OwnerRequested = t.owner
 	c = t.intent.shape(KindPriceCross, t.p.Symbol, thai, c)
 	return c

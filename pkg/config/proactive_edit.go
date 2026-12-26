@@ -84,15 +84,18 @@ func ValidateNewsEdit(n NewsConfig) error {
 	)
 }
 
-// WebSearchAvailable reports whether the config gives the agent a working
-// web_search and web_fetch: both tools enabled and one search provider usable.
-// News reads the web through them and does not start without them. It mirrors the
+// WebSearchAvailable reports whether the config lets news search and read the web:
+// web_search and web_fetch enabled, and either a model that searches by itself or one
+// search provider usable. News does not start without them. It mirrors the
 // provider choice in pkg/agent/loop.go (tools.NewWebSearchTool); it looks at
 // presence only and never returns a key.
 func (c *Config) WebSearchAvailable() bool {
 	t := &c.Tools
 	if !t.IsToolEnabled("web") || !t.IsToolEnabled("web_fetch") {
 		return false
+	}
+	if c.modelSearchesTheWeb() {
+		return true
 	}
 	w := &t.Web
 	has := func(key string, keys []string) bool { return len(MergeAPIKeys(key, keys)) > 0 }
@@ -107,6 +110,26 @@ func (c *Config) WebSearchAvailable() bool {
 		return false
 	}
 	return true
+}
+
+// modelSearchesTheWeb reports whether the default model or the routing light model runs on
+// a ChatGPT login, whose provider has a web search of its own. It mirrors
+// providers.CreateProviderFromConfig, which this package cannot import
+// (TestWebSearchAvailable_FollowsTheProviderFactory holds the two together).
+func (c *Config) modelSearchesTheWeb() bool {
+	names := []string{c.Agents.Defaults.GetModelName()}
+	if r := c.Agents.Defaults.Routing; r != nil && r.Enabled {
+		names = append(names, r.LightModel)
+	}
+	for _, name := range names {
+		for _, m := range c.findMatches(strings.TrimSpace(name)) {
+			protocol, _, found := strings.Cut(strings.TrimSpace(m.Model), "/")
+			if (!found || protocol == "openai") && (m.AuthMethod == "oauth" || m.AuthMethod == "token") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DefaultProactiveConfig is the shipped default of the proactive section: what a

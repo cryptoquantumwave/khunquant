@@ -130,7 +130,8 @@ type Service struct {
 	// ownerKey is the owner's session key when proactive output can be
 	// delivered, "" otherwise. cfg is not changed after construction, so it
 	// is computed once.
-	ownerKey string
+	ownerKey       string
+	defaultAgentID string
 
 	queue    chan writeBack
 	pending  atomic.Int32 // write-backs queued, taken or being applied and not yet finished (for Idle)
@@ -194,9 +195,11 @@ func New(
 		store:    st,
 		clock:    clock,
 		queue:    make(chan writeBack, writeBackQueueSize),
+
+		defaultAgentID: defaultAgentID,
 	}
 	if route, ok := svc.OwnerRoute(); ok {
-		svc.ownerKey = ownerSessionKey(cfg, route, defaultAgentID)
+		svc.ownerKey = OwnerSessionKey(cfg, route, defaultAgentID)
 	}
 	svc.runCtx, svc.runStop = context.WithCancel(context.Background())
 	svc.workerWG.Add(1)
@@ -233,12 +236,12 @@ func (s *Service) OwnerSessionKey() string {
 	return s.ownerKey
 }
 
-// ownerSessionKey derives the session key an inbound direct message from the
+// OwnerSessionKey derives the session key an inbound direct message from the
 // owner gets. It runs the real route resolver with the same inputs the agent
 // loop gives it for a direct message (channel, a direct peer whose ID is the
 // sender's platform ID, no account), so bindings, the DM scope and identity
 // links all apply exactly as they do to the owner's own messages.
-func ownerSessionKey(cfg *config.Config, route proactive.OwnerRoute, defaultAgentID string) string {
+func OwnerSessionKey(cfg *config.Config, route proactive.OwnerRoute, defaultAgentID string) string {
 	resolved := routing.NewRouteResolver(cfg).ResolveRoute(routing.RouteInput{
 		Channel: route.Channel,
 		Peer:    &routing.RoutePeer{Kind: "direct", ID: route.PeerID},
@@ -374,6 +377,45 @@ func (s *Service) Deliver(ctx context.Context, n Notification) (Result, error) {
 	return res, nil
 }
 
+// RecordSent writes text that code has already sent to a chat, by a path other than
+// Deliver, into the session of that chat, in the form and through the queue a delivered
+// notification takes. It sends nothing. It reports whether the write was queued.
+//
+// Only a chat of the owner's is written to: the configured direct chat, and a chat of the
+// web launcher while that counts as the owner. A channel and a chat id do not say whose
+// chat any other one is, or whether it is a group, so there nothing is written.
+func (s *Service) RecordSent(channel, chatID, text string) bool {
+	if s == nil || s.appender == nil {
+		return false
+	}
+	key := s.chatSessionKey(channel, chatID)
+	if key == "" {
+		return false
+	}
+	text = cleanBody(text)
+	if text == "" {
+		return false
+	}
+	id := proactive.NewID()
+	return s.enqueueWriteBack(writeBack{
+		interventionID: id, sessionKey: key, content: sessionCopy(proactive.SeverityNotice, id, "", text),
+	})
+}
+
+// chatSessionKey is the session of one of the owner's chats, "" for any other chat.
+func (s *Service) chatSessionKey(channel, chatID string) string {
+	if !s.cfg.IsOwnerChat(channel, chatID) {
+		return ""
+	}
+	route, _ := s.OwnerRoute()
+	channel, chatID = strings.ToLower(strings.TrimSpace(channel)), strings.TrimSpace(chatID)
+	if channel == route.Channel && chatID == route.ChatID {
+		return s.ownerKey
+	}
+	// The web chat's peer is the chat itself.
+	return OwnerSessionKey(s.cfg, proactive.OwnerRoute{Channel: channel, PeerID: chatID}, s.defaultAgentID)
+}
+
 // LookupByPlatformMessageID maps the platform message ID a reply points at back
 // to the intervention that sent it.
 func (s *Service) LookupByPlatformMessageID(
@@ -431,21 +473,24 @@ func (s *Service) warnNoRoute() bool {
 	return due
 }
 
-// enqueueWriteBack queues a session write without ever blocking the caller.
-func (s *Service) enqueueWriteBack(w writeBack) {
+// enqueueWriteBack queues a session write without ever blocking the caller, and
+// reports whether it did.
+func (s *Service) enqueueWriteBack(w writeBack) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return
+		return false
 	}
 	s.pending.Add(1) // before the send: a write the worker has taken is still counted
 	select {
 	case s.queue <- w:
+		return true
 	default:
 		s.pending.Add(-1)
 		n := s.droppedWrite.Add(1)
 		logger.WarnCF("notify", "Session write-back queue full; message delivered but not added to the session",
 			map[string]any{"dropped_total": n})
+		return false
 	}
 }
 

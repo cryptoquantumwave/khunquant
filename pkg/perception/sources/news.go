@@ -45,7 +45,26 @@ const (
 	newsDefaultAssets       = 8
 	newsMinInterval         = 10 * time.Minute
 	newsStoreTimeout        = 10 * time.Second
+	// newsFirstRunCheck is how often the source looks whether it can make its first run
+	// with the holdings known.
+	newsFirstRunCheck = time.Minute
+	// newsFailedRuns and newsEmptyRuns are how many runs in a row without one link are
+	// reported as "not working", when the searches failed and when they came back empty.
+	// A refusal is reported at once: it does not pass by itself.
+	newsFailedRuns = 2
+	newsEmptyRuns  = 3
+	// NewsModelSearchesPerRun is how many assets of a run the owner's model searches for.
+	// A search is a model call that wakes the budget like an article does: with it, and the
+	// default three articles, a run takes four of the six wakes an hour has, which is what
+	// is left when notices keep their share. It takes the assets in turn. The searches of a
+	// day are bounded by MaxParsesPerDay, counted apart from the articles.
+	NewsModelSearchesPerRun = 1
+	newsModelDaySuffix      = " search" // after the day, in the day counter of NewsSeen
 )
+
+// ErrNewsSearchRefused is the error of a NewsSearcher whose provider refused the search
+// because it was automated.
+var ErrNewsSearchRefused = errors.New("news: " + perception.NewsSearchRefused)
 
 // NewsAsset is an asset the source looks for news about: a symbol (upper-case letters
 // and digits), its share of the portfolio (0 when unknown), whether it is held and
@@ -59,9 +78,20 @@ type NewsAsset struct {
 }
 
 // NewsSearcher returns the URLs of the top results of a web search, best first. It
-// returns links and nothing else: a title or snippet is somebody else's text.
+// returns links and nothing else: a title or snippet is somebody else's text. An error that
+// wraps ErrNewsSearchRefused means that the provider does not take automated searches.
 type NewsSearcher interface {
 	Search(ctx context.Context, query string, count int) ([]string, error)
+}
+
+// NewsModelSearcher searches with the owner's own model, when that one can search the web by
+// itself. It is given the asset's symbol and nothing else, and returns the addresses the
+// model's API says were cited, never one from the model's words. An error that wraps
+// proactive.ErrTurnSkipped means the cognition budget is spent.
+type NewsModelSearcher interface {
+	// Available says whether the model in use can search now; it is asked on every run.
+	Available() bool
+	SearchNews(ctx context.Context, symbol string) ([]string, error)
 }
 
 // NewsFetcher returns the readable text of an http(s) page, at most maxChars of it. It
@@ -87,15 +117,20 @@ type NewsSeen interface {
 	AddParse(ctx context.Context, day string) error
 }
 
-// NewsOptions configure the source. Search, Fetch, Complete, Seen and Assets are
-// required: a source without one is idle.
+// NewsOptions configure the source. Fetch, Complete, Seen, Assets and one of Model and
+// Search are required: a source without them is idle.
 type NewsOptions struct {
+	// Model is asked first, Search for what Model does not cover or does not find.
+	Model    NewsModelSearcher
 	Search   NewsSearcher
 	Fetch    NewsFetcher
 	Complete NewsCompleter
 	Seen     NewsSeen
 	// Assets says what to look for, on every run.
 	Assets func(ctx context.Context) []NewsAsset
+	// HoldingsKnown says whether Assets can name the holdings yet: at start-up they are
+	// unknown until the first portfolio snapshot. Nil is always.
+	HoldingsKnown func() bool
 	// Active says whether the owner is in their active hours; a run happens only then.
 	// Nil is always.
 	Active func(now time.Time) bool
@@ -150,8 +185,12 @@ type News struct {
 	mu     sync.Mutex // recent
 	recent map[newsGroup][]newsReport
 
-	runMu    sync.Mutex // one run at a time
-	inflight perception.InFlight
+	runMu     sync.Mutex // one run at a time; guards the four below
+	linkless  int        // runs in a row that asked and got no link
+	warned    map[string]bool
+	turn      uint64            // counts the model's searches
+	modelTurn map[string]uint64 // asset -> turn of its last search by the model
+	inflight  perception.InFlight
 
 	runs, searched, searchFailed, seen, fetched, fetchFailed, parsed, discarded atomic.Uint64
 	irrelevant, emitted, budgetSkipped, dayLimited, runLimited, rejectedURL     atomic.Uint64
@@ -183,7 +222,7 @@ func NewNews(o NewsOptions) *News {
 	if o.Nonce == nil {
 		o.Nonce = newsNonce
 	}
-	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}}
+	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}, warned: map[string]bool{}, modelTurn: map[string]uint64{}}
 	n.health.expected = o.Interval
 	return n
 }
@@ -214,26 +253,45 @@ func (n *News) Stats() NewsStats {
 
 func (n *News) ready() bool {
 	o := n.o
-	return o.Search != nil && o.Fetch != nil && o.Complete != nil && o.Seen != nil && o.Assets != nil
+	return (o.Search != nil || o.Model != nil) && o.Fetch != nil && o.Complete != nil && o.Seen != nil && o.Assets != nil
 }
 
-// Start runs once an Interval, in the owner's active hours, until ctx is done.
+// Start runs once an Interval, in the owner's active hours, until ctx is done. A run made
+// before the holdings are known, or not made because the owner was not active yet, is made
+// up for as soon as both are so: the first useful run does not wait a whole Interval.
 func (n *News) Start(ctx context.Context, out perception.Emitter) error {
 	if !n.ready() {
-		logger.InfoCF("perception", "News source idle: it needs a web search provider, the fetch tool and a cognition budget", nil)
+		logger.InfoCF("perception", "News source idle: it needs a way to search the web, the fetch tool and a cognition budget", nil)
 		return nil
 	}
+	served := false // a run was made with the holdings known
 	for {
-		if n.o.Active == nil || n.o.Active(n.clock.Now()) {
+		known := n.holdingsKnown()
+		if n.active() {
 			n.Run(ctx, out)
+			served = served || known
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-n.clock.After(n.o.Interval):
+		next := n.clock.After(n.o.Interval)
+		for waiting := true; waiting; {
+			var first <-chan time.Time
+			if !served {
+				first = n.clock.After(newsFirstRunCheck)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-next:
+				waiting = false
+			case <-first:
+				waiting = !n.holdingsKnown() || !n.active()
+			}
 		}
 	}
 }
+
+func (n *News) active() bool { return n.o.Active == nil || n.o.Active(n.clock.Now()) }
+
+func (n *News) holdingsKnown() bool { return n.o.HoldingsKnown == nil || n.o.HoldingsKnown() }
 
 var newsSymbolRe = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)
 
@@ -302,8 +360,13 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 	}
 	b.dayLeft = n.o.MaxParsesPerDay - used
 
-	attempted, worked := 0, 0
-	for _, a := range n.pickAssets(n.o.Assets(ctx)) {
+	assets := n.pickAssets(n.o.Assets(ctx))
+	sum := newsSearches{assets: len(assets), model: n.o.Model != nil && n.o.Model.Available()}
+	byModel := 0
+	if sum.model {
+		byModel = n.modelAssets(ctx, assets, b.day)
+	}
+	for i, a := range assets {
 		if ctx.Err() != nil {
 			n.runLimited.Add(1)
 			break
@@ -315,34 +378,177 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 		if b.parses <= 0 || b.stopped {
 			break
 		}
-		attempted++
-		if n.doAsset(ctx, out, a, &b) {
-			worked++
-		}
+		n.doAsset(ctx, out, a, i < byModel, &b, &sum)
 	}
-	if attempted > 0 && worked == 0 {
-		n.fail(now, "news: searches failed")
-		return
+	if parent.Err() != nil {
+		return // stopped in the middle: the searches were cut off, they did not fail
 	}
-	n.health.ok()
+	n.judge(out, sum)
 }
 
-// doAsset searches for one asset and reads its unseen top results. It reports whether
-// the search itself worked.
-func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, b *runBudget) bool {
+// modelAssets puts the assets the owner's model searches for in this run first and returns
+// how many they are: those it was asked about longest ago, as far as the day allows. An
+// unreadable counter allows none.
+func (n *News) modelAssets(ctx context.Context, assets []NewsAsset, day string) int {
+	used, err := n.parsesToday(ctx, day+newsModelDaySuffix)
+	if err != nil {
+		n.storeFailed.Add(1)
+		return 0
+	}
+	last := map[string]uint64{}
+	for _, a := range assets {
+		last[a.Symbol] = n.modelTurn[a.Symbol]
+	}
+	n.modelTurn = last // forgets what is no longer held or watched
+	k := max(min(NewsModelSearchesPerRun, len(assets), n.o.MaxParsesPerDay-used), 0)
+	for i := range k {
+		at := i
+		for j := i + 1; j < len(assets); j++ {
+			if last[assets[j].Symbol] < last[assets[at].Symbol] {
+				at = j
+			}
+		}
+		a := assets[at]
+		copy(assets[i+1:at+1], assets[i:at])
+		assets[i] = a
+	}
+	return k
+}
+
+// newsSearches is what the searches of one run came to: those of our engine, and those of
+// the owner's model.
+type newsSearches struct {
+	asked, answered, refused  int
+	model                     bool // the model can search
+	modelAsked, modelAnswered int  // without the searches the budget refused
+	assets                    int
+	links                     int // of both
+}
+
+// judge says from the searches of a run whether the source works, in Health and as a
+// perception.source.health event, and logs an outage once per reason. A run that asked
+// nothing proves nothing, and neither does one without a link in which the model, a way that
+// may well work, was not asked.
+func (n *News) judge(out perception.Emitter, s newsSearches) {
+	now := n.clock.Now()
+	switch {
+	case s.asked+s.modelAsked == 0:
+		return
+	case s.links > 0:
+		if len(n.warned) > 0 {
+			logger.InfoCF("perception", "News searches work again", nil)
+			clear(n.warned)
+		}
+		n.linkless = 0
+		n.health.ok()
+		n.emitHealth(out, now, SourceHealthPayload{Source: NewsName, State: "ok"})
+		return
+	}
+	if s.model && s.modelAsked == 0 {
+		return
+	}
+	n.linkless++
+	reason, report := perception.NewsSearchEmpty, n.linkless >= newsEmptyRuns
+	switch {
+	case s.refused > 0 && !s.model:
+		reason, report = perception.NewsSearchRefused, true
+	case s.modelAsked > 0 && s.answered == 0 && s.modelAnswered == 0:
+		reason, report = perception.NewsModelSearchFailed, n.linkless >= newsFailedRuns
+	case s.modelAsked > 0 && s.answered == 0:
+		// It is asked for one asset a run: one without news is no outage, all of them are.
+		reason, report = perception.NewsModelSearchEmpty, n.linkless >= max(newsEmptyRuns, s.assets)
+		if !report {
+			return
+		}
+	case s.answered > 0:
+		if !report {
+			return // a quiet day so far
+		}
+	default:
+		reason, report = perception.NewsSearchFailed, n.linkless >= newsFailedRuns
+	}
+	n.fail(now, reason)
+	if !n.warned[reason] {
+		n.warned[reason] = true
+		logger.WarnCF("perception", "News source finds nothing to read; logged once until it works again",
+			map[string]any{"reason": reason, "searches": s.asked + s.modelAsked})
+	}
+	if report {
+		n.emitHealth(out, now, SourceHealthPayload{Source: NewsName, State: "degraded", Reason: reason})
+	}
+}
+
+func (n *News) emitHealth(out perception.Emitter, now time.Time, p SourceHealthPayload) {
+	sev := events.SeverityInfo
+	if p.State != "ok" {
+		sev = events.SeverityWarn
+	}
+	out.Emit(events.Event{
+		Kind:     events.KindPerceptionSourceHealth,
+		Time:     now,
+		Source:   events.Source{Component: "perception", Name: NewsName},
+		Severity: sev,
+		Payload:  p,
+		Attrs:    map[string]any{"subject": "health:" + NewsName},
+		Trust:    events.TrustPtr(proactive.TrustSystem),
+	})
+}
+
+// find returns the links for one asset and adds what came of the searches to sum: the
+// model's when it is this asset's turn, else, and when that brought none, our engine's. An
+// engine that refused is not asked again in the run.
+func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, day string, sum *newsSearches) []string {
+	if byModel {
+		urls, err := n.o.Model.SearchNews(ctx, a.Symbol)
+		if errors.Is(err, proactive.ErrTurnSkipped) {
+			n.budgetSkipped.Add(1) // no call was made: it neither failed nor counts, and the asset keeps its turn
+		} else {
+			n.turn++
+			n.modelTurn[a.Symbol] = n.turn
+			sum.modelAsked++
+			if serr := n.store(ctx, func(c context.Context) error { return n.o.Seen.AddParse(c, day+newsModelDaySuffix) }); serr != nil {
+				n.storeFailed.Add(1)
+			}
+			if err != nil {
+				n.searchFailed.Add(1)
+			} else {
+				n.searched.Add(1)
+				sum.modelAnswered++
+			}
+		}
+		if err == nil && len(urls) > 0 {
+			sum.links += len(urls)
+			return urls
+		}
+	}
+	if n.o.Search == nil || sum.refused > 0 || ctx.Err() != nil {
+		return nil
+	}
+	sum.asked++
 	urls, err := n.o.Search.Search(ctx, a.Symbol+" news", NewsSearchCount)
 	if err != nil {
 		n.searchFailed.Add(1)
-		return false
+		if errors.Is(err, ErrNewsSearchRefused) {
+			sum.refused++
+		}
+		return nil
 	}
 	n.searched.Add(1)
+	sum.answered++
+	sum.links += len(urls)
+	return urls
+}
+
+// doAsset searches for one asset and reads its unseen top results.
+func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, byModel bool, b *runBudget, sum *newsSearches) {
+	urls := n.find(ctx, a, byModel, b.day, sum)
 	if len(urls) > NewsSearchCount {
 		urls = urls[:NewsSearchCount]
 	}
 	fetched := 0
 	for _, raw := range urls {
 		if ctx.Err() != nil || fetched >= NewsFetchPerAsset || b.parses <= 0 || b.dayLeft <= 0 || b.fetches <= 0 {
-			return true
+			return
 		}
 		clean, domain, ok := cleanNewsURL(raw)
 		if !ok {
@@ -353,7 +559,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		seen, err := n.seenURL(ctx, hash)
 		if err != nil {
 			n.storeFailed.Add(1)
-			return true
+			return
 		}
 		if seen {
 			n.seen.Add(1)
@@ -369,10 +575,9 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		n.fetched.Add(1)
 		if !n.read(ctx, out, a, clean, domain, hash, text, b) {
 			b.stopped = true
-			return true
+			return
 		}
 	}
-	return true
 }
 
 // read parses one fetched article. It reports false when the cognition budget is spent

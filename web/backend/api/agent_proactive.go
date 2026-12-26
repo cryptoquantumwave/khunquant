@@ -20,11 +20,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/heartbeat"
 	"github.com/cryptoquantumwave/khunquant/pkg/identity"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/routing"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // This file serves the launcher's "Proactive" page: who proactive messages go
@@ -161,6 +163,19 @@ func writeProactiveError(w http.ResponseWriter, err error) {
 // credentials (.security.yml and the yaml:"-" subtrees) round-trip intact. The
 // change callback receives a copy; returning an error aborts without saving.
 func (h *Handler) updateProactiveConfig(change func(c *config.ProactiveConfig) error) (*config.Config, error) {
+	return h.updateConfig(func(cfg *config.Config) error {
+		section := cfg.Proactive
+		if err := change(&section); err != nil {
+			return err
+		}
+		cfg.Proactive = section
+		return nil
+	})
+}
+
+// updateConfig is updateProactiveConfig for a change that also reaches the agentic section.
+// A caller changes nothing else.
+func (h *Handler) updateConfig(change func(cfg *config.Config) error) (*config.Config, error) {
 	h.proactive.cfgMu.Lock()
 	defer h.proactive.cfgMu.Unlock()
 
@@ -168,11 +183,9 @@ func (h *Handler) updateProactiveConfig(change func(c *config.ProactiveConfig) e
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
-	section := cfg.Proactive
-	if err := change(&section); err != nil {
+	if err := change(cfg); err != nil {
 		return nil, err
 	}
-	cfg.Proactive = section
 	if err := config.SaveConfig(h.configPath, cfg); err != nil {
 		return nil, fmt.Errorf("failed to save config: %w", err)
 	}
@@ -357,6 +370,63 @@ type proactiveConfiguredView struct {
 	Digest        bool   `json:"digest"`
 }
 
+// agenticView is who writes the messages the assistant sends of its own accord.
+type agenticView struct {
+	Mode     string               `json:"mode"` // full | low | custom, the one in effect
+	Features []agenticFeatureView `json:"features"`
+	// Heartbeat is what the background check does without the agent: nothing unless Sweep, and
+	// never what the owner wrote in HEARTBEAT.md (OwnTasks; what they wrote is not sent).
+	Heartbeat struct {
+		Sweep    bool `json:"sweep"`
+		OwnTasks bool `json:"own_tasks"`
+	} `json:"heartbeat"`
+}
+
+type agenticFeatureView struct {
+	Feature string `json:"feature"`
+	// Wired is false for a feature whose messages do not all follow the setting yet: the page
+	// does not offer it, and sends it along when it starts Custom from another mode.
+	Wired bool `json:"wired"`
+	// Custom is the choice kept for mode custom, Writer the one the mode in effect makes, and
+	// Now who writes as things are: "template" when nothing lets the agent write, for the
+	// reason in Why (cognition_off, no_owner). What a budget does shows in the metrics.
+	Custom string `json:"custom"`
+	Writer string `json:"writer"`
+	Now    string `json:"now"`
+	Why    string `json:"why,omitempty"`
+}
+
+func buildAgenticView(cfg *config.Config) agenticView {
+	why := wording.Reason("")
+	switch eff := cfg.Proactive.Effective(); {
+	case !eff.CanDeliver():
+		why = wording.ReasonNoOwner
+	case !eff.Cognition:
+		why = wording.ReasonOff
+	}
+	custom := config.Config{Agentic: config.AgenticConfig{Mode: config.AgenticCustom, Custom: cfg.Agentic.Custom}}
+	out := agenticView{Mode: cfg.AgenticMode(), Features: []agenticFeatureView{}}
+	for _, k := range wording.Kinds() {
+		if k.Choice != wording.Switchable {
+			continue
+		}
+		f := agenticFeatureView{
+			Feature: string(k.Kind), Wired: k.Wired,
+			Custom: string(custom.WhoWrites(k.Kind)), Writer: string(cfg.WhoWrites(k.Kind)),
+		}
+		// The background check is a turn of its own: it needs neither an owner nor a budget.
+		if f.Now = f.Writer; why != "" && f.Writer == string(wording.ByAgent) && k.Kind != wording.BackgroundCheck {
+			f.Now, f.Why = string(wording.ByTemplate), string(why)
+		}
+		out.Features = append(out.Features, f)
+	}
+	out.Heartbeat.Sweep = cfg.Proactive.Effective().HeartbeatMode == config.HeartbeatModeSweep
+	if data, err := os.ReadFile(filepath.Join(cfg.WorkspacePath(), "HEARTBEAT.md")); err == nil {
+		out.Heartbeat.OwnTasks = heartbeat.HasOwnTasks(string(data))
+	}
+	return out
+}
+
 type proactiveStatusResponse struct {
 	Enabled         bool                    `json:"enabled"`
 	OwnerConfigured bool                    `json:"owner_configured"`
@@ -364,7 +434,10 @@ type proactiveStatusResponse struct {
 	Effective       proactiveEffectiveView  `json:"effective"`
 	Configured      proactiveConfiguredView `json:"configured"`
 	Downgrades      []string                `json:"downgrades"`
-	ValidationError string                  `json:"validation_error"`
+	Agentic         agenticView             `json:"agentic"`
+	// VoiceTokensPerNotice is about what one notice in the agent's voice costs.
+	VoiceTokensPerNotice int    `json:"voice_tokens_per_notice"`
+	ValidationError      string `json:"validation_error"`
 	// Subsystems are the perception, triggers, approvals, cognition and news
 	// settings (agent_proactive_subsystems.go).
 	Subsystems proactiveSubsystemsView `json:"subsystems"`
@@ -383,7 +456,8 @@ func modeOr(raw, def string) string {
 
 // buildProactiveStatus assembles the status view field by field. It must never
 // marshal config.EffectiveModes: that carries the full owner route.
-func buildProactiveStatus(p config.ProactiveConfig) proactiveStatusResponse {
+func buildProactiveStatus(cfg *config.Config) proactiveStatusResponse {
+	p := cfg.Proactive
 	eff := p.Effective()
 	resp := proactiveStatusResponse{
 		Enabled:         p.Enabled,
@@ -402,13 +476,16 @@ func buildProactiveStatus(p config.ProactiveConfig) proactiveStatusResponse {
 			CanDeliver:     eff.CanDeliver(),
 		},
 		Configured: proactiveConfiguredView{
-			HeartbeatMode: modeOr(p.Heartbeat.Mode, config.HeartbeatModeLegacy),
-			AttentionMode: modeOr(p.Attention.Mode, config.ProactiveModeShadow),
-			DailyBudget:   p.Attention.DailyBudget,
-			Digest:        p.Attention.Digest,
+			HeartbeatMode:  modeOr(p.Heartbeat.Mode, config.HeartbeatModeLegacy),
+			AttentionMode:  modeOr(p.Attention.Mode, config.ProactiveModeShadow),
+			DailyBudget:    p.Attention.DailyBudget,
+			Digest:         p.Attention.Digest,
 		},
 		Downgrades: append([]string{}, eff.Downgrades...),
+		Agentic:    buildAgenticView(cfg),
 		Subsystems: buildSubsystemsView(p),
+
+		VoiceTokensPerNotice: config.VoiceTokensPerNotice,
 	}
 	if err := config.ValidateProactive(p); err != nil {
 		resp.ValidationError = err.Error()
@@ -485,6 +562,10 @@ type proactiveModesRequest struct {
 	AttentionMode *string `json:"attention_mode"`
 	DailyBudget   *int    `json:"daily_budget"`
 	Digest        *bool   `json:"digest"`
+	// AgenticMode is agentic.mode; AgenticCustom names who writes some of the features of
+	// agentic.custom, the others are left as they are.
+	AgenticMode   *string           `json:"agentic_mode"`
+	AgenticCustom map[string]string `json:"agentic_custom"`
 }
 
 func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request) {
@@ -497,22 +578,32 @@ func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if req.Enabled == nil && req.HeartbeatMode == nil && req.AttentionMode == nil &&
-		req.DailyBudget == nil && req.Digest == nil {
+		req.DailyBudget == nil && req.Digest == nil && req.AgenticMode == nil && len(req.AgenticCustom) == 0 {
 		writeJSONError(w, http.StatusBadRequest,
-			"nothing to change: send at least one of enabled, heartbeat_mode, attention_mode, daily_budget, digest")
+			"nothing to change: send at least one of enabled, heartbeat_mode, attention_mode, daily_budget, digest, agentic_mode, agentic_custom")
 		return
 	}
 	for _, f := range []struct {
 		name string
 		v    *string
-	}{{"heartbeat_mode", req.HeartbeatMode}, {"attention_mode", req.AttentionMode}} {
+	}{{"heartbeat_mode", req.HeartbeatMode}, {"attention_mode", req.AttentionMode}, {"agentic_mode", req.AgenticMode}} {
 		if f.v != nil && strings.TrimSpace(*f.v) == "" {
 			writeJSONError(w, http.StatusBadRequest, f.name+" must not be empty")
 			return
 		}
 	}
 
-	cfg, err := h.updateProactiveConfig(func(c *config.ProactiveConfig) error {
+	// Judged on its own: an entry this version does not know, kept in the file from another
+	// one, must not stand in the way of a save.
+	asked := &config.Config{}
+	asked.SetAgentic(req.AgenticMode, req.AgenticCustom)
+	if err := asked.ValidateAgentic(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "settings not saved: "+err.Error())
+		return
+	}
+
+	cfg, err := h.updateConfig(func(cfg *config.Config) error {
+		c := &cfg.Proactive
 		merged := *c
 		if req.Enabled != nil {
 			merged.Enabled = *req.Enabled
@@ -533,6 +624,7 @@ func (h *Handler) handleProactiveModesPut(w http.ResponseWriter, r *http.Request
 			return inputErrorf("settings not saved: %v", err)
 		}
 		*c = merged
+		cfg.SetAgentic(req.AgenticMode, req.AgenticCustom)
 		return nil
 	})
 	if err != nil {

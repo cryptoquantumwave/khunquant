@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
@@ -15,6 +16,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/providers"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex/sqlitextest"
+	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 )
 
 const (
@@ -274,5 +276,61 @@ func TestProfileContributor_AbsentUntilStored(t *testing.T) {
 	}
 	if _, err := store.Profile(ctx); err != nil {
 		t.Fatalf("closing the collector closed the store: %v", err)
+	}
+}
+
+// list_recent_notices exists while proactive is on, over the same database attention
+// writes, in the owner's zone. With proactive off no prompt pays for it.
+func TestNoticeTool_OnlyWhileProactiveIsOn(t *testing.T) {
+	needBangkok(t)
+	build := func(set func(*config.Config)) (tools.Tool, string) {
+		workspace := t.TempDir()
+		cfg := profileTestConfig(workspace, true)
+		set(cfg)
+		al := NewAgentLoop(cfg, bus.NewMessageBus(), &charScriptedProvider{})
+		t.Cleanup(al.Close)
+		tool, _ := al.GetRegistry().GetDefaultAgent().Tools.Get(tools.NameListRecentNotices)
+		return tool, workspace
+	}
+	t.Cleanup(func() { _ = sqlitex.CloseShared() })
+	if tool, _ := build(func(*config.Config) {}); tool != nil {
+		t.Error("registered with proactive off")
+	}
+	if tool, _ := build(func(c *config.Config) {
+		c.Proactive.Enabled, c.Tools.ListRecentNotices.Enabled = true, false
+	}); tool != nil {
+		t.Error("registered although disabled")
+	}
+	tool, workspace := build(func(c *config.Config) { c.Proactive.Enabled = true })
+	if tool == nil {
+		t.Fatal("not registered with proactive on")
+	}
+	ctx := tools.WithToolContext(tools.WithToolSender(tools.WithToolOrigin(context.Background(), tools.OriginRemote), profileOwner), "telegram", profileOwnerChat)
+	if res := tool.Execute(ctx, nil); res.IsError || !strings.Contains(res.ForLLM, "No notice") {
+		t.Fatalf("before attention has a table: %+v", res)
+	}
+	db, err := sqlitex.Shared(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gov, err := attention.New(db, profileStoreFor(t, workspace), config.AttentionConfig{DedupWindowHours: 24}, config.ProactiveModeLive, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gov.Mute(context.Background(), "price_cross:", time.Now().Add(time.Hour), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gov.Decide(context.Background(), proactive.Candidate{TriggerID: "price_cross:SECRET-ID", DedupKey: "price_cross:SECRET-KEY",
+		Severity: proactive.SeverityNotice, Title: "BTC crossed 100", Quote: "SECRET-QUOTE", Subject: "BTC/USDT"}); err != nil {
+		t.Fatal(err)
+	}
+	res := tool.Execute(ctx, map[string]any{"asset": "BTC"})
+	for _, want := range []string{"BTC crossed 100", "price alert", "muted, not sent", "the owner had muted it", "Asia/Bangkok"} {
+		if !strings.Contains(res.ForLLM, want) {
+			t.Errorf("no %q in %q", want, res.ForLLM)
+		}
+	}
+	if strings.Contains(res.ForLLM, "SECRET") {
+		t.Errorf("a key, id or quote leaks: %q", res.ForLLM)
 	}
 }

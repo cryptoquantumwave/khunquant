@@ -229,8 +229,8 @@ func TestSpeak_DataStaleGolden(t *testing.T) {
 		{"unreadable with its last error and last success", PortfolioConfig{}, true, false, src, failing,
 			"Market data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
 			"The last error it reported was: HTTP 429 api_key=*** rate limited\nIt last worked at 11:48.\n" + stepEN + "\n" + impactEN},
-		{"unreadable, a source with no known next step", PortfolioConfig{}, true, false, StaleSource{Name: "news", ExpectedEvery: 15 * time.Minute}, &pfView{now: noon},
-			"The news data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
+		{"unreadable, a source with no known next step", PortfolioConfig{}, true, false, StaleSource{Name: "weather", ExpectedEvery: 15 * time.Minute}, &pfView{now: noon},
+			"The weather data can't be read: it keeps reporting an error, and nothing has come through for 12 min.",
 			"It hasn't been read successfully since I started.\n" + impactEN},
 		{"back", PortfolioConfig{}, false, true, src, &pfView{now: noon}, "Market data is back.", ""},
 		{"quiet, thai", thaiCfg(), false, false, src, &pfView{now: noon},
@@ -239,7 +239,7 @@ func TestSpeak_DataStaleGolden(t *testing.T) {
 		{"unreadable, thai, with error", thaiCfg(), true, false, src, failing,
 			"ข้อมูลตลาด อ่านไม่ได้ครับ รายงานข้อผิดพลาดต่อเนื่อง และไม่มีข้อมูลเข้ามา 12 นาทีแล้ว",
 			"ข้อผิดพลาดล่าสุดที่รายงานคือ: HTTP 429 api_key=*** rate limited\nทำงานได้ล่าสุดเมื่อ 11:48 ครับ\n" + stepTH + "\n" + impactTH},
-		{"back, thai, a source of another name", thaiCfg(), false, true, StaleSource{Name: "news"}, &pfView{now: noon}, "ข้อมูล news กลับมาแล้วครับ", ""},
+		{"back, thai, a source of another name", thaiCfg(), false, true, StaleSource{Name: "weather"}, &pfView{now: noon}, "ข้อมูล weather กลับมาแล้วครับ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, err := PortfolioFactories(tc.cfg)[KindDataStale](Spec{ID: "s", Kind: KindDataStale, Mode: ModeLive, Origin: "test", Params: json.RawMessage(`{}`)})
@@ -334,7 +334,7 @@ func TestSpeak_PriceCrossGolden(t *testing.T) {
 		{"below, thai, baht", build("bitkub", "BTC/THB", DirBelow, 3000000, "th"), 2999000, "BTC/THB ลงต่ำกว่าระดับ ฿3,000,000 ที่คุณตั้งไว้บน Bitkub แล้วครับ ตอนนี้อยู่ที่ ฿2,999,000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := tc.tr.candidate(tc.price, proactive.TrustExchange, v)
+			c := tc.tr.candidate(tc.price, crossed{}, proactive.TrustExchange, v)
 			if c.Title != tc.want || c.Detail != "" {
 				t.Fatalf("title %q\n  want %q\ndetail %q", c.Title, tc.want, c.Detail)
 			}
@@ -361,7 +361,7 @@ func TestSpeak_IndicatorCrossGolden(t *testing.T) {
 		{"rsi above, thai", build(IndRSI, "BTC/USDT", DirAbove, 14, 70, "th"), 71.5, "RSI(14) 1h ของ BTC/USDT ขึ้นทะลุระดับ 70 ที่คุณตั้งไว้บน Binance แล้วครับ ตอนนี้อยู่ที่ 71.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := tc.tr.candidate(tc.value, proactive.TrustExchange, v)
+			c := tc.tr.candidate(tc.value, crossed{}, proactive.TrustExchange, v)
 			if c.Title != tc.want || c.Detail != "" {
 				t.Fatalf("title %q\n  want %q\ndetail %q", c.Title, tc.want, c.Detail)
 			}
@@ -473,9 +473,9 @@ func TestSpeak_NoInternalWordsOrRawFloats(t *testing.T) {
 		lang := lang
 		cc := CrossConfig{Language: func() string { return lang }}
 		pc := &priceCross{p: PriceCrossParams{Provider: "binance", Symbol: "BTC/USDT", Direction: DirAbove, Threshold: 98098.5}, cfg: cc}
-		all = append(all, pc.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon}))
+		all = append(all, pc.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon}))
 		ic := &indicatorCross{p: IndicatorCrossParams{Provider: "binance", Symbol: "BTC/USDT", Timeframe: "1h", Indicator: IndEMA, Period: 20, Direction: DirBelow, Threshold: 98098.5}, cfg: cc}
-		all = append(all, ic.candidate(98000.987654, proactive.TrustExchange, crossView{now: noon}))
+		all = append(all, ic.candidate(98000.987654, crossed{}, proactive.TrustExchange, crossView{now: noon}))
 	}
 
 	rawFloat := regexp.MustCompile(`\d{4,}\.\d{2}|\d{7,}`)
@@ -521,10 +521,10 @@ func TestSpeak_TitlesFitTheRegistryAndTheDigest(t *testing.T) {
 			add := func(s string) { titles = append(titles, s) }
 
 			pc := &priceCross{p: PriceCrossParams{Provider: names["provider"], Symbol: names["pair"], Direction: DirAbove, Threshold: 98098.12345678}, cfg: cross}
-			c := pc.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon})
+			c := pc.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon})
 			add(order.shape(KindPriceCross, names["pair"], thai, c).Title)
 			ic := &indicatorCross{p: IndicatorCrossParams{Provider: names["provider"], Symbol: names["pair"], Timeframe: "999w", Indicator: IndMACDSignal, Period: 499, Direction: DirBelow, Threshold: 98098.12345678}, cfg: cross}
-			c = ic.candidate(98500.123456, proactive.TrustExchange, crossView{now: noon})
+			c = ic.candidate(98500.123456, crossed{}, proactive.TrustExchange, crossView{now: noon})
 			add(order.shape(KindIndicatorCross, names["pair"], thai, c).Title)
 
 			lq, _ := PortfolioFactories(pcfg)[KindLiquidationDistance](Spec{ID: "l", Kind: KindLiquidationDistance, Mode: ModeLive, Origin: "test", Params: json.RawMessage(`{}`)})

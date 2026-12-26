@@ -170,7 +170,7 @@ func TestSweepHandler_ModelTierToolsAndDeadlineAreTheOwners(t *testing.T) {
 		HeartbeatMode: config.HeartbeatModeSweep, HeartbeatModel: proactive.ModelTierLight,
 		HeartbeatTools: []string{tools.NameGetTicker, tools.NameGetTickers},
 	}
-	h := sweepHandler(assemblyDeps{Shared: f.shared}, f.services, eff, run, 2*time.Hour)
+	h := sweepHandler(assemblyDeps{Cfg: f.al.GetConfig(), Shared: f.shared}, f.services, eff, run, 2*time.Hour)
 	if h == nil {
 		t.Fatal("no sweep handler")
 	}
@@ -209,7 +209,7 @@ func TestSweepHandler_ModelTierToolsAndDeadlineAreTheOwners(t *testing.T) {
 	emitMove(t, rt, 54000, 40000)
 	eff2 := config.DefaultConfig().Proactive.Effective()
 	eff2.HeartbeatMode = config.HeartbeatModeSweep
-	h2 := sweepHandler(assemblyDeps{Shared: f.shared}, f.services, eff2, run2, time.Hour)
+	h2 := sweepHandler(assemblyDeps{Cfg: f.al.GetConfig(), Shared: f.shared}, f.services, eff2, run2, time.Hour)
 	h2(context.Background(), "p", "", "")
 	if got := run2.requests(); len(got) != 1 || got[0].Model != proactive.ModelTierPrimary || len(got[0].Tools) != 0 {
 		t.Fatalf("default request: %+v", got)
@@ -237,7 +237,7 @@ func TestSweepHandler_NoTradeToolEvenWithEveryToolRequested(t *testing.T) {
 	if len(eff.HeartbeatTools) != 1 || eff.HeartbeatTools[0] != config.AllToolsName {
 		t.Fatalf("precondition: tools = %v", eff.HeartbeatTools)
 	}
-	h := sweepHandler(assemblyDeps{Shared: f.shared}, f.services, eff, f.al, 30*time.Minute)
+	h := sweepHandler(assemblyDeps{Cfg: f.al.GetConfig(), Shared: f.shared}, f.services, eff, f.al, 30*time.Minute)
 	if res := h(context.Background(), "heartbeat prompt", "", ""); res == nil || res.IsError {
 		t.Fatalf("result = %+v", res)
 	}
@@ -383,7 +383,7 @@ func TestSweepStats_OnTheStatsRoute(t *testing.T) {
 	run := &fakeRunner{res: agent.ProactiveTurnResult{Decisions: []proactive.Decision{{Kind: proactive.DecideSilent}}}}
 	eff := config.DefaultConfig().Proactive.Effective()
 	eff.HeartbeatMode = config.HeartbeatModeSweep
-	h := sweepHandler(assemblyDeps{Shared: f.shared}, f.services, eff, run, time.Hour)
+	h := sweepHandler(assemblyDeps{Cfg: f.al.GetConfig(), Shared: f.shared}, f.services, eff, run, time.Hour)
 	if h == nil {
 		t.Fatal("no sweep handler")
 	}

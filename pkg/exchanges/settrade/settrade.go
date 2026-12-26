@@ -302,8 +302,10 @@ func (c *SettradeClient) doRequest(ctx context.Context, method, host, path strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	var access string
 	if auth {
-		req.Header.Set("Authorization", "Bearer "+c.accessToken)
+		access = c.accessToken
+		req.Header.Set("Authorization", "Bearer "+access)
 	}
 
 	// Apply rate limiting before authenticated requests to avoid 429s.
@@ -313,6 +315,9 @@ func (c *SettradeClient) doRequest(ctx context.Context, method, host, path strin
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if text := c.redact(err.Error(), auth, access, body); text != err.Error() {
+			err = &redactedError{text: text, cause: err}
+		}
 		return fmt.Errorf("settrade: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
@@ -339,9 +344,11 @@ func (c *SettradeClient) doRequest(ctx context.Context, method, host, path strin
 			if apiErr.Code == "OA-LOGIN-U-591" || strings.Contains(apiErr.Message, "System Unavailable") {
 				return fmt.Errorf("settrade: SET market is closed — Settrade auth service is only available during trading hours (Mon–Fri 10:00–12:30 and 14:00–16:30 ICT)")
 			}
-			return fmt.Errorf("settrade: %s %s: %s — %s", method, path, apiErr.Code, apiErr.Message)
+			return fmt.Errorf("settrade: %s %s: %s — %s", method, path, apiErr.Code,
+				c.redact(apiErr.Message, auth, access, body))
 		}
-		return fmt.Errorf("settrade: %s %s: HTTP %d: %s", method, path, resp.StatusCode, string(respBytes))
+		return fmt.Errorf("settrade: %s %s: HTTP %d: %s", method, path, resp.StatusCode,
+			c.redact(string(respBytes), auth, access, body))
 	}
 
 	if out != nil {

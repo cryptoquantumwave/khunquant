@@ -1,7 +1,9 @@
 package heartbeat
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -166,3 +168,22 @@ var (
 	warnLog = func(msg string, fields map[string]any) { logger.WarnCF("heartbeat", msg, fields) }
 	infoLog = func(msg string, fields map[string]any) { logger.InfoCF("heartbeat", msg, fields) }
 )
+
+// firstV2Head is the instructions of the v2 template as it was first shipped, by its hash. An
+// installation keeps the file it was given, and it is still nobody's own.
+const firstV2Head = "0b858017117ee3ea"
+
+// HasOwnTasks reports whether content asks for something that no shipped HEARTBEAT.md does: a
+// task the owner added, or a text they changed. Only a model can carry that out.
+func HasOwnTasks(content string) bool {
+	if !IsV2Template(content) {
+		_, outcome := UpgradeToV2(content)
+		return outcome == TasksKept || outcome == TasksWholeFile
+	}
+	if head, tasks, ok := strings.Cut(content, userTasksMarker); ok {
+		if sum := sha256.Sum256([]byte(normalizeText(head + userTasksMarker))); hex.EncodeToString(sum[:8]) == firstV2Head {
+			return strings.TrimSpace(tasks) != "" && !sameWords(tasks, defaultTasksV2())
+		}
+	}
+	return SweepContent(content) != ""
+}

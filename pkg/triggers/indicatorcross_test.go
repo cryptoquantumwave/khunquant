@@ -170,7 +170,7 @@ func TestIndicatorCross_RSIAndEMA(t *testing.T) {
 	ce.add("r", KindIndicatorCross, ModeLive, indParams(IndRSI, 14, DirAbove, 70, ""))
 	ce.add("e", KindIndicatorCross, ModeLive, indParams(IndEMA, 10, DirBelow, 50, ""))
 	cs := ce.bar(rising)
-	if len(cs) != 1 || !strings.Contains(cs[0].Title, "RSI(14) 1h of BTC/USDT just crossed above your 70 line on OKX — it's at 100 now.") {
+	if len(cs) != 1 || !strings.Contains(cs[0].Title, "RSI(14) 1h of BTC/USDT is already above your 70 line on OKX — it's at 100 now.") {
 		t.Fatalf("got %+v", cs)
 	}
 }
@@ -347,7 +347,7 @@ func TestCleanAlertMessage(t *testing.T) {
 	// indicator and numbers with every decimal), in both languages, fits the registry's bound.
 	for _, thai := range []bool{false, true} {
 		title := "Standing order: " + crossTitle(thai, "MACD signal 999w of "+strings.Repeat("S", 64), true,
-			strings.Repeat("p", 64), "฿60,000.12345678", "฿61,000.12")
+			strings.Repeat("p", 64), "฿60,000.12345678", "฿61,000.12", crossed{already: true})
 		if len(title) > MaxTitleBytes {
 			t.Fatalf("thai=%v: a maximal title is %d bytes, the registry's limit is %d", thai, len(title), MaxTitleBytes)
 		}

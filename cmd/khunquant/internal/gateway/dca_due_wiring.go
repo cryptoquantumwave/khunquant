@@ -166,6 +166,8 @@ func dcaPerceptionPlan(p *dca.Plan) perception.DCAPlan {
 	}
 	if t := p.Trigger; t != nil {
 		g := &perception.DCAGate{Timeframe: t.Timeframe, Lookback: t.Lookback, Expression: t.Expression}
+		// The trigger watches the plan's own candles only.
+		g.Unsupported = p.ConditionSymbol() != p.Symbol
 		for _, ind := range t.Indicators {
 			di := perception.DCAIndicator{Alias: ind.Alias, Kind: ind.Kind}
 			if len(ind.Params) > 0 {

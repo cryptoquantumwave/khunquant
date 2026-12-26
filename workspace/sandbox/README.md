@@ -83,5 +83,5 @@ position opens at 50,000, not at the 98,000 above. A lab scenario sets its own p
   fixture (account-info and portfolios in one body) and one `/api/marketdata/v3` fixture (PTT for any
   symbol) answer for any account. The lab's placeholder broker (`SBXBROKER`) also gets a quote per
   symbol and candlesticks are scoped by `symbol`.
-- Binance TH's adapter asks `ticker/price` for the unified `BTC/THB` (what the venue would
-  refuse) as well as `BTCTHB`; both are fixtures.
+- Binance TH's adapter asks `ticker/price` for the unified `BTC/THB` or `USDT/THB` (what the venue
+  would refuse) as well as `BTCTHB`; both spellings are fixtures.

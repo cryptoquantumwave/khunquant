@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,9 +17,11 @@ import (
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox"
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/egress"
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/market"
+	"github.com/cryptoquantumwave/khunquant/pkg/snapshot"
 )
 
 // These tests drive the real Webull client and adapter, built the way the lab builds them
@@ -50,6 +53,7 @@ type env struct {
 	hits       int
 	dropPlace  bool // the next place is booked and its answer never arrives (written_then_timeout)
 	failDetail bool // order/detail answers 400, so the lookup by client order ID finds nothing
+	refuseQuotes bool // the account has no market-data permission
 }
 
 func fixturesDir(t *testing.T) string {
@@ -117,7 +121,12 @@ func newEnv(t *testing.T, enable bool) *env {
 			e.dropPlace = false
 		}
 		noDetail := e.failDetail && strings.HasSuffix(r.URL.Path, "/openapi/trade/order/detail")
+		noQuotes := e.refuseQuotes && strings.Contains(r.URL.Path, "/openapi/market-data/")
 		e.mu.Unlock()
+		if noQuotes {
+			http.Error(w, `{"error_code":"UNAUTHORIZED","message":"Insufficient permission, please subscribe to US_STOCK quotes."}`, http.StatusUnauthorized)
+			return
+		}
 		if noDetail {
 			http.Error(w, `{"error_code":"SYSTEM_ERROR","message":"Internal Server Error"}`, http.StatusBadRequest)
 			return
@@ -589,5 +598,100 @@ func TestWebull_LabTrafficStaysLoopbackAndSessionStaysInTheWorkspace(t *testing.
 	sandbox.SetGlobalState(false, "") // the sandbox off: the request would go to the real host...
 	if _, err := e.a.FetchOpenOrders(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "blocked by sandbox lock") {
 		t.Fatalf("with the sandbox off: %v, want the egress guard to refuse the dial", err)
+	}
+}
+
+// labConfig is a config whose one account is the lab's Webull account.
+func (e *env) labConfig() *config.Config {
+	e.t.Helper()
+	cfg := config.DefaultConfig()
+	if err := sandbox.ApplyPlaceholderAccounts(cfg, []string{"webull"}); err != nil {
+		e.t.Fatal(err)
+	}
+	cfg.Agents.Defaults.Workspace = e.workspace
+	return cfg
+}
+
+// An account with no stock-quote permission whose positions carry a last price and a zero
+// market value: the holding is valued at that price for whoever asks for it, the result says
+// where the price came from, and nothing that asks for a quote gets it.
+func TestWebull_QuoteRefusedHoldingIsValuedFromThePosition(t *testing.T) {
+	e := newEnv(t, true)
+	e.price(12.5)
+	if err := e.sim.Mutate("webull", func(st *sandbox.VenueState) error {
+		st.Balances["USD"] = sandbox.Balance{Free: 1000}
+		st.Balances["AAPL"] = sandbox.Balance{Free: 8}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.options(sandbox.VenueOptions{ZeroMarketValue: true})
+	e.refuseQuotes = true
+	ctx := context.Background()
+
+	if px, err := e.a.FetchPrice(ctx, "AAPL", "USD"); err == nil {
+		t.Errorf("FetchPrice = %v: a price from the position data must not pass as a quote", px)
+	}
+	if tk, err := e.a.FetchTicker(ctx, "AAPL/USD"); err == nil {
+		t.Errorf("FetchTicker = %+v: want the refusal", tk)
+	}
+
+	exchanges.ResetInstanceCache()
+	t.Cleanup(exchanges.ResetInstanceCache)
+	collect := func(opts snapshot.CollectOptions) *snapshot.CollectResult {
+		t.Helper()
+		res, err := snapshot.CollectFromExchanges(ctx, e.labConfig(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := collect(snapshot.CollectOptions{Quote: "USDT", LastPriceFallback: true})
+	if len(res.Errors) != 0 || res.Snapshot.TotalValue != 1100 {
+		t.Fatalf("total = %v, errors %q, want 1000 cash + 8 x 12.5", res.Snapshot.TotalValue, res.Errors)
+	}
+	if got := res.Snapshot.BrokerPriced(); len(got) != 1 || !strings.HasSuffix(got[0], ":AAPL") {
+		t.Errorf("BrokerPriced = %q, want the AAPL holding", got)
+	}
+
+	// The daily loss guard's options: the account stays unvalued, as without the price.
+	res = collect(snapshot.CollectOptions{Quote: "USDT"})
+	if len(res.AccountTotals) != 0 || !res.OnlyUnpricedErrors() {
+		t.Errorf("totals = %v, errors %q, want the account unpriced and with no total", res.AccountTotals, res.Errors)
+	}
+}
+
+func TestLastPriceValue(t *testing.T) {
+	stock := Position{Currency: "USD", Quantity: "8", Symbol: "NVII", InstrumentType: "EQUITY", LastPrice: "12.50", MarketValue: "0"}
+	option := Position{
+		Currency: "USD", Quantity: "2", Symbol: "AAPL260821C00320000", InstrumentType: "OPTION",
+		Cost: "500.65", CostPrice: "2.50", LastPrice: "3.10", MarketValue: "0",
+	}
+	with := func(p Position, edit func(*Position)) Position { edit(&p); return p }
+	for name, tc := range map[string]struct {
+		p    Position
+		want float64
+	}{
+		"stock":                         {stock, 100},
+		"fraction of a share":           {with(stock, func(p *Position) { p.Quantity = "0.5" }), 6.25},
+		"market value missing":          {with(stock, func(p *Position) { p.MarketValue = "" }), 100},
+		"market value not finite":       {with(stock, func(p *Position) { p.MarketValue = "Inf" }), 100},
+		"market value known":            {with(stock, func(p *Position) { p.MarketValue = "104" }), 0},
+		"last price zero":               {with(stock, func(p *Position) { p.LastPrice = "0" }), 0},
+		"last price missing":            {with(stock, func(p *Position) { p.LastPrice = "" }), 0},
+		"last price negative":           {with(stock, func(p *Position) { p.LastPrice = "-1" }), 0},
+		"last price NaN":                {with(stock, func(p *Position) { p.LastPrice = "NaN" }), 0},
+		"last price infinite":           {with(stock, func(p *Position) { p.LastPrice = "Inf" }), 0},
+		"product overflows":             {with(stock, func(p *Position) { p.Quantity, p.LastPrice = "1e200", "1e200" }), 0},
+		"another currency":              {with(stock, func(p *Position) { p.Currency = "HKD" }), 0},
+		"option":                        {option, 620},
+		"option priced per contract":    {with(option, func(p *Position) { p.Cost, p.CostPrice, p.LastPrice = "500", "250", "310" }), 0},
+		"option without cost figures":   {with(option, func(p *Position) { p.Cost, p.CostPrice = "", "" }), 0},
+		"option named by its underlier": {with(option, func(p *Position) { p.Symbol = "AAPL" }), 0},
+		"another instrument":            {with(stock, func(p *Position) { p.InstrumentType = "FUTURES" }), 0},
+	} {
+		if got := lastPriceValue(tc.p); math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
 	}
 }

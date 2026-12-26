@@ -1,0 +1,69 @@
+# The digest of 08:00 must be true at 08:00. OKX and Webull stop answering in the afternoon and
+# come back at 17:00; OKX fails again at 06:00. The owner is told of an account once a day at
+# most, so the second failure sends no message and queues nothing: the only items in the queue
+# say that both accounts can be read again. The digest must take the state from what is known
+# when it is written: OKX once, as unreadable since the morning, and Webull once, as readable.
+version: 1
+scenario: digest-tells-the-state-it-is-read-in
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T15:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx, webull]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+  webull: { balances: { USD: 1000 } }
+timeline:
+  - run_until: "+12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - fault.add:
+      match: { venue: webull }
+      effect: { status: 401, body: { error_code: "UNAUTHORIZED", message: "token expired" } }
+  - run_until: "+2h"
+  - fault.clear: {}
+  - run_until: "+15h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-first-failure-is-told
+    message: { to: owner, severity: warning, contains: ["I can't read 2 accounts", "main (OKX)", "main (Webull)"], count: 1 }
+    within: { from: "+12m", to: "+1h" }
+  - id: both-came-back
+    event: { kind: trigger.candidate, trigger: data_stale }
+    count: ">= 1"
+    within: { from: "+2h", to: "+3h" }
+  - id: okx-failed-again
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx/main" } }
+    count: ">= 1"
+    within: { from: "+15h", to: "+16h" }
+  - id: the-second-failure-makes-no-notice
+    event: { kind: trigger.candidate, trigger: data_stale }
+    count: 0
+    within: { from: "+4h", to: "+17h" }
+  - id: the-digest-says-what-is-so-at-eight
+    message: { to: owner, contains: ["Daily digest", "Can't read: main (OKX) since 06:", "Can read again: main (Webull) since 20 Oct 17:"], count: 1 }
+    within: { from: "+16h59m", to: "+17h15m" }
+  - id: nothing-says-that-okx-is-back
+    message: { to: owner, contains: ["I can read"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: two-messages-in-all
+    message: { to: owner, count: 2 }
+    within: { from: "+0m", to: "+17h15m" }

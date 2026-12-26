@@ -38,7 +38,9 @@ import (
 // Neither does a queue that holds only outages nobody was told of that have ended
 // since, and their recoveries (see digest_ended.go). Those items are closed as
 // dropped, not as delivered, and the day is marked done. The recovery of an outage
-// the owner was told of is sent.
+// the owner was told of is sent. So are items that have ended when a source or an
+// account they name is known to be down again as the digest is due: that outage may
+// have come too soon after the last notice to make an item of its own.
 //
 // A digest handed out is not handed out again for digestRetry, whether or not
 // its send succeeded: that is both the retry spacing after a failed send and
@@ -72,6 +74,9 @@ type Digest struct {
 	// Now is when the digest was made, in the owner's zone: a time on another day
 	// is written with its date.
 	Now time.Time
+	// Notices are the last decisions about data sources, oldest first, whatever became of
+	// them: what the Items about data sources alone do not say (see digest_sources.go).
+	Notices []Decision
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It
@@ -80,19 +85,22 @@ type Digest struct {
 // empty (in which case the day is marked done). After a non-nil result the caller
 // must report the send with CompleteDigest.
 //
-// With AttentionConfig.Digest false it never returns a digest, yet Decide still
-// queues items for quiet hours, Info severity and the budget: they are recorded
-// and never sent. The gateway logs one WARN about that at assembly.
+// With AttentionConfig.Digest false Decide still queues items for quiet hours, Info
+// severity and the budget: they are recorded and never sent (the gateway logs one WARN
+// about that at assembly). The only digest then is of alerts the owner set, which are in
+// the queue because they could not be delivered as messages.
 func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
-	if g.mode != modeLive || !g.cfg.Digest {
+	if g.mode != modeLive {
 		return nil, nil
 	}
+	ownerOnly := !g.cfg.Digest
 	now := g.clock()
 	prof, loc := g.profile(ctx, now) // before the transaction: another package's store
 	day, due := digestDay(prof, loc, now)
 	if !due {
 		return nil, nil
 	}
+	live := liveData(&g.dataView) // likewise: it takes the world model's locks
 
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -115,9 +123,15 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		return nil, nil
 	}
 
-	items, err := queuedDigestItems(ctx, tx)
+	if err := queueLostAlerts(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	items, err := queuedDigestItems(ctx, tx, ownerOnly, now)
 	if err != nil {
 		return nil, err
+	}
+	if len(items) == 0 && ownerOnly {
+		return nil, nil // the day is not done: an alert may still be queued today
 	}
 	if len(items) == 0 {
 		if err := setMeta(ctx, tx, metaDigestDay, day); err != nil {
@@ -125,11 +139,15 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 		}
 		return nil, commit(tx)
 	}
+	notices, err := dataNotices(ctx, tx, loc)
+	if err != nil {
+		return nil, err
+	}
 	over, err := onlyEnded(ctx, tx, items)
 	if err != nil {
 		return nil, err
 	}
-	if over {
+	if over && !newKnownData(withItems(notices, items), live).down(items) {
 		if err := closeEnded(ctx, tx, items, now); err != nil {
 			return nil, err
 		}
@@ -149,7 +167,9 @@ func (g *Governor) PendingDigest(ctx context.Context) (*Digest, error) {
 	for i := range items {
 		items[i].At = items[i].At.In(loc)
 	}
-	return &Digest{Day: day, Items: items, Thai: prof.Language == intent.LanguageThai, Now: now.In(loc)}, nil
+	return &Digest{
+		Day: day, Items: items, Thai: prof.Language == intent.LanguageThai, Now: now.In(loc), Notices: notices,
+	}, nil
 }
 
 // CompleteDigest reports how sending dg went. With Delivered=true every item is
@@ -253,6 +273,30 @@ func (g *Governor) DeferToDigest(ctx context.Context, d Decision) error {
 	return commit(tx)
 }
 
+// queueLostAlerts moves to the digest queue the alerts the owner set whose message never
+// went out and that nobody holds any more: decided more than a lease ago, neither delivered
+// nor given up. That is what a crash leaves of a message in memory, and the alert that made
+// it can be switched off by then. One the owner has heard from since is left alone.
+func queueLostAlerts(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	const lost = `disposition IN ` + sentDispositions + ` AND delivered = 0 AND delivered_at_ms IS NULL
+		    AND at_ms > ? AND at_ms <= ? AND ` + ownerMark + ` = 1
+		    AND NOT EXISTS (SELECT 1 FROM attention_decisions n
+		                     WHERE n.dedup_key = attention_decisions.dedup_key AND n.at_ms > attention_decisions.at_ms AND n.delivered = 1)`
+	from, to := now.Add(-pendingDigestKeep).UnixMilli(), now.Add(-pendingLease).UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO attention_digest_queue (decision_id, enqueued_ms)
+		 SELECT id, ? FROM attention_decisions WHERE `+lost+`
+		 ON CONFLICT(decision_id) DO NOTHING`, now.UnixMilli(), from, to); err != nil {
+		return fmt.Errorf("attention: queue lost alerts: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE attention_decisions SET disposition = ?, reason = ? WHERE `+lost,
+		string(proactive.DispDigest), ReasonDeferred, from, to); err != nil {
+		return fmt.Errorf("attention: queue lost alerts: %w", err)
+	}
+	return nil
+}
+
 // CleanLine reduces text that came from outside the process (a model's prose, a
 // title) to one clean line of at most limit runes: line breaks and control and
 // invisible format characters are removed, white space collapses, and a long line
@@ -295,14 +339,20 @@ func digestClock(s string) (hour, minute int) {
 
 // queuedDigestItems reads the unflushed digest decisions, oldest first. A row
 // whose stored candidate no longer parses still yields an item, carrying only
-// what the columns say.
-func queuedDigestItems(ctx context.Context, tx *sql.Tx) ([]Decision, error) {
+// what the columns say. ownerOnly leaves out all but the alerts the owner set, and those
+// too once they are older than pendingDigestKeep: with the digest off none was ever sent.
+func queuedDigestItems(ctx context.Context, tx *sql.Tx, ownerOnly bool, now time.Time) ([]Decision, error) {
+	only, args := "", []any{}
+	if ownerOnly {
+		only = ` AND d.at_ms > ? AND ` + ownerMark + ` = 1`
+		args = append(args, now.Add(-pendingDigestKeep).UnixMilli())
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT d.id, d.at_ms, d.reason, d.dedup_key, d.trigger_id, d.severity, d.candidate_json
 		   FROM attention_digest_queue q
 		   JOIN attention_decisions d ON d.id = q.decision_id
-		  WHERE q.flushed_ms IS NULL AND d.delivered = 0 AND d.disposition = 'digest'
-		  ORDER BY q.enqueued_ms, q.decision_id`)
+		  WHERE q.flushed_ms IS NULL AND d.delivered = 0 AND d.disposition = 'digest'`+only+`
+		  ORDER BY q.enqueued_ms, q.decision_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("attention: read digest queue: %w", err)
 	}
@@ -368,30 +418,36 @@ func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 // order their best item ranks, and the rest are summarised as "and N more".
 // Titles and subjects can carry text from outside the process, so each is
 // reduced to one clean line here: a newline in a title never becomes a second
-// item line. An item deferred from a message that could not be delivered
-// (ReasonDeferred) ends with a "delayed" note giving the time it was raised, in
-// the zone of its At. The message carries no footer; the one kind of item that
-// needs the owner's answer, a memory suggestion, is rendered apart (see
-// renderMemoryBlock).
+// item line. A line opens with the time the thing happened, in the zone of the
+// item's At, and an item deferred from a message that could not be delivered
+// (ReasonDeferred) ends with a "delayed" note. The message carries no footer; the
+// one kind of item that needs the owner's answer, a memory suggestion, is
+// rendered apart (see renderMemoryBlock).
 func RenderDigest(items []Decision) (title, body string) {
 	title, body, _ = renderDigest(items, false)
 	return title, body
 }
 
-// renderDigest is RenderDigest plus the session form of the body. It is non-empty only
-// when the digest carries a memory suggestion: the suggested fact is shown to the owner
-// in the chat and is not kept in the session a model reads (SessionWithheld stands in
-// for it), so that a fact nobody approved is in no prompt.
 func renderDigest(items []Decision, thai bool) (title, body, sessionBody string) {
-	return renderDigestAt(items, thai, time.Time{})
+	return (&Digest{Items: items, Thai: thai}).render(proactive.DataView{})
 }
 
-// renderDigestAt is renderDigest for a digest made at now; with a zero now no time
-// is taken to be old.
-func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, sessionBody string) {
+// render is the title and body of the digest, plus the session form of the body. That is
+// non-empty only when the digest carries a memory suggestion: the suggested fact is shown
+// to the owner in the chat and is not kept in the session a model reads (SessionWithheld
+// stands in for it), so that a fact nobody approved is in no prompt. live is what is known
+// of the data sources at this moment. With a zero Now no time is taken to be old.
+func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody string) {
+	title, body, sessionBody, _ = dg.write(live)
+	return title, body, sessionBody
+}
+
+// write is render, and what the agent may tell of the same digest in its own words.
+func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody string, w digestWords) {
+	items, thai := dg.Items, dg.Thai
 	n := len(items)
 	if n == 0 {
-		return "", "", ""
+		return "", "", "", w
 	}
 	var memory, reflect, others []Decision
 	for _, d := range items {
@@ -404,14 +460,35 @@ func renderDigestAt(items []Decision, thai bool, now time.Time) (title, body, se
 			others = append(others, d)
 		}
 	}
-	body = renderOthers(others, thai, now)
+	if len(others) > 0 {
+		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
+		body = bulletLines(lines, more, thai)
+		w.facts, w.items = shortLines(lines, more, thai), toldItems(lines)
+	}
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary
 		// items and never the end of a fact or a change the owner is about to approve.
-		sessionBody = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld, body)
-		body = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true), body)
+		w.first = joinBlocks(renderMemoryBlock(memory, true), renderReflectionBlock(reflect, true))
+		w.firstInSession = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld)
+		sessionBody = joinBlocks(w.firstInSession, body)
+		body = joinBlocks(w.first, body)
 	}
-	return digestTitle(n, thai), body, sessionBody
+	return digestTitle(n, thai), body, sessionBody, w
+}
+
+// withItems is notices and those of items that are not among them.
+func withItems(notices, items []Decision) []Decision {
+	seen := map[string]bool{}
+	for _, d := range notices {
+		seen[d.ID] = true
+	}
+	out := append([]Decision(nil), notices...)
+	for _, d := range items {
+		if !seen[d.ID] || d.ID == "" {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // maxDigestMemory is how many memory suggestions a digest shows: each is answered with
@@ -554,11 +631,15 @@ func renderReflectionBlock(reflect []Decision, withFacts bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// ranksBefore orders decisions by severity (high first), salience (high first),
-// then time (old first), then ID, so that the order is total.
+// ranksBefore orders decisions by severity (high first), then the alerts the owner set, so
+// that a list cut to its length does not lose them, then salience (high first), then time
+// (old first), then ID, so that the order is total.
 func ranksBefore(a, b Decision) bool {
 	if a.Candidate.Severity != b.Candidate.Severity {
 		return a.Candidate.Severity > b.Candidate.Severity
+	}
+	if a.Candidate.OwnerRequested != b.Candidate.OwnerRequested {
+		return a.Candidate.OwnerRequested
 	}
 	if a.Candidate.Salience != b.Candidate.Salience {
 		return a.Candidate.Salience > b.Candidate.Salience

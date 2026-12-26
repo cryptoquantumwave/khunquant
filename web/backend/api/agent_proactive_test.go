@@ -19,6 +19,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/agent"
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/heartbeat"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/sqlitex"
@@ -445,6 +446,11 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 		{"bad heartbeat mode", `{"heartbeat_mode":"turbo"}`, "heartbeat.mode"},
 		{"bad attention mode", `{"attention_mode":"loud"}`, "attention.mode"},
 		{"empty mode", `{"attention_mode":""}`, "must not be empty"},
+		{"bad agentic mode", `{"agentic_mode":"turbo"}`, "agentic.mode"},
+		{"empty agentic mode", `{"agentic_mode":" "}`, "must not be empty"},
+		{"bad writer", `{"agentic_custom":{"news":"llm"}}`, "agentic.custom.news"},
+		{"unknown feature", `{"agentic_custom":{"horoscope":"agent"}}`, "agentic.custom.horoscope"},
+		{"not a choice", `{"agentic_custom":{"orders":"agent"}}`, "agentic.custom.orders"},
 		{"negative budget", `{"daily_budget":-1}`, "daily_budget"},
 		{"wrong type", `{"daily_budget":"three"}`, "invalid request body"},
 		{"fractional budget", `{"daily_budget":1.5}`, "invalid request body"},
@@ -495,6 +501,126 @@ func TestProactiveModesPut_Validated(t *testing.T) {
 	if !e.loadCfg(t).Proactive.Enabled {
 		t.Error("a CSRF-rejected modes request changed the config")
 	}
+}
+
+// Who writes the messages: the page is told, by feature, what is chosen, what is so now and why
+// not, and a save changes nothing else. Switching the mode keeps Custom.
+func TestProactiveModesPut_Agentic(t *testing.T) {
+	e := newProactiveEnv(t)
+	view := func(rec *httptest.ResponseRecorder) (mode string, f map[string]agenticFeatureView) {
+		t.Helper()
+		var st proactiveStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		f = map[string]agenticFeatureView{}
+		for _, x := range st.Agentic.Features {
+			f[x.Feature] = x
+		}
+		if len(f) != 9 || !f["alerts"].Wired || !f["news"].Wired || !f["digest"].Wired || !f["dca"].Wired || !f["delta_neutral"].Wired || !f["system"].Wired || !f["background_check"].Wired {
+			t.Fatalf("features %+v", f)
+		}
+		return st.Agentic.Mode, f
+	}
+	get := func() (string, map[string]agenticFeatureView) {
+		return view(e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK))
+	}
+	put := func(body string) (string, map[string]agenticFeatureView) {
+		return view(e.mustDo(t, http.MethodPut, "/api/agent/proactive/modes", body, http.StatusOK))
+	}
+	save := func(change func(*config.Config)) {
+		t.Helper()
+		cfg := e.loadCfg(t)
+		change(cfg)
+		if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := func(f agenticFeatureView, writer, now, why string) {
+		t.Helper()
+		if f.Writer != writer || f.Now != now || f.Why != why {
+			t.Errorf("%+v, want %s, now %s (%s)", f, writer, now, why)
+		}
+	}
+	mode, f := get()
+	if now(f["alerts"], "agent", "template", "no_owner"); mode != "full" {
+		t.Errorf("fresh install: mode %s", mode)
+	}
+	save(func(c *config.Config) {
+		c.Proactive.Enabled = true
+		c.Proactive.Owner = config.OwnerConfig{Channel: "telegram", ChatID: "123456789", SenderID: "telegram:123456789"}
+	})
+	_, f = get()
+	now(f["alerts"], "agent", "template", "cognition_off")
+	save(func(c *config.Config) {
+		c.Proactive.Cognition.Enabled = true
+		c.Agentic.Custom = map[string]string{"from_a_later_version": "agent"}
+	})
+	_, f = get()
+	now(f["alerts"], "agent", "agent", "")
+
+	want := e.loadCfg(t)
+	if mode, f = put(`{"agentic_mode":"custom","agentic_custom":{"news":"template","digest":"template"}}`); mode != "custom" {
+		t.Errorf("mode %s", mode)
+	}
+	now(f["alerts"], "agent", "agent", "")
+	now(f["news"], "template", "template", "")
+	mode, f = put(`{"agentic_mode":"low"}`)
+	now(f["alerts"], "template", "template", "")
+	if mode != "low" || f["alerts"].Custom != "agent" || f["news"].Custom != "template" {
+		t.Errorf("mode %s, %+v", mode, f)
+	}
+	put(`{"agentic_mode":"full"}`)
+	mode, f = put(`{"agentic_mode":"custom"}`)
+	now(f["news"], "template", "template", "")
+	got := e.loadCfg(t)
+	if mode != "custom" || got.Agentic.Custom["from_a_later_version"] != "agent" || !reflect.DeepEqual(got.Proactive, want.Proactive) {
+		t.Errorf("mode %s, saved %+v\n%+v", mode, got.Agentic, got.Proactive)
+	}
+}
+
+// The page is told what the background check does without a model, and that the owner has tasks
+// of their own which it would not carry out. It is not told what they are.
+func TestProactiveStatus_BackgroundCheckWithoutAModel(t *testing.T) {
+	e := newProactiveEnv(t)
+	want := func(sweep, own bool) {
+		t.Helper()
+		rec := e.mustDo(t, http.MethodGet, "/api/agent/proactive/status", "", http.StatusOK)
+		var st proactiveStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		if h := st.Agentic.Heartbeat; h.Sweep != sweep || h.OwnTasks != own {
+			t.Errorf("%+v, want sweep %v, own tasks %v", h, sweep, own)
+		}
+		if strings.Contains(rec.Body.String(), "MY-OWN-TASK") {
+			t.Error("the owner's list was sent")
+		}
+	}
+	want(false, false)
+	cfg := e.loadCfg(t)
+	file := filepath.Join(cfg.WorkspacePath(), "HEARTBEAT.md")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(heartbeat.TemplateV2())
+	want(false, false)
+	write("# Heartbeat tasks\n- MY-OWN-TASK\n")
+	cfg.Proactive.Enabled = true
+	cfg.Proactive.Owner = config.OwnerConfig{Channel: "telegram", ChatID: "123456789", SenderID: "telegram:123456789"}
+	cfg.Proactive.Attention.Mode = config.ProactiveModeLive
+	cfg.Proactive.Perception.Enabled = true
+	cfg.Proactive.Heartbeat.Mode = config.HeartbeatModeSweep
+	if err := config.SaveConfig(e.cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want(true, true)
 }
 
 // The heartbeat model tier is reported (effective, normalised, never an

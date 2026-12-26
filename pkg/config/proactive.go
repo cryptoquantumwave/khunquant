@@ -114,7 +114,22 @@ type AttentionConfig struct {
 	// first message and is not repeated on every tick either. 0 keeps each candidate's
 	// own window.
 	CriticalRepeatMinutes int `json:"critical_repeat_minutes" env:"KHUNQUANT_PROACTIVE_ATTENTION_CRITICAL_REPEAT_MINUTES"`
+	// Voice is the older setting of who words a notice, read only while agentic.mode is not
+	// set: template is Low and anything else Full. See AgenticConfig and SetAgentic, which
+	// keeps it in step.
+	Voice string `json:"voice" env:"KHUNQUANT_PROACTIVE_ATTENTION_VOICE"` // agent | template
 }
+
+// Values of proactive.attention.voice.
+const (
+	AttentionVoiceAgent    = "agent"
+	AttentionVoiceTemplate = "template"
+)
+
+// VoiceTokensPerNotice is about what one message in the agent's voice costs: one model call
+// that carries SOUL.md, USER.md, the task and the facts, on the default workspace. A test in
+// pkg/agent holds it to the measured size of that call.
+const VoiceTokensPerNotice = 2000
 
 // MaxCriticalRepeatMinutes is the longest protective repeat interval accepted: a
 // day. A longer one would silence a persisting liquidation warning for as long as a
@@ -273,6 +288,7 @@ func defaultProactiveConfig() ProactiveConfig {
 			Digest:             true,
 
 			CriticalRepeatMinutes: 30,
+			Voice:                 AttentionVoiceAgent,
 		},
 		Perception: PerceptionConfig{
 			Enabled:             false,
@@ -321,6 +337,7 @@ func heartbeatTierOrDefault(raw string) proactive.ModelTier {
 var (
 	heartbeatModes = []string{HeartbeatModeLegacy, HeartbeatModeGoverned, HeartbeatModeSweep}
 	heartbeatTiers = []string{string(proactive.ModelTierPrimary), string(proactive.ModelTierLight)}
+	voices         = []string{AttentionVoiceAgent, AttentionVoiceTemplate}
 	tieredModes    = []string{ProactiveModeOff, ProactiveModeShadow, ProactiveModeLive}
 )
 

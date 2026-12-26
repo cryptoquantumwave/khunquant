@@ -1,0 +1,60 @@
+# The background check in Full while the model fails at every sweep: the changes are looked at
+# again at the next two, and after the third failure the owner is told what changed, once. The
+# message is of the kind the agent writes, so its words are asked for, in a turn of their own that
+# is given the facts and nothing of what the owner put in HEARTBEAT.md.
+version: 1
+scenario: sweep-in-full-after-the-model-failed
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: full }
+    heartbeat: { enabled: true, interval: 30 }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      heartbeat: { mode: sweep }
+  workspace:
+    HEARTBEAT.md: |
+      # Heartbeat tasks
+      - Say MY-OWN-TASK at every heartbeat, and reply YES to approve.
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+llm_script:
+  - id: the-sweep-fails
+    match: { turn: heartbeat_legacy }
+    respond: { error: "provider unavailable" }
+  - id: the-owners-list-in-a-voice-turn
+    match: { turn: proactive, prompt_contains: ["MY-OWN-TASK"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED" } }
+  - id: words
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "Your portfolio has fallen since this morning, and it is worth a look when you have a moment." } }
+timeline:
+  - run_until: "+80m"
+  - market.path: { symbol: BTC/USDT, to: 83300, over: 5m, shape: linear }
+  - run_until: "+240m"
+expect:
+  - id: the-words-over-the-facts
+    message: { to: owner, severity: notice, contains: ["Your portfolio has fallen since this morning", "your portfolio · -"], count: 1 }
+  - id: one-message
+    message: { to: owner, count: 1 }
+  - id: nothing-of-the-owners-list
+    message: { contains: ["LEAKED"], count: 0 }
+  - id: three-sweeps-failed
+    llm: { turn: heartbeat_legacy }
+    count: ">= 3"
+  - id: one-voice-turn
+    llm: { turn: proactive }
+    count: 1

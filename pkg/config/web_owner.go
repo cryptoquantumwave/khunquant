@@ -78,6 +78,22 @@ func (c *Config) WebOwnerActive() bool {
 	return active
 }
 
+// IsOwnerChat reports whether a message sent to chatID on channel reaches the owner and
+// nobody else, as far as the two say: the configured direct chat, or a chat of the web
+// launcher while that counts as the owner. Any other chat may be another person's or a group.
+func (c *Config) IsOwnerChat(channel, chatID string) bool {
+	if c == nil {
+		return false
+	}
+	eff := c.Proactive.Effective()
+	if !eff.CanDeliver() {
+		return false
+	}
+	channel, chatID = strings.ToLower(strings.TrimSpace(channel)), strings.TrimSpace(chatID)
+	return channel == eff.Owner.Channel && chatID == eff.Owner.ChatID ||
+		channel == WebChannel && chatID != "" && c.WebOwnerActive()
+}
+
 // IsWebOwnerTurn reports whether a message on channel, from a connection the channel
 // marked authenticated, is the owner by the web route. A caller still tries the
 // configured route first: this is the second route.

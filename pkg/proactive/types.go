@@ -210,6 +210,12 @@ func (t *Trust) UnmarshalJSON(data []byte) error {
 // template deliver that.
 var ErrTurnSkipped = errors.New("proactive: turn skipped by the cognition scheduler")
 
+// ErrBudgetSpent is ErrTurnSkipped when it was the budget that had nothing left.
+var ErrBudgetSpent = fmt.Errorf("%w: its budget is spent", ErrTurnSkipped)
+
+// ErrModelBusy is wrapped by the error of a turn that gave up waiting for the model.
+var ErrModelBusy = errors.New("the model was busy")
+
 // ErrTurnYielded says a heartbeat sweep stood down between two model calls
 // because a compose turn was waiting for the model. It always travels wrapped
 // together with ErrTurnSkipped, so callers that only test for a skip treat it as
@@ -230,6 +236,12 @@ const (
 	// turn's own deadline starts when it gets the slot, so a wait does not eat it
 	// (only ComposeTotal does).
 	ComposeQueueWait = 45 * time.Second
+	// VoiceTotal bounds the turn that writes an ordinary message in the agent's voice, its
+	// wait for the model included: the owner's own price alert goes through it, and the
+	// message the code wrote is complete without it. VoiceQueueWait is the part of it that
+	// may go to waiting for the model slot; the rest is enough for one short call.
+	VoiceTotal     = 20 * time.Second
+	VoiceQueueWait = 8 * time.Second
 	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
 	// is what the outbox allows one composition (composeTimeout), so a note that
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait
@@ -318,6 +330,24 @@ const (
 	MaxQuoteLines = 6
 )
 
+// MaxFactsRunes bounds Candidate.Facts.
+const MaxFactsRunes = 200
+
+// EvidenceAlready is the Evidence key, set to true, of an alert whose condition held before
+// it was looked at: nobody saw it begin, so no text may say that it has just happened.
+const EvidenceAlready = "already"
+
+// The Evidence keys of a message about an order: its side ("buy" or "sell") and what became
+// of it, by which attention.CheckVoice judges words about it.
+const (
+	EvidenceSide    = "order_side"
+	EvidenceOutcome = "order_outcome"
+
+	OutcomeDone = "done" // it filled
+	OutcomeNone = "none" // no order was placed
+	OutcomeOpen = "open" // anything else: nothing is known to have filled, or not all of it
+)
+
 // Candidate is "something might deserve attention", produced by triggers (or,
 // in Phase 1, by a heartbeat turn's respond_proactive call).
 type Candidate struct {
@@ -333,6 +363,15 @@ type Candidate struct {
 	// Attention puts it under the title (see attention.renderGroup); the trigger
 	// registry refuses more than MaxDetailRunes characters or MaxDetailLines lines.
 	Detail string
+	// Facts is the candidate as one compact line of figures ("SUI/THB · RSI(14) 15m 70.38 ·
+	// line 70 · Bitkub"). It stands in place of the Title when the message opens in the
+	// agent's own words, and it is given to the model that writes them. So it is built by
+	// code from numbers, closed words and validated names only, never from text of outside.
+	// The Detail follows it, unless FactsWhole says that the line covers the Detail too.
+	// Empty means the Title is shown under the agent's words. At most MaxFactsRunes
+	// characters.
+	Facts      string
+	FactsWhole bool
 	// Quote is text that did not originate in this process (an external trigger's
 	// message, the note of an alert), already cleaned by the trigger to plain lines.
 	// It is shown to the owner under Detail as quoted lines; it is NEVER written into
@@ -353,11 +392,14 @@ type Candidate struct {
 	// OwnerRequested says the owner asked for exactly this: the candidate is the firing
 	// of an alert the owner set (a price or an indicator crossing made by the alert
 	// tools, or migrated from the owner's own alert job). Attention does not hold it
-	// for the digest in quiet hours; every other rule applies to it as to any other
-	// candidate. It is a mark set by code and never text: it is not given to a model,
+	// for the digest in quiet hours, does not inhibit it and does not hold it to the
+	// daily budget; every other rule applies to it as to any other candidate. It is a mark set by code and never text: it is not given to a model,
 	// no model decision can set it, and the trigger registry clears it from any
 	// candidate whose spec is not one of those alerts (see triggers.OwnerAlertSpec).
 	OwnerRequested bool
+	// AskedAt is when the owner set the alert, with OwnerRequested. A notice from before it
+	// is no answer to the alert, so attention does not take the firing for a repeat of one.
+	AskedAt time.Time `json:"AskedAt,omitzero"`
 	// ForcedSkills are skills the turn that composes this candidate's message
 	// should carry in full (names only, a handful at most; the consumer caps the
 	// list and the length of each name). Empty for most triggers.

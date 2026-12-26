@@ -221,10 +221,16 @@ func enforceToolPolicy(ctx context.Context, name string, args map[string]any, de
 		if nonOwnerMayNotCall(ctx, name) {
 			return nonOwnerRefusal(name)
 		}
+		if followUpMayNotCall(ctx, name) {
+			return followUpRefusal(name, "use "+name)
+		}
 		if ToolOrigin(ctx) == OriginProactive && ProactiveTurnKind(ctx) == proactive.TurnReflection {
 			return policyRefusal(name, fmt.Sprintf("tool %q is not permitted in a reflection turn. It can read the owner's profile "+
 				"and intents and declare its suggestions with %s; it cannot message, write, trade or change anything.",
 				name, NameProposeReflection))
+		}
+		if name == NameListRecentNotices {
+			return recentNoticesRefusal(ctx)
 		}
 		if name == NameProposeOrder {
 			return policyRefusal(name, "propose_order is not available in this turn. It is open only to the owner's own "+
@@ -322,8 +328,9 @@ func rowGate(ctx context.Context, name string) (kind rowKind, msg string) {
 //
 // A turn that is not autonomous may call anything here, except that a person who is
 // not the owner is refused every trade, funds and owner-data read tool while an owner
-// is configured (owner_gate.go); its other limits are the per-tool rows, paper mode
-// and approvals. An autonomous turn may call the
+// is configured (owner_gate.go), and so is the follow-up of the owner's own request
+// every trade and funds tool (followup_ctx.go); its other limits are the per-tool rows,
+// paper mode and approvals. An autonomous turn may call the
 // read, notify and local-state classes, plus two exceptions that exist because
 // their jobs need them and that are bound to the job:
 //
@@ -350,11 +357,14 @@ func turnMayCall(ctx context.Context, name string) bool {
 	if name == NameRemember {
 		return rememberOpen(ctx)
 	}
+	if name == NameListRecentNotices {
+		return recentNoticesOpen(ctx)
+	}
 	// A person who is not the owner may not trade, move funds or read the owner's
 	// accounts while an owner is configured (see nonOwnerMayNotCall). Decided before
 	// the origin shortcuts below, which let a person's turn call anything; the same
 	// answer hides the tool's definition and refuses its call.
-	if nonOwnerMayNotCall(ctx, name) {
+	if nonOwnerMayNotCall(ctx, name) || followUpMayNotCall(ctx, name) {
 		return false
 	}
 	origin := ToolOrigin(ctx)
@@ -403,7 +413,8 @@ func TurnMayCall(ctx context.Context, name string) bool {
 
 // proactiveTurnMayCall is the ceiling of a proactive turn: every read-class tool
 // (bar web_fetch and the two discovery tools, below) and respond_proactive,
-// nothing else. No notify tool (the runtime delivers, the
+// nothing else (list_recent_notices, though it reads, is decided before; see
+// recentNoticesOpen). No notify tool (the runtime delivers, the
 // turn only decides), no local-state tool (it writes no file and no memory), no
 // spawn, no trade, funds, automation or system tool, and no MCP or otherwise
 // unclassified tool.

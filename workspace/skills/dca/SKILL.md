@@ -40,11 +40,13 @@ When you receive a message starting with `[DCA-AUTO]`, this is a cron-triggered 
 
 If the trigger condition is false, the tool returns a silent skip with a diagnostic snapshot — do NOT retry in the same tick.
 
+A scheduled run's result reaches the owner from the system, whether an order was placed or not. Nothing you say in such a run is sent, neither your answer nor the `message` tool, so do not write one for the owner: call `execute_dca_order` and end.
+
 ## "When X happens, sell (or buy) once"
 
 An alert only notifies. To trade when a condition is met, without asking again at that time, create a plan with a `trigger` and a total cap.
 
-1. Ask for whatever is missing: amount, symbol, exchange and account, and how many times. Do not guess them.
+1. Ask for whatever is missing: amount, symbol, exchange and account, and how many times. Do not guess them. Check **which market the condition is about** and which one the order is on: they can be two different ones (see below). When it is not clear, ask.
 2. Call `create_dca_plan` **without** `confirm`. It creates nothing and returns a preview.
 3. In a chat the system sends the owner the preview itself: do not repeat it, only ask whether they agree. At the console, show it, including any warning.
 4. Only after the owner says yes, call it again with the same arguments and `confirm: true`.
@@ -65,14 +67,40 @@ An alert only notifies. To trade when a condition is met, without asking again a
 }
 ```
 
+- The preview's Condition line names the market it is judged on. Compare it with what the owner said before you ask whether they agree.
 - The condition is judged on closed candles only, about a minute after each close. A move inside an open candle does not count. Omit `schedule` unless the owner asks for one.
 - `confirm: true` works only after a preview of the same order, in a later message from the same person. A change with `update_dca_plan` that lets such a plan trade in a new or larger way shows a preview first too.
 - A completely flat price reads as RSI 100.
-- A scheduled run's result reaches the owner from the system; do not repeat it.
 - The plan lasts 30 days unless `end_date` is given, and turns itself off after its last execution. A run whose outcome is unknown counts.
 - Three refused orders in a row also turn it off.
-- A plan can express only its indicators and bar values on one timeframe. Say plainly what it cannot: a condition over two timeframes or two symbols, one on your average cost or balance, news, a resting limit or stop order, or selling "all" of a holding.
+- A plan can express only its indicators and bar values on one timeframe. Say plainly what it cannot: a condition over two timeframes, one that compares two markets, one on your average cost or balance, news, a resting limit or stop order, or selling "all" of a holding.
 - To run a finished plan again, `update_dca_plan` needs a higher `max_total_executions` and `enabled: true`. The total counts past executions.
+
+### A condition on another market than the order's
+
+"When SUI's RSI(14) on 15m is above 70, sell 100 THB of BTC once" orders BTC and watches SUI. `symbol` is what is traded; `trigger.symbol` is what the condition is about, on the same exchange and account:
+
+```json
+{
+  "plan_name": "Sell BTC on SUI RSI",
+  "provider": "bitkub",
+  "symbol": "BTC/THB",
+  "side": "sell",
+  "amount_per_order": 100,
+  "trigger": {
+    "symbol": "SUI/THB",
+    "timeframe": "15m",
+    "indicators": [{ "alias": "rsi14", "kind": "rsi", "params": { "period": 14 } }],
+    "expression": "rsi14 > 70"
+  },
+  "guardrails": { "max_total_executions": 1 }
+}
+```
+
+- Without `trigger.symbol` the condition is judged on the plan's own `symbol`. Naming the other market in `plan_name` changes nothing.
+- Every indicator and bar variable of one trigger is of that one market.
+- If the tool refuses the market, tell the owner and ask. Never create the plan on a different market instead.
+- While the condition's market cannot be read, the plan does not trade.
 
 ## Setting Up a Plan
 
@@ -366,7 +394,7 @@ For ROC: `lookback` must be > `period` + some buffer — e.g. `period: 168` on 1
 
 ## Editing Triggers
 
-Replace the entire trigger sub-object with `update_dca_plan`:
+Replace the entire trigger sub-object with `update_dca_plan`. If the condition is on another market, repeat its `trigger.symbol`; leaving it out is refused:
 
 ```json
 {
@@ -465,7 +493,7 @@ All times are in `schedule.timezone` (default: UTC).
 1. **Confirm before creating** — Always show the plan details (asset, amount, schedule, trigger) and ask the user to confirm before calling `create_dca_plan`.
 2. **No double-confirmation for cron** — `[DCA-AUTO]` messages are pre-authorized; call `execute_dca_order` directly.
 3. **Market orders only** — All DCA executions are market orders (immediate fill at best available price).
-4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. Notify the user if this happens. A plan with a total cap turns itself off after three refused orders in a row.
+4. **Failure is non-fatal** — If an execution fails (low balance, rate limit, etc.), it is recorded with `status=failed` and the plan stays active for the next tick. In a scheduled run the system tells the owner; when they asked for the run themselves, you do. A plan with a total cap turns itself off after three refused orders in a row.
 5. **Rate limits** — Each execution places one market order. If running multiple plans simultaneously, check `get_order_rate_status` first.
 6. **Minimum order** — Ensure `amount_per_order` is at or above the exchange minimum (typically ~$10 USDT or equivalent).
 7. **Irreversible trades** — DCA orders are live market orders. `delete_dca_plan` only removes future executions; past trades cannot be undone.

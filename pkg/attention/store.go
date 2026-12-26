@@ -296,7 +296,8 @@ func exists(ctx context.Context, tx *sql.Tx, q string, args ...any) (bool, error
 }
 
 // sendsToday counts the MESSAGES, not the decisions, that the non-critical,
-// non-protective notify/escalate decisions of the day amount to.
+// non-protective notify/escalate decisions of the day amount to. A message made only of
+// alerts the owner set is not one of them.
 //
 // Delivered decisions inside [dayStartMs, dayEndMs) count once per distinct
 // intervention ID (a row without one is its own message). Decisions still in
@@ -312,13 +313,13 @@ func sendsToday(ctx context.Context, tx *sql.Tx, dayStartMs, dayEndMs, leaseStar
 		`SELECT COUNT(DISTINCT COALESCE(intervention_id, id)) FROM attention_decisions
 		  WHERE delivered = 1 AND delivered_at_ms >= ? AND delivered_at_ms < ?
 		    AND disposition IN `+sentDispositions+`
-		    AND severity < ? AND reason <> ?`,
+		    AND severity < ? AND reason <> ? AND `+ownerMark+` = 0`,
 		dayStartMs, dayEndMs, int(proactive.SeverityCritical), ReasonProtective).Scan(&delivered); err != nil {
 		return 0, false, fmt.Errorf("attention: count sends: %w", err)
 	}
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT at_ms FROM attention_decisions
+		`SELECT at_ms, `+ownerMark+` FROM attention_decisions
 		  WHERE delivered = 0 AND delivered_at_ms IS NULL AND at_ms >= ?
 		    AND disposition IN `+sentDispositions+`
 		    AND severity < ? AND reason <> ?
@@ -327,14 +328,14 @@ func sendsToday(ctx context.Context, tx *sql.Tx, dayStartMs, dayEndMs, leaseStar
 	if err != nil {
 		return 0, false, fmt.Errorf("attention: count in-flight sends: %w", err)
 	}
-	var pending []int64
+	var pending []pendingSend
 	for rows.Next() {
-		var at int64
-		if err := rows.Scan(&at); err != nil {
+		var p pendingSend
+		if err := rows.Scan(&p.atMs, &p.owner); err != nil {
 			_ = rows.Close()
 			return 0, false, fmt.Errorf("attention: count in-flight sends: %w", err)
 		}
-		pending = append(pending, at)
+		pending = append(pending, p)
 	}
 	if err := rows.Close(); err != nil {
 		return 0, false, fmt.Errorf("attention: count in-flight sends: %w", err)
@@ -342,26 +343,37 @@ func sendsToday(ctx context.Context, tx *sql.Tx, dayStartMs, dayEndMs, leaseStar
 	if err := rows.Err(); err != nil {
 		return 0, false, fmt.Errorf("attention: count in-flight sends: %w", err)
 	}
-	n, lastStart := pendingMessages(pending, groupWindowMs)
+	n, lastStart, lastCounts := pendingMessages(pending, groupWindowMs)
 	// A candidate decided now joins the newest pending message, at no extra cost,
-	// when that message is still open: the outbox takes decisions into a group
-	// until the window that the group's first decision opened has elapsed.
-	joins := n > 0 && groupWindowMs > 0 && nowMs-lastStart < groupWindowMs
+	// when that message is counted and still open: the outbox takes decisions into a
+	// group until the window that the group's first decision opened has elapsed.
+	joins := lastCounts && groupWindowMs > 0 && nowMs-lastStart < groupWindowMs
 	return delivered + n, joins, nil
 }
 
-// pendingMessages is how many messages the in-flight decisions decided at
-// atMs (ascending) will become, and when the newest of them opened: a message
-// opens at its first decision and takes every decision made less than windowMs
-// after that one. With no window every decision is a message of its own.
-func pendingMessages(atMs []int64, windowMs int64) (n int, lastStart int64) {
-	for i, at := range atMs {
-		if i == 0 || windowMs <= 0 || at-lastStart >= windowMs {
+// pendingSend is a decision in flight: when it was made, and whether it is an alert the
+// owner set.
+type pendingSend struct {
+	atMs  int64
+	owner bool
+}
+
+// pendingMessages is how many counted messages the in-flight decisions ps (oldest
+// first) will become, when the newest message opened, and whether that one counts: a
+// message opens at its first decision and takes every decision made less than windowMs
+// after that one, whoever asked for it, and counts when one of them is not the owner's
+// alert. With no window every decision is a message of its own.
+func pendingMessages(ps []pendingSend, windowMs int64) (n int, lastStart int64, lastCounts bool) {
+	for i, p := range ps {
+		if i == 0 || windowMs <= 0 || p.atMs-lastStart >= windowMs {
+			lastStart, lastCounts = p.atMs, false
+		}
+		if !p.owner && !lastCounts {
 			n++
-			lastStart = at
+			lastCounts = true
 		}
 	}
-	return n, lastStart
+	return n, lastStart, lastCounts
 }
 
 // inhibitorKey returns the dedup key of the freshest message that explains a

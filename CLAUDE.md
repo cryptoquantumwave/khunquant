@@ -279,6 +279,19 @@ See SECURITY.md for the full posture. The rules that new code most often breaks:
   save. The name list is what keeps them out of API responses and logs.
 - **Anything that builds a context from `context.Background()` and then runs tools** must carry
   `tools.WithToolOrigin` / `tools.WithToolSender` over from the parent. Untagged turns fail closed.
+- **Every message to a person has a kind** (`pkg/wording`). A new kind is declared once in the registry,
+  with who may write it and the function that is its template; code always has a text. A producer hands
+  `wording.Desk` a `wording.Message` (its text, a facts line built by code from numbers and validated
+  names, the receiver) and names every text from outside in `Outside`: it is shown to the owner and never
+  given to a model. A message about money sets `Whole` (all of code's text stays under the words), `Side`
+  and `Outcome`; one that nothing would send again if the process died while a model writes, and a retry,
+  set `AtOnce`; one that can come many times a day sets `Per`. Do not call a model for wording anywhere else, and do not let the writer decide what is
+  sent, when or to whom. A new place that sends (`PublishOutbound`, `notify.Deliver`, `SendMessage`,
+  `SendAndReport`) needs a row in `TestEverySenderIsKnown`. A new trigger kind is mapped in
+  `wording.triggerKinds`. The setting is read with `Config.WhoWrites` only.
+  Where the template writes a kind no model is called for it at all: a turn of the assistant's own that
+  belongs to a kind (the turn that explains a delta-neutral health alert, the heartbeat) asks
+  `desk.AgentWrites` before it starts, and says on the page what is not done without it.
 - **New tools are covered by the policy hook automatically.** `ToolRegistry.ExecuteWithContext` runs
   the hooks (`Hook`, `AddHook`; the live policy hook is `tools.SetPolicyLive`) for every tool, MCP
   and runtime-discovered ones included; a trade/funds/propose class tool needs nothing extra. A new

@@ -302,6 +302,13 @@ type portfolioState struct {
 	Missing        []string                           `json:",omitempty"`
 	MissingClasses map[string]perception.FailureClass `json:",omitempty"`
 	Read           []string                           `json:",omitempty"`
+	// Since is PortfolioView.AccountSince.
+	Since map[string]time.Time `json:",omitempty"`
+
+	// CashAtRate says that a stock broker's cash is valued at the rate of its currency.
+	// A state without it is from a release that could count it at the value of the
+	// holdings (see forgetOldCashValue).
+	CashAtRate bool `json:",omitempty"`
 
 	DayDate         string
 	DayStartUSD     float64

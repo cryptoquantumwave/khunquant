@@ -13,6 +13,9 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/sweep"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
+	"github.com/cryptoquantumwave/khunquant/pkg/worldmodel"
 )
 
 const (
@@ -122,6 +125,9 @@ func sweepHandler(
 		Topics:     sweepTopicSource{log: s.Attention, now: d.nowFn()},
 		Portfolio:  store.View().Portfolio,
 		Now:        d.nowFn(),
+		AccountsTold: func() bool {
+			return accountsTold(d, rt)
+		},
 		Turn: func(ctx context.Context, prompt string) (sweep.Outcome, error) {
 			req := heartbeatTurnRequest(prompt, deadline, eff.HeartbeatModel, eff.HeartbeatTools)
 			// The prompt carries the changes from the sweep's own mark: the turn must
@@ -141,17 +147,67 @@ func sweepHandler(
 			res.Decisions = kept
 			return submitHeartbeatDecisions(ctx, s.Attention, res, eff.HeartbeatModel)
 		},
+		ByCode: func() bool { return !d.Desk.AgentWrites(wording.BackgroundCheck) },
+		Tell: func(ctx context.Context, sum sweep.Summary) string {
+			return submitSweepSummary(ctx, s.Attention, sum)
+		},
+		Thai: thaiOwner(ownerLanguage(d)),
+		Zone: profileZone(d),
+		Futures: func() (out []worldmodel.FuturesView) {
+			for _, account := range futuresAccountKeys(d.Cfg) {
+				ps, _ := store.View().FuturesPositions(account)
+				out = append(out, ps...)
+			}
+			return out
+		},
 		ReconcileBudget: sweepReconcileBudget(interval),
 		State:           state,
 	})
 	return sweepContextHandler(runner)
 }
 
+// submitSweepSummary hands what code says of a sweep to attention, as the decisions of a model
+// are: one candidate of the heartbeat, under the same quota, quiet hours and digest. Its text is
+// code's, so unlike a model's it carries the trust of its changes.
+func submitSweepSummary(ctx context.Context, out attentionSubmitter, s sweep.Summary) string {
+	c := proactive.Candidate{
+		TriggerID: heartbeatTriggerID,
+		DedupKey:  heartbeatTriggerID + ":" + s.Key,
+		Severity:  s.Severity,
+		Subject:   s.Subject,
+		Title:     s.Title, Detail: s.Detail, Facts: s.Facts, FactsWhole: true,
+		Trust:   s.Trust,
+		Compose: proactive.ComposeTemplate,
+	}
+	if s.Direction != "" {
+		c.Evidence = map[string]any{"direction": s.Direction}
+	}
+	dec, err := out.Submit(ctx, attention.Item{Candidate: c})
+	if err != nil {
+		logger.WarnCF("heartbeat", "Attention refused the summary of a heartbeat sweep", map[string]any{"error": err.Error()})
+		return "attention refused the message"
+	}
+	return "one message, " + string(dec.Disposition)
+}
+
+// accountsTold reports whether data_stale tells the owner which accounts of the portfolio
+// cannot be read: it is live now, and the portfolio is among the sources it watches (see
+// portfolioConfig).
+func accountsTold(d assemblyDeps, rt *perceptionRuntime) bool {
+	if d.Cfg == nil || rt.triggers == nil || rt.triggers.GlobalMode() != triggers.ModeLive ||
+		d.Cfg.Proactive.Perception.SnapshotMinutes <= 0 || len(futuresAccountKeys(d.Cfg)) == 0 {
+		return false
+	}
+	specs, err := rt.triggers.List(context.Background(), triggers.ListFilter{Kind: triggers.KindDataStale, Mode: triggers.ModeLive})
+	return err == nil && len(specs) > 0
+}
+
 // sweepStats are the sweep's counters on the stats route: counts only. Sweeps that
 // ran, ticks skipped because one was still running, sweeps that found nothing (no
 // model call), sweeps that found only noise (no model call), model calls, and the
 // rest. "How many model calls did the heartbeat make today" is model_calls against
-// sweeps.
+// sweeps. code_only counts the sweeps judged by code because the owner has the background check
+// written by the template, code_summaries the messages that came of it or of a failed model.
 type sweepStats struct {
 	Sweeps              uint64 `json:"sweeps"`
 	SkippedOverlap      uint64 `json:"skipped_overlap"`
@@ -163,6 +219,8 @@ type sweepStats struct {
 	DecisionsDropped    uint64 `json:"decisions_dropped"`
 	ReconcileIncomplete uint64 `json:"reconcile_incomplete"`
 	Panics              uint64 `json:"panics"`
+	CodeOnly            uint64 `json:"code_only"`
+	CodeSummaries       uint64 `json:"code_summaries"`
 }
 
 // sweepStats snapshots the counters; nil while no sweep runs. Safe on a nil runtime.
@@ -175,6 +233,7 @@ func (rt *perceptionRuntime) sweepStats() *sweepStats {
 		Sweeps: s.Sweeps, SkippedOverlap: s.SkippedOverlap, NoChanges: s.NoChanges, NoiseOnly: s.NoiseOnly,
 		ModelCalls: s.ModelCalls, TurnFailures: s.TurnFailures, RangesAbandoned: s.RangesAbandoned,
 		DecisionsDropped: s.DecisionsDropped, ReconcileIncomplete: s.ReconcileIncomplete, Panics: s.Panics,
+		CodeOnly: s.CodeOnly, CodeSummaries: s.CodeSummaries,
 	}
 }
 

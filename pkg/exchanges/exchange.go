@@ -3,6 +3,8 @@ package exchanges
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"time"
 )
 
@@ -18,6 +20,38 @@ type WalletBalance struct {
 	Balance
 	WalletType string
 	Extra      map[string]string // additional fields (e.g. "unrealized_pnl", "borrowed")
+
+	// LastPriceValue is broker.WalletBalance.LastPriceValue.
+	LastPriceValue float64
+}
+
+// WalletCash is the wallet type of a stock broker's cash. Its rows are amounts of a
+// currency: they have no ticker to ask a price for (see broker.CashPrice).
+const WalletCash = "cash"
+
+// MarketValue is the broker's own valuation of the holding (Extra "market_value"). ok is
+// false when it is missing, zero, negative or not finite: the value is then unknown. A
+// cash row has none: what a broker reports beside cash is the value of the holdings.
+func (b WalletBalance) MarketValue() (value float64, ok bool) {
+	if b.WalletType == WalletCash {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(b.Extra["market_value"], 64)
+	return v, err == nil && v > 0 && !math.IsInf(v, 0)
+}
+
+// PositionValue is what the broker's position data says the holding is worth, in the
+// broker's currency: its market value, else LastPriceValue. It is not made from a quote. A
+// cash row has none.
+func (b WalletBalance) PositionValue() (value float64, ok bool) {
+	if b.WalletType == WalletCash {
+		return 0, false
+	}
+	if v, ok := b.MarketValue(); ok {
+		return v, true
+	}
+	v := b.LastPriceValue
+	return v, v > 0 && !math.IsInf(v, 0)
 }
 
 // WalletFailure records a wallet type that could not be fetched during an
@@ -64,6 +98,14 @@ type PricedExchange interface {
 // Used to produce actionable error messages when an unsupported quote is requested.
 type QuoteLister interface {
 	SupportedQuotes() []string
+}
+
+// RevaluedExchange is an optional extension for an exchange whose balances are valued in
+// another way than an earlier release did. The revision travels with the account's total,
+// so that a total stored by that release is not compared with a new one: the difference
+// would read as a loss or a gain. It is the same for every account and never empty.
+type RevaluedExchange interface {
+	ValuationRevision() string
 }
 
 // ErrNeedsReauth signals that an exchange session requires interactive

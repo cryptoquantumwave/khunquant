@@ -91,7 +91,7 @@ type processOptions struct {
 	ReplyToMessageID        string              // Current inbound reply target message ID
 	SenderID                string              // Current sender ID for dynamic context
 	SenderDisplayName       string              // Current sender display name for dynamic context
-	WebAuthenticated        bool                // The message came over a pico connection authenticated with the pico token (never set for a sub-turn or follow-up)
+	WebAuthenticated        bool                // The message came over a pico connection authenticated with the pico token (never set for a sub-turn; a follow-up has its starter's)
 	UserMessage             string              // User message content (may include prefix)
 	ForcedSkills            []string            // Skills to carry in full in a light prompt (PromptFull already has them all)
 	PromptMode              PromptMode          // PromptFull (default: user turns), PromptLight (background turns) or PromptProactive
@@ -106,9 +106,11 @@ type processOptions struct {
 	NoHistory               bool                // If true, don't load session history (for heartbeat)
 	SkipInitialSteeringPoll bool                // If true, skip the steering poll at loop start (used by Continue)
 	SkipAddUserMessage      bool                // If true, skip adding UserMessage to session history
+	SessionMessage          string              // What the session keeps in place of UserMessage, when set
+	FollowUpOf              *asyncStart         // The turn this one goes on with, for the follow-up of a background tool
 
-	// The fields below are set by RunProactiveTurn only; their zero values are
-	// the behaviour of every other turn.
+	// The fields below are set by RunProactiveTurn only, but for NoOutbound; their
+	// zero values are the behaviour of every other turn.
 
 	// ExtraTools are registered for this turn only, on a clone of the agent's
 	// registry. Every registry use of the turn goes through the clone.
@@ -191,8 +193,8 @@ type continuationTarget struct {
 var errMalformedModelOutput = errors.New("model reply was tool-call markup, not a tool call or an answer")
 
 const (
-	defaultResponse          = "The model returned an empty response. This may indicate a provider error or token limit."
-	toolLimitResponse         = "I've reached `max_tool_iterations` without a final response. Increase `max_tool_iterations` in config.json if this task needs more tool steps."
+	defaultResponse           = tools.EmptyReply
+	toolLimitResponse         = tools.ToolLimitReply
 	sessionKeyAgentPrefix     = "agent:"
 	metadataKeyAccountID      = "account_id"
 	metadataKeyGuildID        = "guild_id"
@@ -300,6 +302,7 @@ func registerSharedTools(
 	// propose_order exists only while approvals are on (proactive.enabled and
 	// proactive.approvals.enabled); a reload builds it afresh.
 	profile = append(profile, proposalTools(cfg)...)
+	profile = append(profile, noticeTools(cfg, profileStore)...)
 
 	for _, agentID := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(agentID)
@@ -312,6 +315,7 @@ func registerSharedTools(
 		}
 
 		if cfg.Tools.IsToolEnabled("web") {
+			agent.Tools.AllowWebSearch()
 			searchTool, err := tools.NewWebSearchTool(tools.WebSearchToolOptions{
 				BraveAPIKeys:         config.MergeAPIKeys(cfg.Tools.Web.Brave.APIKey, cfg.Tools.Web.Brave.APIKeys),
 				BraveMaxResults:      cfg.Tools.Web.Brave.MaxResults,
@@ -528,32 +532,40 @@ func (al *AgentLoop) handleInbound(ctx context.Context, msg bus.InboundMessage) 
 	response, err := al.processMessage(tools.WithTurnID(ctx, turnID), msg)
 	procErr := err
 	if err != nil {
-		response = providers.FriendlyError(err)
+		if msg.Channel == "system" {
+			// A failed follow-up of a turn the assistant started tells nobody, so it is said here.
+			logger.WarnCF("agent", "The follow-up of a background task failed",
+				map[string]any{"sender_id": msg.SenderID, "chat_id": msg.ChatID, "error": err.Error()})
+			response = followUpFailure(msg, err)
+		} else {
+			response = providers.FriendlyError(err)
+		}
 	}
+	channel, chatID := replyTarget(msg)
 
 	if response != "" {
 		// Check if the message tool already sent to this chat during
 		// this turn. If so, skip publishing to avoid duplicate
 		// messages to the user.
-		alreadySent := al.messageSentInTurn(turnID, msg.Channel, msg.ChatID)
+		alreadySent := al.messageSentInTurn(turnID, channel, chatID)
 
 		if !alreadySent {
 			al.bus.PublishOutbound(ctx, bus.OutboundMessage{
-				Channel: msg.Channel,
-				ChatID:  msg.ChatID,
+				Channel: channel,
+				ChatID:  chatID,
 				Content: response,
 			})
 			logger.InfoCF("agent", "Published outbound response",
 				map[string]any{
-					"channel":     msg.Channel,
-					"chat_id":     msg.ChatID,
+					"channel":     channel,
+					"chat_id":     chatID,
 					"content_len": len(response),
 				})
 		} else {
 			logger.DebugCF(
 				"agent",
 				"Skipped outbound (message tool already sent)",
-				map[string]any{"channel": msg.Channel},
+				map[string]any{"channel": channel},
 			)
 		}
 	}
@@ -1226,6 +1238,11 @@ func (al *AgentLoop) processMessage(ctx context.Context, msg bus.InboundMessage)
 		NoHistory:               msg.NoHistory,
 	}
 
+	// A scheduled run that code reports on sends nothing of its own.
+	if scope, ok := tools.AutomationScopeFrom(ctx); ok && scope.Quiet {
+		opts.NoOutbound = true
+	}
+
 	// context-dependent commands check their own Runtime fields and report
 	// "unavailable" when the required capability is nil.
 	if response, handled := al.handleCommand(ctx, msg, agent, &opts); handled {
@@ -1265,48 +1282,57 @@ func resolveScopeKey(route routing.ResolvedRoute, msgSessionKey string) string {
 }
 
 // deliverAsyncToolResult turns the result of a tool that finished in the
-// background (spawn) into something the user sees. It is the only path by which
-// such a result is delivered.
+// background (spawn, webull_reconnect) into one message for the person. It is the
+// only path by which such a result is delivered.
 //
-//   - a failure is reported straight to the origin chat;
-//   - a result with no content publishes nothing (it is logged);
+//   - a task that could not run is reported straight to the origin chat;
+//   - a result with nothing for the model is the tool's own notice, or nothing
+//     (it is logged);
 //   - otherwise the result re-enters the loop as an inbound system message,
-//     which processSystemMessage turns into a follow-up turn.
+//     which processSystemMessage turns into a follow-up turn. Its answer is the
+//     message; the tool's notice is kept for when it cannot answer.
 //
 // A result whose origin is internal (cli, ...) has nowhere to go: it is logged
 // at WARN rather than dropped without a trace.
 //
-// turnCtx is the context of the turn that started the task. Only its origin and
-// automation scope are read, and only to hand them to the follow-up turn: a
-// result whose task was started by an autonomous turn must come back as an
-// autonomous turn, or the bus would launder the origin and the follow-up would
+// turnCtx is the context of the turn that started the task. Its root turn says which
+// conversation the follow-up belongs to, and its origin and automation scope are
+// handed on: a result whose task was started by an autonomous turn must come back as
+// an autonomous turn, or the bus would launder the origin and the follow-up would
 // run as a remote one with every tool.
 func (al *AgentLoop) deliverAsyncToolResult(
 	turnCtx context.Context,
-	opts processOptions,
 	tc providers.ToolCall,
 	result *tools.ToolResult,
 ) {
 	label := asyncTaskLabel(tc)
-	internal := constants.IsInternalChannel(opts.Channel)
-
-	// A turn that delivers nothing also does not announce what a background
-	// task it started produced: not to the user, and not as a follow-up turn.
-	if opts.NoOutbound {
-		logger.WarnCF("agent", "Background task finished in a turn that delivers nothing; result dropped",
-			map[string]any{"task": label, "tool": tc.Name, "channel": opts.Channel})
+	start := startFromContext(turnCtx)
+	if start == nil {
+		logger.WarnCF("agent", "Background task finished outside any turn; result dropped",
+			map[string]any{"task": label, "tool": tc.Name})
 		return
 	}
 
-	// Send ForUser content directly to the user (immediate feedback),
-	// mirroring the synchronous tool execution path.
-	if !result.Silent && result.ForUser != "" {
+	// A turn that delivers nothing also does not announce what a background
+	// task it started produced: not to the user, and not as a follow-up turn.
+	if start.noOutbound {
+		logger.WarnCF("agent", "Background task finished in a turn that delivers nothing; result dropped",
+			map[string]any{"task": label, "tool": tc.Name, "channel": start.channel})
+		return
+	}
+
+	internal := start.channel == "" || constants.IsInternalChannel(start.channel)
+	notice := ""
+	if !result.Silent {
+		notice = result.ForUser
+	}
+	tell := func(text string) {
 		outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer outCancel()
 		_ = al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
-			Channel: opts.Channel,
-			ChatID:  opts.ChatID,
-			Content: result.ForUser,
+			Channel: start.channel,
+			ChatID:  start.chatID,
+			Content: text,
 		})
 	}
 
@@ -1317,34 +1343,35 @@ func (al *AgentLoop) deliverAsyncToolResult(
 		if internal {
 			logger.WarnCF("agent", "Background task failed; origin is internal, nothing sent to a user",
 				map[string]any{
-					"task": label, "tool": tc.Name, "channel": opts.Channel,
+					"task": label, "tool": tc.Name, "channel": start.channel,
 					"outcome": "failed", "error": friendly,
 				})
 			return
 		}
-		outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer outCancel()
-		_ = al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
-			Channel: opts.Channel,
-			ChatID:  opts.ChatID,
-			Content: fmt.Sprintf("⚠️ Background task '%s' failed: %s", label, friendly),
-		})
+		if notice == "" {
+			notice = fmt.Sprintf("⚠️ Background task '%s' failed: %s", label, friendly)
+		}
+		tell(notice)
 		return
 	}
 
 	// Determine content for the agent loop (ForLLM or error).
 	content := result.ContentForLLM()
-	if content == "" {
+	if content == "" && (internal || notice == "") {
 		logger.WarnCF("subturn", "subturn completed with no output",
-			map[string]any{"task": label, "tool": tc.Name, "channel": opts.Channel})
+			map[string]any{"task": label, "tool": tc.Name, "channel": start.channel})
 		return
 	}
 	if internal {
 		logger.WarnCF("agent", "Background task finished; origin is internal, nothing sent to a user",
 			map[string]any{
-				"task": label, "tool": tc.Name, "channel": opts.Channel,
+				"task": label, "tool": tc.Name, "channel": start.channel,
 				"outcome": "completed", "content_len": len(content),
 			})
+		return
+	}
+	if content == "" {
+		tell(notice)
 		return
 	}
 
@@ -1352,18 +1379,30 @@ func (al *AgentLoop) deliverAsyncToolResult(
 		map[string]any{
 			"tool":        tc.Name,
 			"content_len": len(content),
-			"channel":     opts.Channel,
+			"channel":     start.channel,
 		})
 
+	end := &asyncEnd{
+		start: start, autonomous: tools.IsAutonomousOrigin(tools.ToolOrigin(turnCtx)),
+		task: label, notice: notice, failed: result.IsError,
+	}
 	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer pubCancel()
-	_ = al.bus.PublishInbound(pubCtx, bus.InboundMessage{
+	err := al.bus.PublishInbound(pubCtx, bus.InboundMessage{
 		Channel:  "system",
 		SenderID: fmt.Sprintf("async:%s", tc.Name),
-		ChatID:   fmt.Sprintf("%s:%s", opts.Channel, opts.ChatID),
+		ChatID:   fmt.Sprintf("%s:%s", start.channel, start.chatID),
 		Content:  content,
 		Metadata: autonomousTurnMetadata(turnCtx),
+		FollowUp: end,
 	})
+	if err != nil {
+		logger.ErrorCF("agent", "Could not start the follow-up of a background task",
+			map[string]any{"task": label, "tool": tc.Name, "error": err.Error()})
+		if text := end.failureText("The assistant is busy."); text != "" {
+			tell(text)
+		}
+	}
 }
 
 // Metadata keys that carry an autonomous turn's tag across the bus. They are
@@ -1445,15 +1484,7 @@ func (al *AgentLoop) processSystemMessage(
 			"chat_id":   msg.ChatID,
 		})
 
-	// Parse origin channel from chat_id (format: "channel:chat_id")
-	var originChannel, originChatID string
-	if idx := strings.Index(msg.ChatID, ":"); idx > 0 {
-		originChannel = msg.ChatID[:idx]
-		originChatID = msg.ChatID[idx+1:]
-	} else {
-		originChannel = "cli"
-		originChatID = msg.ChatID
-	}
+	originChannel, originChatID := replyTarget(msg)
 
 	// Extract subagent result from message content
 	// Format: "Task 'label' completed.\n\nResult:\n<actual content>"
@@ -1473,28 +1504,61 @@ func (al *AgentLoop) processSystemMessage(
 		return "", nil
 	}
 
-	// Use default agent for system messages
+	// A result that came from a task an autonomous turn started keeps that
+	// turn's origin; this must precede runAgentLoop, whose tag is set-once.
+	ctx = followUpContext(autonomousTagFromSystemMessage(ctx, msg))
+
 	agent := al.GetRegistry().GetDefaultAgent()
 	if agent == nil {
 		return "", fmt.Errorf("no default agent for system message")
 	}
 
-	// Use the origin session for context
-	sessionKey := routing.BuildAgentMainSessionKey(agent.ID)
-
-	// A result that came from a task an autonomous turn started keeps that
-	// turn's origin; this must precede runAgentLoop, whose tag is set-once.
-	ctx = autonomousTagFromSystemMessage(ctx, msg)
-
-	return al.runAgentLoop(ctx, agent, processOptions{
-		SessionKey:      sessionKey,
+	// SendResponse stays false: handleInbound sends the answer, once, as it does for a
+	// person's message.
+	opts := processOptions{
+		SessionKey:      routing.BuildAgentMainSessionKey(agent.ID),
 		Channel:         originChannel,
 		ChatID:          originChatID,
-		UserMessage:     fmt.Sprintf("[System: %s] %s", msg.SenderID, msg.Content),
+		UserMessage:     fmt.Sprintf(systemMessagePrefix+"%s] %s", msg.SenderID, msg.Content),
 		DefaultResponse: "Background task completed.",
-		EnableSummary:   false,
-		SendResponse:    true,
-	})
+	}
+
+	if end := asyncEndOf(msg); end != nil {
+		start := end.start
+		// The agent of the turn before it and no other: the default agent may hold tools
+		// that one does not.
+		var ok bool
+		if agent, ok = al.GetRegistry().GetAgent(start.agentID); !ok {
+			return "", fmt.Errorf("agent %q, which started the background task, no longer exists", start.agentID)
+		}
+		opts.FollowUpOf = start
+		opts.SessionKey = start.sessionKey
+		opts.NoHistory = start.noHistory
+		if end.notice != "" {
+			opts.DefaultResponse = end.notice
+		}
+		// The sender says whose accounts may be read, so it matters only with an owner
+		// configured. Without one it would let this turn act in the person's name: confirm
+		// an order preview that waits for their next message, for one.
+		if _, ok := al.GetConfig().Proactive.OwnerRoute(); ok {
+			opts.SenderID, opts.WebAuthenticated = start.senderID, start.webAuth
+		}
+		kept, orders := end.followUpPrompt(msg.SenderID, msg.Content, tools.FollowUpNote(rootTurnTags(ctx, opts)))
+		opts.SessionMessage, opts.UserMessage = kept, kept+"\n\n"+orders
+	}
+
+	return al.runAgentLoop(ctx, agent, opts)
+}
+
+// rootTurnTags tags ctx with who started the turn, for the tool policy. Origin and sender
+// are set-once, so a tag the caller made stands.
+func rootTurnTags(ctx context.Context, opts processOptions) context.Context {
+	ctx = tools.WithToolOrigin(ctx, tools.OriginForChannel(opts.Channel))
+	ctx = tools.WithToolSender(ctx, opts.SenderID)
+	if opts.WebAuthenticated {
+		ctx = tools.WithWebAuth(ctx)
+	}
+	return tools.WithToolContext(ctx, opts.Channel, opts.ChatID)
 }
 
 // runAgentLoop is the core message processing logic.
@@ -1559,6 +1623,7 @@ func (al *AgentLoop) runAgentLoop(
 			session:        agent.Sessions,
 			pendingResults: make(chan *tools.ToolResult, 16),
 			concurrencySem: make(chan struct{}, maxConcurrentSubTurns), // maxConcurrentSubTurns
+			start:          startOfTurn(agent.ID, opts),
 		}
 		ctx = withTurnState(ctx, rootTS)
 		ctx = WithAgentLoop(ctx, al) // Inject AgentLoop for tool access
@@ -1718,7 +1783,11 @@ func (al *AgentLoop) runAgentLoop(
 
 	// 2. Save user message to session
 	if !opts.SkipAddUserMessage && opts.UserMessage != "" {
-		agent.Sessions.AddMessage(opts.SessionKey, "user", opts.UserMessage)
+		kept := opts.UserMessage
+		if opts.SessionMessage != "" {
+			kept = opts.SessionMessage
+		}
+		agent.Sessions.AddMessage(opts.SessionKey, "user", kept)
 	}
 
 	// 3. Run LLM iteration loop
@@ -2054,6 +2123,8 @@ func (al *AgentLoop) runLLMIteration(
 			}
 		}
 
+		tools.SetNativeSearch(tools.WithToolContext(ctx, opts.Channel, opts.ChatID), agent.Tools, llmOpts)
+
 		// The model that answered: the candidate the fallback chain settled on,
 		// else the active one.
 		calledModel := activeModel
@@ -2260,6 +2331,9 @@ func (al *AgentLoop) runLLMIteration(
 			opts.Report.add(response.Usage, calledModel)
 		}
 		addTurnUsage(ctx, response.Usage)
+		tools.NoteNativeSearch(ctx, "agent", response, map[string]any{
+			"agent_id": agent.ID, "model": calledModel, "iteration": iteration,
+		})
 
 		// Save finishReason to turnState for SubTurn truncation detection
 		if ts := turnStateFromContext(ctx); ts != nil {
@@ -2379,8 +2453,11 @@ func (al *AgentLoop) runLLMIteration(
 			}
 			// Follow-up nudge: on the first iteration only, inject a steering message
 			// so the LLM gets one more chance to call a tool it said it would call.
-			// On iteration 2+ this is skipped and we break normally.
-			if agent.FollowUpNudge && iteration == 1 {
+			// On iteration 2+ this is skipped and we break normally. A model that searched
+			// the web by itself in this answer has acted: asked again, it would search and
+			// answer a second time. Reasoning alone is no answer.
+			searched := strings.TrimSpace(response.Content) != "" && len(response.NativeSearches)+len(response.Citations) > 0
+			if agent.FollowUpNudge && iteration == 1 && !searched {
 				logger.InfoCF("agent", "Follow-up nudge: text-only response on iteration 1, injecting steering message",
 					map[string]any{"agent_id": agent.ID})
 				ephemeralMessages = append(ephemeralMessages, providers.Message{
@@ -2487,7 +2564,7 @@ func (al *AgentLoop) runLLMIteration(
 				// as an inbound system message so processSystemMessage routes it
 				// back to the user via the normal agent loop.
 				asyncCallback := func(_ context.Context, result *tools.ToolResult) {
-					al.deliverAsyncToolResult(ctx, opts, tc, result)
+					al.deliverAsyncToolResult(ctx, tc, result)
 				}
 
 				// Session-scoped tools (seahorse short_grep/short_expand) read the

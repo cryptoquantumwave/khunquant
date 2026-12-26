@@ -278,6 +278,7 @@ func (t *drawdown) candidate(ref string, tier int, dd, line float64, window time
 		DedupKey: DrawdownKey(ref, tier),
 		Severity: sev, Salience: clamp01(0.4 + 0.15*float64(tier)), Subject: "portfolio",
 		Title: title, Detail: detail,
+		Facts: factsLine(say(thai, "Portfolio", "พอร์ต"), signedPct(-dd)+" "+since, fmtMoney(baseline)+" → "+moneyUSD(pf.TotalUSD)),
 		Evidence: map[string]any{
 			"reference": ref, "tier": tier, "drawdown_pct": dd, "line_pct": line, "total_usd": pf.TotalUSD,
 			"baseline_usd": baseline, "unpriced_count": pf.UnpricedCount, "day_date": pf.DayDate,
@@ -363,6 +364,7 @@ func (t *drawdown) rebaseNotice(pf worldmodel.PortfolioView, n, accounts int, no
 		DedupKey: DrawdownRebaseKey(pf.DayDate),
 		Severity: proactive.SeverityNotice, Salience: 0.5, Subject: "portfolio",
 		Title: title, Detail: detail,
+		Facts:    factsLine(say(thai, "Portfolio", "พอร์ต"), say(thai, "change alerts are unreliable today", "การแจ้งเตือนการเปลี่ยนแปลงยังไม่แน่นอนวันนี้")),
 		Evidence: map[string]any{"rebases": n, "account_rebases": accounts, "unpriced_count": pf.UnpricedCount, "day_date": pf.DayDate, "unpriced_truncated": pf.UnpricedTruncated},
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: drawdownWindow, At: now,
 	}

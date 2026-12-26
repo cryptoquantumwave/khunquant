@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
@@ -17,6 +18,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // errDCAJobNotPlanOwned is what handleDCAAutoJob returns for a "dca:" job that is
@@ -39,20 +41,22 @@ func (e *dcaJobNotPlanOwnedError) Error() string {
 
 func (e *dcaJobNotPlanOwnedError) Unwrap() error { return errDCAJobNotPlanOwned }
 
-// dcaNotPlanOwnedNotified remembers the jobs already reported to their chat. It
+// dcaNotPlanOwnedNotified remembers the jobs already reported to their chat, and with false
+// those whose report could not be sent. It
 // is package-level on purpose: setupCronTool, and so the dispatcher closure, is
 // rebuilt on every config reload, and a reload must not repeat the message.
-var dcaNotPlanOwnedNotified sync.Map // job ID -> struct{}
+var dcaNotPlanOwnedNotified sync.Map // job ID -> bool
 
-// dcaNoticePublishTimeout bounds the publish of the notice.
+// dcaNoticePublishTimeout bounds the publish of a notice, each read of the store for one and
+// each mark that it was sent. The words of the agent have a limit of their own.
 const dcaNoticePublishTimeout = 5 * time.Second
 
 // notifyDCAJobNotPlanOwned tells the owner of a DCA job, once per process, that
 // the plan is not running because its schedule is not linked to it. The log line
 // and the recorded job error do not reach the chat, and a recurring buy that has
 // stopped must not go unnoticed. A job with no delivery target is skipped, and a
-// failed publish is retried on the next tick.
-func notifyDCAJobNotPlanOwned(pub ceilingNoticePublisher, job *cron.CronJob, err error) {
+// failed publish is retried on the next tick. copies and desk may be nil.
+func notifyDCAJobNotPlanOwned(pub ceilingNoticePublisher, copies *sentCopies, desk *wording.Desk, job *cron.CronJob, err error) {
 	var owned *dcaJobNotPlanOwnedError
 	if pub == nil || !errors.As(err, &owned) {
 		return
@@ -60,92 +64,137 @@ func notifyDCAJobNotPlanOwned(pub ceilingNoticePublisher, job *cron.CronJob, err
 	if job.Payload.Channel == "" || job.Payload.To == "" {
 		return
 	}
-	if _, already := dcaNotPlanOwnedNotified.LoadOrStore(job.ID, struct{}{}); already {
+	sent, tried := dcaNotPlanOwnedNotified.Load(job.ID)
+	if sent == true {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), dcaNoticePublishTimeout)
-	defer cancel()
-	if perr := pub.PublishOutbound(ctx, bus.OutboundMessage{
-		Channel: job.Payload.Channel,
-		ChatID:  job.Payload.To,
-		Content: fmt.Sprintf(
-			"DCA plan %d (%s) is not running: its schedule is not linked to the plan. "+
-				"Ask me to update the plan's schedule (the same schedule is fine) to re-link it.",
-			owned.PlanID, owned.PlanName),
-	}); perr != nil {
-		dcaNotPlanOwnedNotified.Delete(job.ID)
+	dcaNotPlanOwnedNotified.Store(job.ID, true)
+	d := dcaGateDeps{pub: pub, copies: copies, desk: desk}
+	m := dca.NotLinkedMessage(owned.PlanID, owned.PlanName)
+	m.AtOnce = tried
+	if perr := d.publish(context.Background(), job, "", m); perr != nil {
+		dcaNotPlanOwnedNotified.Store(job.ID, false)
 		logger.WarnCF("dca-gate", "failed to publish the unlinked-plan notice; will retry", map[string]any{
 			"plan_id": owned.PlanID, "job_id": job.ID, "error": perr.Error(),
 		})
 	}
 }
 
-// dcaGateDeps is what the gate needs to report on and stop a plan with a total
-// cap. Every field is optional.
+// dcaGateDeps is what the gate needs to report on a plan, and to stop one with a
+// total cap. Every field is optional.
 type dcaGateDeps struct {
 	jobs dcaJobs
 	pub  ceilingNoticePublisher
 	thai func() bool
+	// silence is what tells the owner that no order is coming; nil never does.
+	silence *dcaSilence
+	// copies writes what was sent into the session of the chat it went to.
+	copies *sentCopies
+	// desk is who writes; nil is code.
+	desk *wording.Desk
 }
 
 func thaiOwner(language func() string) func() bool {
 	return func() bool { return language() == intent.LanguageThai }
 }
 
-// report tells the owner, from code, what a capped plan's runs could not: that one
-// never finished, or that refused orders turned the plan off. Each is marked told
-// only once it was published, so a failed publish is retried on the next tick.
-func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64) {
+// canTell reports whether report has somewhere to send to.
+func (d dcaGateDeps) canTell(job *cron.CronJob) bool {
+	return d.pub != nil && job.Payload.Channel != "" && job.Payload.To != ""
+}
+
+// publish has m written, sends it to the chat the job's results go to and, once it is sent, has
+// it written into that chat's session, with the agent's words marked as such. key names a
+// message that may be sent again (see sentCopies.add), "" for one that is not.
+//
+// The agent's words are waited for on ctx, so that a job that is stopped sends code's text; the
+// send itself has its own time, whatever they took.
+func (d dcaGateDeps) publish(ctx context.Context, job *cron.CronJob, key string, m wording.Message) error {
+	m.Channel, m.ChatID = job.Payload.Channel, job.Payload.To
+	w, err := d.desk.Write(ctx, m)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
 	defer cancel()
-	if d.pub == nil || job.Payload.Channel == "" || job.Payload.To == "" {
-		return
+	if err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{Channel: m.Channel, ChatID: m.ChatID, Content: w.Text}); err != nil {
+		return err
 	}
-	plan, err := store.GetPlan(ctx, planID)
+	d.desk.Sent(w, m.Kind)
+	text := w.Text
+	if w.Words != "" {
+		text = attention.SessionNoteMark + text
+	}
+	d.copies.add(key, m.Channel, m.ChatID, text)
+	return nil
+}
+
+// report tells the owner what a plan's runs did: the receipt of each order and, for a capped
+// plan, that a run never finished or that refused orders turned the plan off. Each is marked
+// told only once it was published, so a failed publish is retried on the next tick.
+//
+// It runs before a run and after it, and only what the run itself left is worth the agent's
+// words. Before it, owed is nil and code writes: what is found then was not told by an earlier
+// run, whatever kept it from that, and an order is not to wait for a model. The keys found
+// are returned, and passed as owed after the run.
+func (d dcaGateDeps) report(ctx context.Context, job *cron.CronJob, cfg *config.Config, store *dca.Store, planID int64, owed map[string]bool) map[string]bool {
+	found := map[string]bool{}
+	if !d.canTell(job) {
+		return found
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+	defer cancel()
+	plan, err := store.GetPlan(sctx, planID)
 	if err != nil {
-		return
+		return found
 	}
-	thai := d.thai != nil && d.thai()
-	paper := cfg.TradingRisk.PaperTradingMode
-	send := func(text string) bool {
-		err := d.pub.PublishOutbound(ctx, bus.OutboundMessage{Channel: job.Payload.Channel, ChatID: job.Payload.To, Content: text})
-		if err != nil {
-			logger.WarnCF("dca-gate", "failed to publish a plan notice; will retry", map[string]any{
-				"plan_id": planID, "error": err.Error(),
-			})
-		}
-		return err == nil
-	}
-	// Writes "told" on its own budget: a slow publish must not leave it unrecorded,
-	// which would send the notice again.
-	record := func(write func(context.Context) error) {
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
-		defer cancel()
-		if err := write(wctx); err != nil {
-			logger.WarnCF("dca-gate", "Could not record a plan notice", map[string]any{"plan_id": planID, "error": err.Error()})
-		}
-	}
-	claims, err := store.UnfinishedClaims(ctx, planID, true)
+	claims, err := store.UnfinishedClaims(sctx, planID, true)
 	if err != nil {
 		logger.WarnCF("dca-gate", "Could not look for unfinished runs", map[string]any{"plan_id": planID, "error": err.Error()})
 	}
-	for _, id := range claims {
-		if send(dca.RunNotFinishedText(thai, paper, plan)) {
-			record(func(c context.Context) error { return store.MarkClaimTold(c, id) })
-		}
-	}
-	receipts, err := store.PendingReceipts(ctx, planID)
+	receipts, err := store.PendingReceipts(sctx, planID)
 	if err != nil {
 		logger.WarnCF("dca-gate", "Could not look for unsent results", map[string]any{"plan_id": planID, "error": err.Error()})
 	}
-	for _, r := range receipts {
-		if send(dca.ReceiptText(thai, plan, r)) {
-			record(func(c context.Context) error { return store.ClearReceipt(c, r.ClaimID) })
+	thai := d.thai != nil && d.thai()
+	paper := cfg.TradingRisk.PaperTradingMode
+	stuck := false // the bus takes nothing: the rest would wait out the timeout one by one
+	// tell sends a message and marks it told. The mark has its own budget: a slow
+	// publish must not leave it unwritten, which would send the message again.
+	tell := func(key string, m wording.Message, mark func(context.Context) error) {
+		found[key] = true
+		if stuck {
+			return
 		}
+		m.AtOnce = m.AtOnce || owed == nil || owed[key]
+		if err := d.publish(ctx, job, key, m); err != nil {
+			stuck = true
+			logger.WarnCF("dca-gate", "failed to publish a plan notice; will retry", map[string]any{
+				"plan_id": planID, "error": err.Error(),
+			})
+			return
+		}
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dcaNoticePublishTimeout)
+		defer cancel()
+		if err := mark(mctx); err != nil {
+			logger.WarnCF("dca-gate", "Could not record a plan notice", map[string]any{"plan_id": planID, "error": err.Error()})
+			return
+		}
+		d.copies.settled(key)
 	}
-	if plan.OffNotice != "" && send(dca.OffAfterFailuresText(thai, paper, plan)) {
-		record(func(c context.Context) error { return store.ClearOffNotice(c, planID) })
+	for _, id := range claims {
+		tell(fmt.Sprintf("claim:%d", id), dca.RunNotFinishedMessage(thai, paper, plan),
+			func(c context.Context) error { return store.MarkClaimTold(c, id) })
 	}
+	for _, r := range receipts {
+		tell(fmt.Sprintf("receipt:%d:%d", r.ClaimID, r.ExecID), dca.ReceiptMessage(thai, plan, r),
+			func(c context.Context) error { return store.ClearReceipt(c, r) })
+	}
+	if plan.OffNotice != "" {
+		tell(fmt.Sprintf("off:%d", planID), dca.OffMessage(thai, paper, plan),
+			func(c context.Context) error { return store.ClearOffNotice(c, planID) })
+	}
+	return found
 }
 
 // stopIfOver switches off the job of a capped plan that will not run again, once
@@ -219,16 +268,24 @@ func handleDCAAutoJob(
 		}
 	}
 
-	// A capped plan reports before the checks below, which a plan it has turned off
-	// does not get past.
+	// Before the checks below, which a plan that has turned itself off does not get
+	// past.
+	owed := d.report(ctx, job, cfg, dcaStore, planID, nil)
 	if plan.MaxTotalExec > 0 {
-		d.report(ctx, job, cfg, dcaStore, planID)
 		d.stopIfOver(ctx, job, dcaStore, planID)
 		if plan.Finished() {
 			logger.DebugCF("dca-gate", "Plan finished, skipping", map[string]any{"plan_id": planID})
 			return "plan finished", nil
 		}
 	}
+
+	// Any check but one whose condition could not be read ends a run of those.
+	unchecked := false
+	defer func() {
+		if d.silence != nil && !unchecked {
+			d.silence.checked(planID)
+		}
+	}()
 
 	// A plan whose mandate took over (the sync switches this job off, and records it
 	// first) is executed by the dca.execute workflow; this job must not also buy.
@@ -271,19 +328,30 @@ func handleDCAAutoJob(
 	if plan.Trigger != nil {
 		p, err := broker.CreateProviderForAccount(plan.Provider, plan.Account, cfg)
 		if err != nil {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, true)
 			return "", fmt.Errorf("dca-gate: create provider %q: %w", plan.Provider, err)
 		}
 		md, ok := p.(broker.MarketDataProvider)
 		if !ok {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
 			return "", fmt.Errorf("dca-gate: provider %q does not support market data", plan.Provider)
 		}
 
 		j, err := dca.EvaluatePlanTrigger(ctx, plan, md, processNow())
+		if err != nil || !j.Judged && j.BarEnd.IsZero() {
+			unchecked = true
+			d.notChecked(ctx, job, cfg, dcaStore, plan, false)
+		}
 		if err != nil {
 			return "", fmt.Errorf("dca-gate: trigger evaluation for plan %d: %w", planID, err)
 		}
 		if !j.Judged {
 			logger.DebugCF("dca-gate", "No closed candle recent enough, not judged", map[string]any{"plan_id": planID})
+			if !j.BarEnd.IsZero() {
+				d.noNewCandles(ctx, job, cfg, dcaStore, plan, p.Category(), j.BarEnd)
+			}
 			return "condition not judged", nil
 		}
 		if j.BarMS > 0 {
@@ -295,6 +363,7 @@ func handleDCAAutoJob(
 		if !j.Met {
 			logger.DebugCF("dca-gate", "Trigger condition not met, skipping LLM", map[string]any{
 				"plan_id":    planID,
+				"market":     plan.ConditionSymbol(),
 				"expression": plan.Trigger.Expression,
 				"snapshot":   j.Snapshot.FormatSnapshot(),
 			})
@@ -307,14 +376,19 @@ func handleDCAAutoJob(
 	}
 
 	if cronTool == nil {
+		d.notPlaced(ctx, job, cfg, dcaStore, planID, dca.ToolOff)
 		return "", fmt.Errorf("dca-gate: no cronTool configured for plan %d", planID)
 	}
 	// The turn may execute this plan and no other: execute_dca_order checks the
 	// plan_id it is given against this scope.
-	ctx = tools.WithAutomationScope(ctx, tools.AutomationScope{JobName: job.Name, DCAPlanID: planID})
-	res, err := cronTool.ExecuteJob(ctx, job)
+	scope := tools.AutomationScope{JobName: job.Name, DCAPlanID: planID}
+	var res string
+	if d.canTell(job) {
+		res, err = d.runReported(ctx, job, cfg, dcaStore, cronTool, plan, owed)
+	} else {
+		res, err = cronTool.ExecuteJob(tools.WithAutomationScope(ctx, scope), job)
+	}
 	if plan.MaxTotalExec > 0 {
-		d.report(ctx, job, cfg, dcaStore, planID)
 		d.stopIfOver(ctx, job, dcaStore, planID)
 	}
 	return res, err

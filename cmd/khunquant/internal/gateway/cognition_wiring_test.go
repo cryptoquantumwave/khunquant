@@ -214,8 +214,8 @@ func TestCognitionAssembly_LegacyHeartbeatOverBudgetIsSkipped(t *testing.T) {
 	if res == nil || res.IsError {
 		t.Fatalf("a skipped tick returned %+v, want a silent result", res)
 	}
-	if st := f.services.Cognition.sched.Stats(); len(st.Budget) != 0 {
-		t.Errorf("a skipped tick was charged: %+v", st.Budget)
+	if got := f.services.Cognition.sched.Stats().Budget["heartbeat_legacy"]; got != (cognition.BudgetUse{Skipped: 1}) {
+		t.Errorf("a skipped tick is counted as %+v, want a skip and no charge", got)
 	}
 }
 

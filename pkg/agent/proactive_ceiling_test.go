@@ -46,6 +46,8 @@ func mayCallInProactiveTurn(name string, kind proactive.TurnKind) bool {
 		return true
 	case name == tools.NameToolSearchRegex || name == tools.NameToolSearchBM25:
 		return false // built over the shared registry, not the turn's clone
+	case name == tools.NameListRecentNotices:
+		return false // answers the owner's questions only
 	case name == tools.NameWebFetch:
 		return kind == proactive.TurnHeartbeatLegacy // a model-chosen URL
 	}

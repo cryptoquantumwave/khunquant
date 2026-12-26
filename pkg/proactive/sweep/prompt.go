@@ -43,8 +43,8 @@ func safeWord(s string, max int) string {
 }
 
 // RenderHandled lists the topics the triggers already decided, one line each, in
-// the order of the strongest first (newest first within a severity), at most
-// MaxHandledTopics. A topic is shown once per key.
+// the order of the strongest first (newest first within a severity), after one that is
+// explained in words, at most MaxHandledTopics. A topic is shown once per key.
 func RenderHandled(topics []Topic) string {
 	if len(topics) == 0 {
 		return "(none)"
@@ -59,6 +59,9 @@ func RenderHandled(topics []Topic) string {
 		uniq = append(uniq, t)
 	}
 	sort.SliceStable(uniq, func(i, j int) bool {
+		if a, b := uniq[i].Says != "", uniq[j].Says != ""; a != b {
+			return a
+		}
 		if uniq[i].Severity != uniq[j].Severity {
 			return uniq[i].Severity > uniq[j].Severity
 		}
@@ -72,6 +75,10 @@ func RenderHandled(topics []Topic) string {
 		if i == MaxHandledTopics {
 			fmt.Fprintf(&b, "- (and %d more)\n", len(uniq)-i)
 			break
+		}
+		if t.Says != "" {
+			fmt.Fprintf(&b, "- %s: %s\n", safeWord(t.Key, maxTopicRunes), t.Says)
+			continue
 		}
 		if t.Asset != "" {
 			fmt.Fprintf(&b, "- %s (%s)\n", safeWord(t.Key, maxTopicRunes), safeWord(t.Asset, 20))

@@ -26,10 +26,37 @@ export interface ProactiveStatus {
     digest: boolean
   }
   downgrades: string[]
+  agentic: AgenticSettings
+  // About what one notice in the agent's voice costs, in tokens.
+  voice_tokens_per_notice: number
   validation_error: string
   subsystems: Subsystems
   // trading_risk.paper_trading_mode, read-only here; it is set on the Config page.
   paper_trading_mode: boolean
+}
+
+export type AgenticMode = "full" | "low" | "custom"
+export type Writer = "agent" | "template"
+
+// Who writes the messages the assistant sends of its own accord.
+export interface AgenticSettings {
+  mode: AgenticMode
+  features: AgenticFeature[]
+  // What the background check does while the template writes it: nothing unless sweep, and
+  // never the owner's own instructions in HEARTBEAT.md.
+  heartbeat: { sweep: boolean; own_tasks: boolean }
+}
+
+export interface AgenticFeature {
+  feature: string
+  // False while not all of its messages follow the setting: the page does not offer it.
+  wired: boolean
+  // The choice kept for Custom, the one of the mode in effect, and who writes as things are.
+  custom: Writer
+  writer: Writer
+  now: Writer
+  // Why now is not writer: cognition_off or no_owner.
+  why?: string
 }
 
 export interface PerceptionSettings {
@@ -102,6 +129,9 @@ export interface ModesInput {
   attention_mode?: string
   daily_budget?: number
   digest?: boolean
+  agentic_mode?: AgenticMode
+  // Only the features named are changed.
+  agentic_custom?: Record<string, Writer>
 }
 
 export interface ProfileHours {

@@ -110,3 +110,10 @@ func (p *Provider) Chat(ctx context.Context, msgs []protocoltypes.Message, tools
 	}
 	return e.ChatWith(ctx, p.live, msgs, tools, model, options)
 }
+
+// HasNativeSearch reports whether the script answers a news search (providers.NativeSearcher).
+// It is asked on every use, because a script is installed after the start.
+func (p *Provider) HasNativeSearch() bool {
+	e := attached.Load()
+	return e != nil && p.mode == ModeScripted && e.scriptsNewsSearch()
+}

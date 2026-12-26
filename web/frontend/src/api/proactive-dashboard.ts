@@ -113,6 +113,9 @@ export interface DashboardMetrics {
   critical_recall: Metric<number>
   median_queue_latency_seconds: Metric<number>
   llm_usage_per_day: Metric<{ day: string; wakes: number; tokens: number }[]>
+  // Notices sent from the template, and heartbeats not run, because the budget had
+  // nothing left for them.
+  budget_skips_today: Metric<{ notices: number; heartbeats: number }>
   post_alert_trading: Metric<HarmMetric>
   approval_rates: Metric<ApprovalRate[]>
   learning_per_day: Metric<
@@ -120,8 +123,17 @@ export interface DashboardMetrics {
   >
 }
 
+// How today's messages of one feature that were the agent's to write went out, since the
+// gateway started. last is why the latest came from the template, absent when it did not.
+export interface WriterCount {
+  agent: number
+  template?: Record<string, number>
+  last?: string
+}
+
 export interface MetricsResponse extends ManageEnvelope {
   metrics?: DashboardMetrics
+  writers_today?: Record<string, WriterCount>
 }
 
 export function getMetrics(days: number): Promise<MetricsResponse> {

@@ -397,7 +397,7 @@ func TestScheduler_BudgetFallback(t *testing.T) {
 	if got := ev.all(); !slices.Equal(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
-	if st := s.Stats(); st.Budget["proactive"] != (BudgetUse{Wakes: 1, InputTokens: 60, OutputTokens: 40}) {
+	if st := s.Stats(); st.Budget["proactive"] != (BudgetUse{Wakes: 1, InputTokens: 60, OutputTokens: 40, Skipped: 2}) {
 		t.Fatalf("Stats.Budget = %+v", st.Budget)
 	}
 }

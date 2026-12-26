@@ -192,7 +192,7 @@ func (t triggerStage) Evaluate(ctx context.Context, v engine.View, d engine.Diff
 	return t.r.Evaluate(ctx, wv, wd)
 }
 
-func (t triggerStage) Committed(ctx context.Context, ids []string) { t.r.Committed(ctx, ids) }
+func (t triggerStage) Committed(ctx context.Context, ids, unheard []string) { t.r.Committed(ctx, ids, unheard...) }
 
 // collector is the replay's notify and cognition. It receives the decisions of each
 // event together, as the default dispatcher hands them to the outbox, and groups the

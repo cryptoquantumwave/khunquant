@@ -180,7 +180,9 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 	}
 	var longest time.Duration
 	for _, src := range srcs {
-		longest = max(longest, src.ExpectedEvery)
+		if !src.FailuresOnly { // its silence says nothing about whether the gateway ran
+			longest = max(longest, src.ExpectedEvery)
+		}
 	}
 	// resumeAt: the host slept (or the process was stopped) since the last evaluation.
 	// That time is the gateway's own gap, not a source's silence; the poller has not
@@ -257,7 +259,7 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 		// reported since the resume is not held for a period that may be a whole bar.
 		failed := demanded && sv.Degraded && !sv.LastErrorAt.Before(resumeAt) &&
 			now.Sub(resumeAt) >= PriceCrossPollInterval+staleResumeGrace
-		if !heard && !failed && now.Sub(resumeAt) < src.ExpectedEvery+staleResumeGrace {
+		if !src.FailuresOnly && !heard && !failed && now.Sub(resumeAt) < src.ExpectedEvery+staleResumeGrace {
 			// Just resumed and the source has not spoken yet: it has had no chance. No
 			// new outage is announced, and one announced before the suspension is
 			// neither renewed nor cleared on no news.
@@ -265,7 +267,7 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			continue
 		}
 		limit := time.Duration(float64(src.ExpectedEvery) * t.p.Factor)
-		quiet = silent > limit
+		quiet = silent > limit && !src.FailuresOnly
 		need := staleUnreadableAfter
 		if src.UnreadableAfter > 0 {
 			need = src.UnreadableAfter
@@ -295,13 +297,14 @@ func (t *dataStale) Evaluate(_ context.Context, v worldmodel.View, _ worldmodel.
 			out = append(out, t.staleCandidate(src, cur.N, silent, unreadable, now, v))
 			t.cfg.stats().StaleFired.Add(1)
 		// Not back while it still reports a failure, however few reports since a
-		// restart.
-		case !bad && !broken && cur.Stale && heard:
+		// restart; nor, for a source judged by its reports alone, before one says so.
+		case !bad && !broken && cur.Stale && heard && (!src.FailuresOnly || !sv.LastOKAt.IsZero()):
 			cur.Stale = false
 			back := t.recoveredCandidate(src, cur.N, now)
 			back.Detail = t.stillMissing(src.Name, v)
 			if back.Detail != "" {
-				back.Evidence["still_line"] = back.Detail // the digest prints it
+				pf, _ := v.Portfolio()
+				back.Evidence["accounts_still"] = notClosed(pf.Missing, pf.MissingClasses)
 			}
 			recovery = back.Evidence
 			out = append(out, back)
@@ -328,6 +331,8 @@ func sourceNoun(thai bool, name string) string {
 		return say(thai, "Portfolio data", "ข้อมูลพอร์ต")
 	case "futures":
 		return say(thai, "Futures data", "ข้อมูลฟิวเจอร์ส")
+	case newsSource:
+		return say(thai, "News", "ข่าว")
 	}
 	return say(thai, "The "+name+" data", "ข้อมูล "+name)
 }
@@ -417,6 +422,17 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 		"Alerts that rely on it aren't being checked until it's back.",
 		"การแจ้งเตือนที่ใช้ข้อมูลนี้จะยังไม่ถูกตรวจจนกว่าจะกลับมาครับ"))
 	detail := strings.Join(lines, "\n")
+	state := say(thai, "nothing for ", "เงียบไป ") + silentFor
+	switch {
+	case unreadable && justNow:
+		state = say(thai, "can't be read", "อ่านไม่ได้")
+	case unreadable:
+		state = say(thai, "can't be read, ", "อ่านไม่ได้ ") + state
+	}
+	facts := factsLine(who, state, say(thai, "normally every ", "ปกติทุก ")+every)
+	if src.Name == newsSource {
+		title, detail, facts = newsStaleText(thai, sv.Reason, lastOK, at)
+	}
 	ev := map[string]any{
 		"source": src.Name, "reason": reason, "silent_seconds": int64(silent / time.Second),
 		"expected_seconds": int64(src.ExpectedEvery / time.Second), "outage": n,
@@ -433,7 +449,7 @@ func (t *dataStale) staleCandidate(src StaleSource, n int, silent time.Duration,
 	return proactive.Candidate{
 		DedupKey: StaleKey(src.Name, n),
 		Severity: proactive.SeverityWarning, Salience: 0.6, Subject: "source:" + cleanKeyToken(src.Name),
-		Title: title, Detail: detail,
+		Title: title, Detail: detail, Facts: facts,
 		Evidence: ev,
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleWindow, At: at,
 	}
@@ -520,6 +536,7 @@ func (t *dataStale) recoveredCandidate(src StaleSource, n int, at time.Time) pro
 		DedupKey: StaleClearKey(src.Name, n),
 		Severity: proactive.SeverityInfo, Salience: 0.2, Subject: "source:" + cleanKeyToken(src.Name),
 		Title:    title,
+		Facts:    factsLine(sourceNoun(thai, src.Name), say(thai, "back", "กลับมาแล้ว")),
 		Evidence: map[string]any{"source": src.Name, "outage": n},
 		Trust:    proactive.TrustSystem, Compose: proactive.ComposeTemplate, DedupWindow: staleRecoveredWindow, At: at,
 	}

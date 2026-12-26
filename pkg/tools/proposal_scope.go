@@ -106,7 +106,8 @@ func ProposalScopeFrom(ctx context.Context) *ProposalScope {
 // an earlier turn may have saved from the web), find_skills and load_skill (skill
 // text from a registry), short_grep and short_expand (earlier conversation, which
 // may hold fetched pages), list_intents (inferred intents, written by a model that
-// may have read a page), the tool-search tools, and every MCP tool.
+// may have read a page), list_recent_notices (titles of news and of what an outside system
+// sent), the tool-search tools, and every MCP tool.
 var trustedDataTools = map[string]bool{
 	NameRespondProactive: true, NameProposeOrder: true, NameRemember: true,
 

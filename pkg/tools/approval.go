@@ -330,6 +330,13 @@ func checkApproval(ctx context.Context, name string, args map[string]any, declar
 		return nil
 	}
 
+	// A follow-up carries the sender of the person it goes on for, but the call is not
+	// one they asked for in a message: it neither asks for an approval nor uses one up.
+	if IsFollowUp(ctx) {
+		return policyRefusal(name, name+" requires operator approval, which a turn that goes on after a "+
+			"background task cannot ask for. "+sendAgain)
+	}
+
 	channel, chatID, sender := ToolChannel(ctx), ToolChatID(ctx), ToolSender(ctx)
 	if channel == "" || chatID == "" || sender == "" {
 		// No identity to bind the approval to means nobody could ever approve

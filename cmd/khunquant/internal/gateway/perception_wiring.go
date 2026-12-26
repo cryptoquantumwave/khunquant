@@ -12,6 +12,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/sources"
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/engine"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive/sweep"
 	"github.com/cryptoquantumwave/khunquant/pkg/replay"
@@ -67,6 +68,7 @@ func (a agentTurnRunner) RunProactiveTurn(ctx context.Context, req engine.TurnRe
 		Model:          req.Model,
 		DeliverNow:     req.DeliverNow,
 		InterventionID: req.InterventionID,
+		Voice:          req.Voice,
 	})
 	return engine.TurnResult{
 		Decisions: res.Decisions, FinalText: res.FinalText, ContractViolated: res.ContractViolated,
@@ -187,6 +189,10 @@ func buildPerception(d assemblyDeps, ob *attention.Outbox) *perceptionRuntime {
 	rt.attachWorldModel(d, &opts)
 	rt.attachTriggers(&d, &opts) // before the sources: the market source reads d.Demands
 	rt.attachIntents(d, &opts)
+	if rt.worldModel != nil {
+		view, data := rt.worldModel.store.View(), portfolioConfig(d)
+		ob.SetDataView(func() proactive.DataView { return data.DataStates(view) })
+	}
 	if d.Policy != nil && d.Policy.store != nil {
 		opts.Housekeepers = append(opts.Housekeepers, d.Policy.store) // trims policy_decisions
 	}
@@ -306,6 +312,8 @@ type perceptionStatsResponse struct {
 		Composed   uint64 `json:"composed"`
 		Silent     uint64 `json:"silent"`
 		Failed     uint64 `json:"failed"`
+		Refused    uint64 `json:"refused"` // twice, so that the template went out
+		Retried    uint64 `json:"retried"` // asked a second time
 		Protective uint64 `json:"protective"`
 	} `json:"composer"`
 }
@@ -361,6 +369,7 @@ func (rt *perceptionRuntime) stats() *perceptionStatsResponse {
 	if rt.composer != nil {
 		c := rt.composer.Stats()
 		out.Composer.Composed, out.Composer.Silent, out.Composer.Failed, out.Composer.Protective = c.Composed, c.Silent, c.Failed, c.Protective
+		out.Composer.Refused, out.Composer.Retried = c.Refused, c.Retried
 	}
 	return out
 }

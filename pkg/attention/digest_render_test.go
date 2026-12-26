@@ -75,9 +75,12 @@ func ownerDigest() []Decision {
 	}
 }
 
+// marketQuiet is the live state behind ownerDigest.
+var marketQuiet = dataView(src("market", proactive.DataQuiet, bkkAt(0, 19, 0), bkkAt(0, 19, 0)))
+
 func TestRenderDigest_OwnersFiveItems_English(t *testing.T) {
 	items := ownerDigest()
-	title, body, _ := renderDigest(items, false)
+	title, body, _ := (&Digest{Items: items}).render(marketQuiet)
 	if title != "Daily digest — 5 items" {
 		t.Fatalf("title = %q", title)
 	}
@@ -86,7 +89,7 @@ func TestRenderDigest_OwnersFiveItems_English(t *testing.T) {
 		"• Market data: paused since 19:00",
 		"• Portfolio data: paused 19:10–21:13, back to normal",
 		"External alert: btc-news",
-		"• Alert received",
+		"• 18:00 · Alert received",
 	}, "\n")
 	if body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", body, want)
@@ -102,7 +105,7 @@ func TestRenderDigest_OwnersFiveItems_English(t *testing.T) {
 }
 
 func TestRenderDigest_OwnersFiveItems_Thai(t *testing.T) {
-	title, body, _ := renderDigest(ownerDigest(), true)
+	title, body, _ := (&Digest{Items: ownerDigest(), Thai: true}).render(marketQuiet)
 	if title != "สรุปประจำวัน — 5 รายการ" {
 		t.Fatalf("title = %q", title)
 	}
@@ -111,7 +114,7 @@ func TestRenderDigest_OwnersFiveItems_Thai(t *testing.T) {
 		"• ข้อมูลตลาด: ไม่มีข้อมูลเข้าตั้งแต่ 19:00",
 		"• ข้อมูลพอร์ต: ไม่มีข้อมูลเข้า 19:10–21:13 แล้วกลับมาปกติ",
 		"การแจ้งเตือนจากภายนอก: btc-news",
-		"• ได้รับการแจ้งเตือน",
+		"• 18:00 · ได้รับการแจ้งเตือน",
 	}, "\n")
 	if body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", body, want)
@@ -129,16 +132,16 @@ func TestRenderDigest_StaleShapes(t *testing.T) {
 		{"unreadable and recovered", []Decision{
 			quiet("market", 1, t0, "unreadable"), back("b", "market", 1, t0.Add(30*time.Minute)),
 		}, "• Market data: unreadable 09:00–09:30, back to normal"},
-		{"still down, unreadable", []Decision{quiet("futures", 1, t0, "unreadable")}, "• Futures data: unreadable since 09:00"},
+		{"still down, unreadable", []Decision{quiet("futures", 1, t0, "unreadable")}, "• Futures data: unreadable when last known, at 09:00"},
 		{"two outages", []Decision{
 			quiet("portfolio", 1, t0, "quiet"), back("b1", "portfolio", 1, t0.Add(10*time.Minute)),
 			quiet("portfolio", 2, t0.Add(time.Hour), "quiet"), back("b2", "portfolio", 2, t0.Add(80*time.Minute)),
-		}, "• Portfolio data: paused 09:00–09:10, back to normal; paused 10:00–10:20, back to normal"},
+		}, "• Portfolio data: paused 09:00–09:10; paused 10:00–10:20, back to normal"},
 		{"recovered, then down again", []Decision{
 			quiet("portfolio", 1, t0, "quiet"), back("b1", "portfolio", 1, t0.Add(10*time.Minute)),
 			quiet("portfolio", 2, t0.Add(time.Hour), "quiet"),
-		}, "• Portfolio data: paused 09:00–09:10, back to normal; paused since 10:00"},
-		{"unknown source name", []Decision{quiet("my-feed", 1, t0, "quiet")}, "• Data source my-feed: paused since 09:00"},
+		}, "• Portfolio data: paused 09:00–09:10; paused when last known, at 10:00"},
+		{"unknown source name", []Decision{quiet("my-feed", 1, t0, "quiet")}, "• Data source my-feed: paused when last known, at 09:00"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -181,7 +184,7 @@ func TestRenderDigest_IdenticalLinesCollapse(t *testing.T) {
 		item("e", "external:x:2", "x", "x", notice, 0.4, t0.Add(time.Second), ReasonInfoToDigest),
 	}
 	title, body, _ := renderDigest(items, false)
-	want := "BTC/USDT\n• BTC moved (×3)\nExternal alert: x\n• Alert received (×2)"
+	want := "BTC/USDT\n• 09:00 · BTC moved (×3)\nExternal alert: x\n• 09:00 · Alert received (×2)"
 	if title != "Daily digest — 5 items" || body != want {
 		t.Fatalf("%q\n%s\nwant\n%s", title, body, want)
 	}
@@ -199,11 +202,11 @@ func TestRenderDigest_NewsAndFallbacks(t *testing.T) {
 	}
 	items[4].Candidate.Quote = "[bank](https://evil.example)"
 	_, body, _ := renderDigest(items, false)
-	want := "News\n• BTC: a regulation update that looks positive (high impact).\n• SOL, hack (high impact, likely down)\n• ETH: เหตุแฮ็ก ซึ่งดูเป็นลบ (ผลกระทบสูง) ครับ\nExternal alert: old-name\n• Alert received\nExternal alert: evil name\n• Alert received\nGeneral\n• something"
+	want := "News\n• 09:00 · BTC: a regulation update that looks positive (high impact).\n• 09:00 · SOL, hack (high impact, likely down)\n• 09:00 · ETH: เหตุแฮ็ก ซึ่งดูเป็นลบ (ผลกระทบสูง) ครับ\nExternal alert: old-name\n• 09:00 · Alert received\nExternal alert: evil name\n• 09:00 · Alert received\nGeneral\n• 09:00 · something"
 	if body != want {
 		t.Fatalf("body =\n%s\nwant\n%s", body, want)
 	}
-	if _, body, _ = renderDigest(items[3:4], true); body != "ทั่วไป\n• something" {
+	if _, body, _ = renderDigest(items[3:4], true); body != "ทั่วไป\n• 09:00 · something" {
 		t.Fatalf("thai fallback = %q", body)
 	}
 }

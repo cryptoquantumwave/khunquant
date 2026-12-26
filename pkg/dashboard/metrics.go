@@ -7,7 +7,9 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/approval"
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
+	"github.com/cryptoquantumwave/khunquant/pkg/cognition"
 	"github.com/cryptoquantumwave/khunquant/pkg/feedback"
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
 // HarmSource is the harm guardrail's source (*feedback.Service). It is read here, for
@@ -63,6 +65,10 @@ type Metrics struct {
 	// LLMUsagePerDay: cognition_usage by day, wakes and input+output tokens summed over
 	// kinds. Value [{day, wakes, tokens}] for the days with a row. Nil without the table or rows.
 	LLMUsagePerDay Metric `json:"llm_usage_per_day"`
+	// BudgetSkipsToday: what today's cognition budget had nothing left for. Value {notices,
+	// heartbeats}: notices that went out from the template instead of in the agent's words,
+	// and heartbeats that did not run. Nil when cognition recorded nothing today.
+	BudgetSkipsToday Metric `json:"budget_skips_today"`
 	// PostAlertTrading is the harm guardrail (feedback.HarmMetric), over its own fixed
 	// window of complete days. SHOWN, NEVER OPTIMISED: nothing may read it to decide.
 	PostAlertTrading Metric `json:"post_alert_trading"`
@@ -77,6 +83,11 @@ type Metrics struct {
 	// low_acceptance (reason) and holdout (the holdout flag). Nil when no decision of the
 	// period carries a learning mark (learning is off, or has not decided yet).
 	LearningPerDay Metric `json:"learning_per_day"`
+}
+
+type budgetSkips struct {
+	Notices    int `json:"notices"`
+	Heartbeats int `json:"heartbeats"`
 }
 
 type daySends struct {
@@ -323,11 +334,12 @@ func (r *Reader) feedbackMetrics(ctx context.Context, out *Metrics, start int64,
 // usageMetric reads cognition_usage, whose day is already an owner-local date.
 func (r *Reader) usageMetric(ctx context.Context, out *Metrics, dayList []string) error {
 	out.LLMUsagePerDay = none("the model scheduler (proactive.cognition) recorded no usage")
+	out.BudgetSkipsToday = none("the model scheduler (proactive.cognition) recorded nothing today")
 	if ok, err := r.hasTable(ctx, "cognition_usage"); err != nil || !ok {
 		return err
 	}
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT day, SUM(wakes), SUM(input_tokens) + SUM(output_tokens) FROM cognition_usage WHERE day >= ? AND day <= ? GROUP BY day ORDER BY day`,
+		`SELECT day, SUM(wakes), SUM(input_tokens) + SUM(output_tokens) FROM cognition_usage WHERE day >= ? AND day <= ? AND kind NOT LIKE '%:skipped' GROUP BY day ORDER BY day`,
 		dayList[0], dayList[len(dayList)-1])
 	if err != nil {
 		return err
@@ -347,7 +359,22 @@ func (r *Reader) usageMetric(ctx context.Context, out *Metrics, dayList []string
 	if len(list) > 0 {
 		out.LLMUsagePerDay = val(list)
 	}
-	return nil
+	return r.budgetSkips(ctx, out, dayList[len(dayList)-1])
+}
+
+// budgetSkips reads the rows that count, in wakes, the jobs the budget refused today.
+func (r *Reader) budgetSkips(ctx context.Context, out *Metrics, today string) error {
+	var rows int
+	var s budgetSkips
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(CASE kind WHEN ? THEN wakes END), 0), COALESCE(SUM(CASE kind WHEN ? THEN wakes END), 0)
+		   FROM cognition_usage WHERE day = ?`,
+		cognition.SkippedKind(proactive.TurnProactive), cognition.SkippedKind(proactive.TurnHeartbeatLegacy), today).
+		Scan(&rows, &s.Notices, &s.Heartbeats)
+	if err == nil && rows > 0 {
+		out.BudgetSkipsToday = val(s)
+	}
+	return err
 }
 
 // approvalMetric groups the period's proposals into the tiers of the policy.

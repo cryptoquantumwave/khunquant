@@ -1,6 +1,9 @@
 package snapshot
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Position represents a single asset holding within a snapshot.
 // It is market-agnostic: Source can be an exchange, broker, or any other provider.
@@ -27,6 +30,30 @@ type Snapshot struct {
 	Label      string // "daily", "heartbeat", "pre-rebalance"
 	Note       string
 	Positions  []Position
+}
+
+// MetaPriceSource is the Position.Meta key that says where Price and Value came from when
+// that is not a quote. It is absent from a position priced with a quote, and from an
+// unpriced one.
+const MetaPriceSource = "price_source"
+
+// The values of MetaPriceSource: both are the broker's own position data.
+const (
+	PriceSourceMarketValue = "broker_market_value"
+	PriceSourceLastPrice   = "broker_last_price"
+)
+
+// BrokerPriced lists, sorted and without duplicates, the holdings valued from the broker's
+// position data and not from a quote, as "exchange/account:ASSET".
+func (s *Snapshot) BrokerPriced() []string {
+	var out []string
+	for _, p := range s.Positions {
+		if p.Meta[MetaPriceSource] != "" {
+			out = append(out, accountLabel(p.Source, p.Account)+":"+p.Asset)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // QueryFilter controls which snapshots are returned by QuerySnapshots.

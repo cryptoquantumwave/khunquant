@@ -180,7 +180,7 @@ func TestDCADue_RealEventThroughTheRealModelAndRegistry(t *testing.T) {
 		for _, c := range cs {
 			ids = append(ids, c.ID)
 		}
-		stage.Committed(ctx, ids)
+		stage.Committed(ctx, ids, nil)
 		return cs
 	}
 	if cs := feed(candle); len(cs) != 0 {

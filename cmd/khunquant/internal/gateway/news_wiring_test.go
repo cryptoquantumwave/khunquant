@@ -52,6 +52,11 @@ func newNewsProxy(t *testing.T) *newsProxy {
 			http.Redirect(w, r, "http://localhost:8080/admin", http.StatusFound)
 		case "redirect-meta.example.com":
 			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+		case "vertexaisearch.cloud.google.com": // Google's forwarding addresses
+			http.Redirect(w, r, map[string]string{
+				"/grounding-api-redirect/one": "http://news.example.com/a", "/grounding-api-redirect/two": "http://wire.sample.org/b",
+				"/grounding-api-redirect/inside": "http://169.254.169.254/latest/meta-data/",
+			}[r.URL.Path], http.StatusFound)
 		case "loop.example.com":
 			http.Redirect(w, r, "http://loop.example.com/again", http.StatusFound)
 		case "pdf.example.com":

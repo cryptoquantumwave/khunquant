@@ -18,7 +18,7 @@ var llmFailures = map[string]string{
 // LLM applies the first active llm rule that matches a model call: the delay to wait
 // (llm_latency, which the caller waits through Hold so a settle sees it) or the provider
 // error to return (llm_error). turn is a turn kind or "complete"; caller is
-// news|news_search|seahorse|complete for providers.Complete calls.
+// news|news_search|web_search|seahorse|complete for providers.Complete calls.
 func (i *Injector) LLM(_ context.Context, turn, caller, _ string) (time.Duration, error) {
 	f := i.pick(func(l layer) bool { return l == layerLLM }, &request{venue: venueLLM, turn: turn, caller: caller})
 	if f == nil {

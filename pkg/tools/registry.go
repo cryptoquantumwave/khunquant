@@ -380,37 +380,40 @@ func (r *ToolRegistry) GetDefinitions() []map[string]any {
 // ToProviderDefs converts tool definitions to provider-compatible format.
 // This is the format expected by LLM provider APIs.
 func (r *ToolRegistry) ToProviderDefs() []providers.ToolDefinition {
-	return r.toProviderDefs(nil)
+	return r.toProviderDefs(context.Background(), nil)
 }
 
 // ToProviderDefsFor is ToProviderDefs for one turn: the same definitions in the
 // same order, minus the tools the turn's origin and automation scope may not
 // call. It uses turnMayCall, the predicate ExecuteWithContext enforces, so an
-// autonomous turn is never shown a tool it would be refused; a turn a person
-// started gets exactly what ToProviderDefs returns.
+// autonomous turn is never shown a tool it would be refused.
 func (r *ToolRegistry) ToProviderDefsFor(ctx context.Context) []providers.ToolDefinition {
-	return r.toProviderDefs(func(name string) bool { return turnMayCall(ctx, name) })
+	return r.toProviderDefs(ctx, func(name string) bool { return turnMayCall(ctx, name) })
 }
 
 // toProviderDefs builds the definition list; visible, when non-nil, is asked
-// about each registered name (the key ExecuteWithContext looks tools up by).
-func (r *ToolRegistry) toProviderDefs(visible func(name string) bool) []providers.ToolDefinition {
+// about each registered name (the key ExecuteWithContext looks tools up by). A tool that
+// ctx's turn could only call in vain is left out (turnSelective).
+func (r *ToolRegistry) toProviderDefs(ctx context.Context, visible func(name string) bool) []providers.ToolDefinition {
+	// The tools are asked without the lock: one may look into the registry itself.
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-
 	sorted := r.sortedToolNames()
+	registeredTools := make([]Tool, len(sorted))
+	for i, name := range sorted {
+		if entry := r.tools[name]; entry.IsCore || entry.TTL > 0 {
+			registeredTools[i] = entry.Tool
+		}
+	}
+	r.mu.RUnlock()
+
 	definitions := make([]providers.ToolDefinition, 0, len(sorted))
-	for _, registered := range sorted {
-		entry := r.tools[registered]
-
-		if !entry.IsCore && entry.TTL <= 0 {
-			continue
-		}
-		if visible != nil && !visible(registered) {
+	for i, registered := range sorted {
+		tool := registeredTools[i]
+		if tool == nil || (visible != nil && !visible(registered)) || !shownIn(ctx, tool) {
 			continue
 		}
 
-		schema := ToolToSchema(entry.Tool)
+		schema := ToolToSchema(tool)
 
 		// Safely extract nested values with type checks
 		fn, ok := schema["function"].(map[string]any)

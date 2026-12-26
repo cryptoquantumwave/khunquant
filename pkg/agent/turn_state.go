@@ -73,7 +73,10 @@ type turnState struct {
 	hardAborted bool
 	// abortedChan is closed on hard abort. Lazily initialized under mu.
 	abortedChan chan struct{}
-	mu          sync.Mutex
+	// modelSearches counts the web searches this turn made with the owner's model
+	// (model_search.go).
+	modelSearches atomic.Int32
+	mu            sync.Mutex
 	isFinished           bool          // MUST be accessed under mu lock
 	closeOnce            sync.Once     // Ensures pendingResults channel is closed exactly once
 	concurrencySem       chan struct{} // Limits concurrent child sub-turns

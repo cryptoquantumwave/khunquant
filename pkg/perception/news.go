@@ -110,4 +110,6 @@ const (
 	// The model that answers the owner searched, and no other way worked either.
 	NewsModelSearchFailed = "the model's own web search fails"
 	NewsModelSearchEmpty  = "the model's own web search names no links"
+	// The model's backend does not let it search, and there is no search provider.
+	NewsNoSearch = "nothing is left to search the web with"
 )

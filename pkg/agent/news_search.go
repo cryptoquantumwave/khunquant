@@ -60,7 +60,8 @@ func (al *AgentLoop) SearchNewsLinks(ctx context.Context, symbol string) ([]stri
 }
 
 // CanSearchNews reports whether SearchNewsLinks has a model to ask: web_search is switched
-// on (tools.web.enabled) and the light or the primary model can search by itself.
+// on (tools.web.enabled) and the light or the primary model can search by itself, and its
+// backend has not refused to.
 func (al *AgentLoop) CanSearchNews() bool {
 	_, _, ok := al.newsSearchModel()
 	return ok
@@ -71,15 +72,5 @@ func (al *AgentLoop) newsSearchModel() (providers.LLMProvider, string, bool) {
 	if reg == nil {
 		return nil, "", false
 	}
-	agent := reg.GetDefaultAgent()
-	if agent == nil || agent.Tools == nil || !agent.Tools.AllowsWebSearch() {
-		return nil, "", false
-	}
-	if p, model, ok := agent.lightModel(); ok && providers.HasNativeSearch(p) {
-		return p, model, true
-	}
-	if providers.HasNativeSearch(agent.Provider) {
-		return agent.Provider, resolvedCandidateModel(agent.Candidates, agent.Model), true
-	}
-	return nil, "", false
+	return al.searchModel(reg.GetDefaultAgent())
 }

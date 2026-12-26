@@ -111,9 +111,16 @@ func (p *Provider) Chat(ctx context.Context, msgs []protocoltypes.Message, tools
 	return e.ChatWith(ctx, p.live, msgs, tools, model, options)
 }
 
-// HasNativeSearch reports whether the script answers a news search (providers.NativeSearcher).
+// HasNativeSearch reports whether the script answers a web search (providers.NativeSearcher).
 // It is asked on every use, because a script is installed after the start.
-func (p *Provider) HasNativeSearch() bool {
+func (p *Provider) HasNativeSearch() bool { return p.scripts(callerNewsSearch, callerWebSearch) }
+
+// SearchesApart reports whether the script plays a model whose search is a call of its own,
+// as with an Antigravity or a Claude login (providers.SeparateSearcher): it has a rule for
+// the search behind web_search.
+func (p *Provider) SearchesApart() bool { return p.scripts(callerWebSearch) }
+
+func (p *Provider) scripts(callers ...string) bool {
 	e := attached.Load()
-	return e != nil && p.mode == ModeScripted && e.scriptsNewsSearch()
+	return e != nil && p.mode == ModeScripted && e.scripts(callers...)
 }

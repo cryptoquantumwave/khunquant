@@ -108,4 +108,13 @@ func TestScriptedNewsSearch(t *testing.T) {
 	if err != nil || len(r.Citations) != 1 || r.Citations[0] != "https://a.example.com/1" || len(r.NativeSearches) != 1 {
 		t.Errorf("answer = %+v %v", r, err)
 	}
+	if p.SearchesApart() {
+		t.Error("a script for the news source alone plays a model that searches in a call of its own")
+	}
+	if err := e.Put([]Rule{{ID: "w", Match: Match{Complete: "web_search"}, Respond: Respond{Text: "found"}}}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !p.HasNativeSearch() || !p.SearchesApart() {
+		t.Error("a rule for web_search does not play a model that searches in a call of its own")
+	}
 }

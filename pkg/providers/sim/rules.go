@@ -57,6 +57,7 @@ const (
 
 	callerNews       = "news"
 	callerNewsSearch = "news_search"
+	callerWebSearch  = "web_search"
 	callerSeahorse   = "seahorse"
 	callerComplete   = "complete"
 
@@ -89,8 +90,8 @@ func validateRules(rules []Rule) error {
 			return fmt.Errorf("%s: times must not be negative", at)
 		case r.Match.Turn != "" && !slices.Contains(knownTurns, r.Match.Turn):
 			return fmt.Errorf("%s: unknown turn %q (known: %s)", at, r.Match.Turn, strings.Join(knownTurns, ", "))
-		case r.Match.Complete != "" && !slices.Contains([]string{callerNews, callerNewsSearch, callerSeahorse, callerComplete}, r.Match.Complete):
-			return fmt.Errorf("%s: unknown complete caller %q (news, news_search, seahorse or complete)", at, r.Match.Complete)
+		case r.Match.Complete != "" && !slices.Contains([]string{callerNews, callerNewsSearch, callerWebSearch, callerSeahorse, callerComplete}, r.Match.Complete):
+			return fmt.Errorf("%s: unknown complete caller %q (news, news_search, web_search, seahorse or complete)", at, r.Match.Complete)
 		}
 		seen[r.ID] = true
 		p := r.Respond

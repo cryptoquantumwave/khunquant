@@ -19,9 +19,22 @@ export interface ModelInfo {
   thinking_level?: string
   context_window?: number
   max_tokens?: number
+  web_search?: boolean
   // Meta
   configured: boolean
   is_default: boolean
+}
+
+/**
+ * Whether the model has a web search of its own that is billed per search, so
+ * that the owner has to switch it on: Claude's API with an API key.
+ */
+export function hasPaidSearch(model: string, authMethod?: string): boolean {
+  const id = model.trim()
+  return (
+    id.startsWith("anthropic-messages/") ||
+    (id.startsWith("anthropic/") && authMethod?.trim() === "token")
+  )
 }
 
 interface ModelsListResponse {

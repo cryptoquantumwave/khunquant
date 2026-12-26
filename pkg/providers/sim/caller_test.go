@@ -31,6 +31,8 @@ func TestClassifyCallers(t *testing.T) {
 			CallInfo{Turn: "complete", Caller: "news", Tools: []string{}}},
 		{"news search", nil, map[string]any{"native_search": true},
 			CallInfo{Turn: "complete", Caller: "news_search", Tools: []string{}}},
+		{"web_search served by the model", nil, map[string]any{"native_search": true, "search_caller": "web_search"},
+			CallInfo{Turn: "complete", Caller: "web_search", Tools: []string{}}},
 		{"agent turn that may search, without tools", nil, map[string]any{"prompt_cache_key": "main", "native_search": true},
 			CallInfo{Turn: "proactive", Origin: "proactive", TurnID: "t9", Sender: "s", Tools: []string{}}},
 		{"plain complete", nil, map[string]any{"max_tokens": 10},

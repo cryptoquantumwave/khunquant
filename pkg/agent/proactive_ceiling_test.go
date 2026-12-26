@@ -74,6 +74,7 @@ func TestProactiveCeiling_EveryRegisteredTool(t *testing.T) {
 		Workspace: t.TempDir(), Model: "char-model", MaxTokens: 4096, MaxToolIterations: 10,
 	}}}
 	enableEveryTool(cfg)
+	cfg.Tools.Web.DuckDuckGo.Enabled = true // without an engine web_search is hidden from these turns
 	al := NewAgentLoop(cfg, bus.NewMessageBus(), &charScriptedProvider{})
 	t.Cleanup(al.Close)
 

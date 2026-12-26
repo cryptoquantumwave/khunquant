@@ -17,7 +17,9 @@ import (
 )
 
 // createClaudeAuthProvider creates a Claude provider using OAuth credentials from auth store.
-func createClaudeAuthProvider() (LLMProvider, error) {
+// A subscription's login searches the web within its usage; an API key pasted as the login
+// pays for each search, so it needs paidSearch.
+func createClaudeAuthProvider(paidSearch bool) (LLMProvider, error) {
 	cred, err := getCredential("anthropic")
 	if err != nil {
 		return nil, fmt.Errorf("loading auth credentials: %w", err)
@@ -25,7 +27,9 @@ func createClaudeAuthProvider() (LLMProvider, error) {
 	if cred == nil {
 		return nil, fmt.Errorf("no credentials for anthropic. Run: khunquant auth login --provider anthropic")
 	}
-	return NewClaudeProviderWithTokenSource(cred.AccessToken, createClaudeTokenSource()), nil
+	p := NewClaudeProviderWithTokenSource(cred.AccessToken, createClaudeTokenSource())
+	p.search = paidSearch || IsClaudeSubscriptionToken(cred.AccessToken)
+	return p, nil
 }
 
 // createCodexAuthProvider creates a Codex provider using OAuth credentials from auth store.
@@ -190,7 +194,7 @@ func CreateProviderFromConfig(cfg *config.ModelConfig) (LLMProvider, string, err
 	case "anthropic":
 		if cfg.AuthMethod == "oauth" || cfg.AuthMethod == "token" {
 			// Use OAuth credentials from auth store
-			provider, err := createClaudeAuthProvider()
+			provider, err := createClaudeAuthProvider(cfg.WebSearch)
 			if err != nil {
 				return nil, "", err
 			}
@@ -221,11 +225,15 @@ func CreateProviderFromConfig(cfg *config.ModelConfig) (LLMProvider, string, err
 		if cfg.APIKey.String() == "" {
 			return nil, "", fmt.Errorf("api_key is required for anthropic-messages protocol (model: %s)", cfg.Model)
 		}
-		return anthropicmessages.NewProviderWithTimeout(
+		p := anthropicmessages.NewProviderWithTimeout(
 			cfg.APIKey.String(),
 			apiBase,
 			cfg.RequestTimeout,
-		), modelID, nil
+		)
+		if cfg.WebSearch {
+			return anthropicMessagesSearcher{p}, modelID, nil
+		}
+		return p, modelID, nil
 
 	case "antigravity":
 		return NewAntigravityProvider(), modelID, nil

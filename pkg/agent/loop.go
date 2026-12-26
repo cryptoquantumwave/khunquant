@@ -60,6 +60,7 @@ type AgentLoop struct {
 	sessionLocks     sessionLocks // One holder per session key; see sessionlock.go
 	handling         atomic.Int32 // inbound messages Run has taken and not yet handed on or answered, for Idle
 	subTurnCounter   atomic.Int64 // Counter for generating unique SubTurn IDs
+	modelSearches    modelSearches // What is remembered of web searches by the model (model_search.go)
 	mu               sync.RWMutex
 	// Track active requests for safe provider cleanup
 	activeRequests sync.WaitGroup
@@ -355,8 +356,8 @@ func registerSharedTools(
 			})
 			if err != nil {
 				logger.ErrorCF("agent", "Failed to create web search tool", map[string]any{"error": err.Error()})
-			} else if searchTool != nil {
-				agent.Tools.Register(searchTool)
+			} else {
+				agent.Tools.Register(tools.WebSearchWithModel(searchTool, agentModelSearch{al, agent}))
 			}
 		}
 		if cfg.Tools.IsToolEnabled("web_fetch") {

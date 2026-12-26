@@ -50,7 +50,7 @@ func Group(e *sim.Engine, home string) lab.Group {
 			{
 				Name: "script_put",
 				Description: "install rules (first match wins). match: turn (user, proactive, heartbeat_legacy, cron_legacy, " +
-					"approval_followup, reflection, subturn, complete), origin, complete (news|news_search|seahorse|complete), prompt_contains[], " +
+					"approval_followup, reflection, subturn, complete), origin, complete (news|news_search|web_search|seahorse|complete), prompt_contains[], " +
 					"system_contains[], tools_include[], last_tool, last_tool_result_contains[], sender. respond: text, tool+args, " +
 					"tool_calls[{name,args}], then_text, citations[] (the model searched the web and cites these), error, usage. Args are sent as written, schema or not.",
 				Args: json.RawMessage(`{"rules":{"type":"array","items":{"type":"object"},"description":"[{id, match, respond, times?}]"},` +

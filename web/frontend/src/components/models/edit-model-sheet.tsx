@@ -2,7 +2,12 @@ import { IconLoader2 } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
-import { type ModelInfo, setDefaultModel, updateModel } from "@/api/models"
+import {
+  type ModelInfo,
+  hasPaidSearch,
+  setDefaultModel,
+  updateModel,
+} from "@/api/models"
 import { maskedSecretPlaceholder } from "@/components/secret-placeholder"
 import {
   AdvancedSection,
@@ -66,6 +71,7 @@ export function EditModelSheet({
   })
   const [saving, setSaving] = useState(false)
   const [setAsDefault, setSetAsDefault] = useState(false)
+  const [nativeSearch, setNativeSearch] = useState(false)
   const [error, setError] = useState("")
 
   useEffect(() => {
@@ -87,6 +93,7 @@ export function EditModelSheet({
         maxTokens: model.max_tokens ? String(model.max_tokens) : "",
       })
       setSetAsDefault(model.is_default)
+      setNativeSearch(model.web_search ?? false)
       setError("")
     }
   }, [model])
@@ -118,6 +125,7 @@ export function EditModelSheet({
         // 0 clears the value; the server keeps a stored value only when the key is absent.
         context_window: form.contextWindow ? Number(form.contextWindow) : 0,
         max_tokens: form.maxTokens ? Number(form.maxTokens) : 0,
+        web_search: nativeSearch,
       })
       if (setAsDefault && !model.is_default) {
         await setDefaultModel(model.model_name)
@@ -189,6 +197,15 @@ export function EditModelSheet({
               checked={setAsDefault}
               onCheckedChange={setSetAsDefault}
             />
+
+            {model && hasPaidSearch(model.model, form.authMethod) && (
+              <SwitchCardField
+                label={t("models.field.nativeSearch")}
+                hint={t("models.field.nativeSearchHint")}
+                checked={nativeSearch}
+                onCheckedChange={setNativeSearch}
+              />
+            )}
 
             <AdvancedSection>
               <Field

@@ -683,8 +683,9 @@ func (p *GLMSearchProvider) Search(ctx context.Context, query string, count int,
 }
 
 type WebSearchTool struct {
-	provider   SearchProvider
+	provider   SearchProvider // nil when only the model can search
 	maxResults int
+	model      ModelSearcher // the owner's own model, asked first; may be nil
 }
 
 type WebSearchToolOptions struct {
@@ -855,6 +856,17 @@ func (t *WebSearchTool) Execute(ctx context.Context, args map[string]any) *ToolR
 			return ErrorResult(rangeErr.Error())
 		}
 		rangeCode = normalized
+	}
+
+	byModel, modelErr := t.searchByModel(ctx, query, rangeCode)
+	if modelErr == nil {
+		return byModel
+	}
+	if t.provider == nil {
+		if errors.Is(modelErr, errNoPages) {
+			return NewToolResult(fmt.Sprintf("No results for: %s", cleanQuery(query)))
+		}
+		return ErrorResult(fmt.Sprintf("search failed: %v", modelErr)).WithError(modelErr)
 	}
 
 	result, err := t.provider.Search(ctx, query, count, rangeCode)

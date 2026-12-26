@@ -270,6 +270,8 @@
       "rpmHint": "Maximum requests per minute. 0 = no limit.",
       "thinkingLevel": "Thinking Level",
       "thinkingLevelHint": "Extended thinking budget: off, low, medium, high, xhigh, adaptive.",
+      "nativeSearch": "Let the model search the web",
+      "nativeSearchHint": "Uses the web search of Claude's API. With an API key Anthropic bills it apart: $10 per 1,000 searches, plus the tokens of the results. One question can take up to 3 searches. Off by default. A Claude subscription login searches within its usage and does not need this switch.",
       "maxTokensField": "Max Tokens Field",
       "maxTokensFieldHint": "Override the request field name for max tokens, e.g. max_completion_tokens."
     },
@@ -700,7 +702,7 @@
           "note_proactive_off": "Proactive features are off in Modes, so none of these switches has any effect yet.",
           "note_news_needs_cognition": "News is on but not in effect: reading an article is a budgeted cognition job, so it needs Cognition on.",
           "note_news_needs_triggers": "News finds nothing to report unless Triggers is shadow or live: nothing would read what it finds.",
-          "note_news_needs_web_search": "News needs the web search and web fetch tools on, and a way to search: a ChatGPT login, whose model searches by itself, or a search provider (Config, web tools). Something is missing, so it will not start.",
+          "note_news_needs_web_search": "News needs the web search and web fetch tools on, and a way to search: a model that searches by itself (a ChatGPT, Antigravity, Gemini Code Assist or Claude login, or a Claude API key with web search switched on under Models), or a search provider (Config, web tools). Something is missing, so it will not start.",
           "note_triggers_need_perception": "Triggers have no market data without Perception, so they do nothing yet. Turn Perception on.",
           "perception": {
             "title": "Perception",
@@ -753,7 +755,7 @@
             "title": "News",
             "description": "Reads news about the assets you hold or watch. Articles are read by a model call with no tools.",
             "enabled": "Enable news",
-            "enabled_hint": "Needs Cognition, Triggers and web search: a ChatGPT login or a search provider.",
+            "enabled_hint": "Needs Cognition, Triggers and web search: a ChatGPT, Antigravity, Gemini Code Assist or Claude login, whose model searches by itself, or a search provider.",
             "interval_minutes": "Interval (minutes)",
             "interval_minutes_hint": "Time between runs, at least {{min}}. A run happens only in your active hours.",
             "max_assets": "Assets per run",

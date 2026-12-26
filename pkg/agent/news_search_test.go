@@ -109,13 +109,14 @@ func TestSearchNewsLinks_WhichModel(t *testing.T) {
 	}
 }
 
-// A model's own search is opened in two places: by the rule for turns (tools.SetNativeSearch)
-// and by the news search above. Every mention of the option, of its value and of the news
+// A model's own search is opened in three places: by the rule for turns (tools.SetNativeSearch),
+// by the news search above, and by web_search, which every rule for tools has judged by then. Every mention of the option, of its value and of the news
 // search is listed here, so another caller needs a deliberate edit of this test and of
 // SECURITY.md ("The model's own web search").
-func TestNativeSearch_IsOpenedOnlyByTheTurnRuleAndTheNewsSearch(t *testing.T) {
+func TestNativeSearch_IsOpenedOnlyByTheTurnRuleTheNewsSearchAndWebSearch(t *testing.T) {
 	allowed := map[string][]string{
 		"OptionNativeSearch": {
+			"pkg/agent/model_search.go", // the call behind web_search, where the model serves it
 			"pkg/agent/news_search.go",
 			"pkg/providers/native_search.go", // declares it, and is what a provider asks
 			"pkg/providers/sim/caller.go",    // the lab's name for it, to tell the call apart

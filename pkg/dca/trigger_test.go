@@ -428,3 +428,32 @@ func TestBuildSampleEnv_ScalarIndicatorPrev(t *testing.T) {
 		t.Error("expected rsi14_prev in sample env")
 	}
 }
+
+// A price that has not moved is neither overbought, oversold nor at a band.
+func TestEvaluateTrigger_FlatPriceMeetsNoRecipe(t *testing.T) {
+	bars := make([]ccxt.OHLCV, 30)
+	for i := range bars {
+		bars[i] = ccxt.OHLCV{Open: 0.9998, High: 0.9998, Low: 0.9998, Close: 0.9998}
+	}
+	for _, expression := range []string{"rsi14 >= 70", "rsi14 < 30", "close < bb.lower", "close > bb.upper"} {
+		tr := &Trigger{
+			Timeframe: "1m",
+			Lookback:  30,
+			Indicators: []IndicatorSpec{
+				{Alias: "rsi14", Kind: "rsi", Params: map[string]any{"period": float64(14)}},
+				{Alias: "bb", Kind: "bb", Params: map[string]any{"period": float64(20), "stddev": 2.0}},
+			},
+			Expression: expression,
+		}
+		if err := CompileTrigger(tr); err != nil {
+			t.Fatal(err)
+		}
+		met, snap, err := EvaluateTrigger(context.Background(), tr, &stubMD{candles: bars}, "TUSD/USDT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if met {
+			t.Errorf("%q is met on a flat price: %s", expression, snap.FormatSnapshot())
+		}
+	}
+}

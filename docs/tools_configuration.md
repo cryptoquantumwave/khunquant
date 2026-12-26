@@ -30,17 +30,44 @@ KhunQuant's tools configuration is located in the `tools` field of `config.json`
 
 Web tools are used for web search and fetching.
 
-With a ChatGPT (Codex) login the model searches the web by itself, in place of the `web_search` tool, in
-your chats and in scheduled jobs. It needs none of the search providers below, so you can switch them all
-off (DuckDuckGo refuses some networks) and it still searches. With `tools.web.enabled` set to `false` it does
-not search. A scheduled job can search only until it has read something from outside (a search result, a web
-page, a file or a skill); after that it can neither search nor open a page. Heartbeats and proactive
-messages never use the model's own search, only a search provider configured below. The log has one line for
-each answer the model searched for ("The model searched the web itself").
+Some models search the web by themselves, on the account you already use for chat. They need none of the
+search providers below, so you can switch those off (DuckDuckGo refuses some networks) and they still search.
+
+| Model access | Searches by itself | How | Cost |
+|---|---|---|---|
+| ChatGPT login (Codex) | yes | inside the answer, in place of `web_search` | within the subscription |
+| Antigravity login | yes | `web_search` is served by a second call to the model, with Google Search | within the login's quota |
+| Gemini Code Assist login | yes | as Antigravity | within the login's quota |
+| Claude subscription login (`claude setup-token`) | yes | `web_search` is served by a second call to the model, with Claude's web search | within the subscription's usage |
+| Claude API key: `anthropic-messages/...`, or an API key pasted as the Anthropic login | off; switched on by the `web_search` field of the model | as the Claude login | $10 per 1,000 searches, plus tokens; up to 3 searches a question |
+| Claude API key: `anthropic/...` with `api_key` | no | that endpoint is the OpenAI-compatible one, which has no web search | - |
+| OpenAI API key, Gemini API key, OpenRouter and other OpenAI-compatible servers, Azure, local models | no | a search provider below | - |
+| `claude-cli`, `codex-cli`, GitHub Copilot | not through KhunQuant | the command-line program may search with tools of its own, which KhunQuant neither sees nor bounds; it reports no sources, so news cannot use it | the program's |
+
+With a model from the second to the fifth row, `web_search` asks the model first and the search provider
+second: when the model fails, names no page, or has made its 5 searches of the turn or 60 of the day. The
+second call is told the search query and nothing else of the chat. What it answers comes back marked as text
+from the web, with the pages' addresses. If the model's backend refuses the search tool, that is logged once
+("The model's backend refused its web search") and the model is not asked again until KhunQuant restarts. An
+Antigravity login whose chat model is not a Gemini model searches with the login's default Gemini model.
+
+The switch is the field `web_search` of the model's entry in `model_list`, and a switch on the Models page. It is off
+by default because every search is billed:
+
+```json
+{ "model_name": "claude", "model": "anthropic-messages/claude-sonnet-5-5", "api_key": "...", "web_search": true }
+```
+
+With `tools.web.enabled` set to `false` no model searches. A scheduled job can search only until it has read
+something from outside (a search result, a web page, a file or a skill); after that it can neither search nor
+open a page. Heartbeats and proactive messages never use the model's own search, only a search provider
+configured below. The log has one line for each answer the model searched for ("The model searched the web
+itself").
 
 News (`proactive.news`) also searches with such a model first: one asset a run, in turn. The search
-providers below are its second way, so with a ChatGPT login it needs none of them. It always needs
-`web_fetch`, which reads the pages.
+providers below are its second way, so with such a model it needs none of them. It always needs
+`web_fetch`, which reads the pages. Google names its sources by forwarding addresses; each is turned into the
+page's own address first, and one that cannot be is left out.
 
 ### Brave
 

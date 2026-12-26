@@ -251,8 +251,14 @@ func (m *legacyContextManager) retryLLMCall(
 		if err == nil && resp != nil && resp.Content != "" {
 			return resp, nil
 		}
+		// A failure that another call cannot help, such as a spent usage limit.
+		if _, reason, again := providers.NextTry(ctx, err, 0); reason != "" && !again {
+			break
+		}
 		if attempt < maxRetries-1 {
-			time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
+			if providers.WaitToRetry(ctx, time.Duration(attempt+1)*100*time.Millisecond) != nil {
+				break
+			}
 		}
 	}
 

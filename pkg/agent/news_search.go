@@ -39,11 +39,13 @@ func (al *AgentLoop) SearchNewsLinks(ctx context.Context, symbol string) ([]stri
 	if !ok {
 		return nil, providers.UsageInfo{}, errors.New("agent: no model that can search the web")
 	}
-	resp, err := provider.Chat(ctx, []providers.Message{
-		{Role: "system", Content: newsSearchSystem},
-		{Role: "user", Content: symbol + " news"},
-	}, nil, model, map[string]any{
-		"max_tokens": newsSearchMaxTokens, "temperature": 0.0, providers.OptionNativeSearch: true,
+	resp, err := providers.Retry(ctx, "news", func() (*providers.LLMResponse, error) {
+		return provider.Chat(ctx, []providers.Message{
+			{Role: "system", Content: newsSearchSystem},
+			{Role: "user", Content: symbol + " news"},
+		}, nil, model, map[string]any{
+			"max_tokens": newsSearchMaxTokens, "temperature": 0.0, providers.OptionNativeSearch: true,
+		})
 	})
 	if err != nil {
 		return nil, providers.UsageInfo{}, err

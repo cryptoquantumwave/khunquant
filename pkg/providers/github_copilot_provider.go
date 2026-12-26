@@ -76,7 +76,8 @@ func (p *GitHubCopilotProvider) Chat(
 	tools []ToolDefinition,
 	model string,
 	options map[string]any,
-) (*LLMResponse, error) {
+) (_ *LLMResponse, rerr error) {
+	defer markAgentRun(&rerr)
 	type tempMessage struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`

@@ -98,7 +98,8 @@ func (p *Provider) chat(
 	model string,
 	options map[string]any,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
+	// The callers decide what is tried again (providers.NextTry), not the SDK as well.
+	opts := []option.RequestOption{option.WithMaxRetries(0)}
 	if p.tokenSource != nil {
 		tok, err := p.tokenSource()
 		if err != nil {

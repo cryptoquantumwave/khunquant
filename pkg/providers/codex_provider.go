@@ -14,6 +14,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/auth"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 )
 
 const (
@@ -59,7 +60,9 @@ func NewCodexProviderWithTokenSource(
 func (p *CodexProvider) Chat(
 	ctx context.Context, messages []Message, tools []ToolDefinition, model string, options map[string]any,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
+	// The callers decide what is tried again (NextTry). The SDK would send a call that hit
+	// the usage limit twice more.
+	opts := []option.RequestOption{option.WithMaxRetries(0)}
 	accountID := p.accountID
 	resolvedModel, fallbackReason := resolveCodexModel(model)
 	if fallbackReason != "" {
@@ -107,6 +110,7 @@ func (p *CodexProvider) Chat(
 	streamedToolCallIDs := make(map[string]struct{})
 	var searches codexSearches
 	var links codexCitations
+	var errorEvent *responses.ResponseStreamEventUnion
 	for stream.Next() {
 		evt := stream.Current()
 		switch evt.Type {
@@ -135,6 +139,8 @@ func (p *CodexProvider) Chat(
 				evtRespCopy := evtResp
 				resp = &evtRespCopy
 			}
+		case "error": // the SDK ends the stream only on an event with an "error" field
+			errorEvent = &evt
 		}
 	}
 	err := stream.Err()
@@ -166,7 +172,20 @@ func (p *CodexProvider) Chat(
 			}
 		}
 		logger.ErrorCF("provider.codex", "Codex API call failed", fields)
-		return nil, fmt.Errorf("codex API call: %w", err)
+		return nil, fmt.Errorf("codex API call: %w%s", err, codexErrorDetail(apiErr))
+	}
+	failed, code, message := false, "", ""
+	switch {
+	case resp != nil && resp.Status == responses.ResponseStatusFailed:
+		failed, code, message = true, string(resp.Error.Code), resp.Error.Message
+	case resp == nil && errorEvent != nil:
+		failed, code, message = true, errorEvent.Code, errorEvent.Message
+	}
+	if failed {
+		logger.ErrorCF("provider.codex", "Codex response failed", map[string]any{
+			"requested_model": model, "resolved_model": resolvedModel, "api_code": code, "api_message": message,
+		})
+		return nil, fmt.Errorf("codex API call: the response failed (%s): %s", code, message)
 	}
 	if resp == nil {
 		fields := map[string]any{
@@ -286,6 +305,19 @@ func appendUniqueCodexToolCall(toolCalls []ToolCall, seen map[string]struct{}, t
 	}
 	seen[key] = struct{}{}
 	return append(toolCalls, tc)
+}
+
+// codexErrorDetail is what the SDK leaves out of its error text and ClassifyError reads: the
+// kind of failure, its message and when to come back. "" for an error that is not the API's.
+func codexErrorDetail(e *openai.Error) string {
+	if e == nil {
+		return ""
+	}
+	detail := fmt.Sprintf(" (%s %s: %s)", e.Type, e.Code, e.Message)
+	if e.Response != nil {
+		detail += common.RetryAfterSuffix(e.Response.Header.Get("Retry-After"))
+	}
+	return detail
 }
 
 func (p *CodexProvider) GetDefaultModel() string {

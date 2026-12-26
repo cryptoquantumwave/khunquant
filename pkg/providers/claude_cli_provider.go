@@ -26,7 +26,8 @@ func NewClaudeCliProvider(workspace string) *ClaudeCliProvider {
 // Chat implements LLMProvider.Chat by executing the claude CLI.
 func (p *ClaudeCliProvider) Chat(
 	ctx context.Context, messages []Message, tools []ToolDefinition, model string, options map[string]any,
-) (*LLMResponse, error) {
+) (_ *LLMResponse, rerr error) {
+	defer markAgentRun(&rerr)
 	systemPrompt := p.buildSystemPrompt(messages, tools)
 	prompt := p.messagesToPrompt(messages)
 

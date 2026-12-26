@@ -81,7 +81,14 @@ type AgentLoop struct {
 
 	// sched is the cognition scheduler, nil without cognition (see cognition.go).
 	sched atomic.Pointer[schedulerHolder]
+
+	// waitToRetry waits before a failed model call is made again, or until the turn's
+	// context is done. Only a test replaces it.
+	waitToRetry func(ctx context.Context, d time.Duration) error
 }
+
+// errTurnCancelled is the error of a turn that was cancelled around a model call.
+var errTurnCancelled = errors.New("the turn was cancelled")
 
 // processOptions configures how a message is processed
 type processOptions struct {
@@ -144,6 +151,9 @@ type processOptions struct {
 	// bus, whatever a tool returns, and the turn does not record its channel as
 	// the last active one. The turn's caller decides what, if anything, is said.
 	NoOutbound bool
+	// NoModelRetry ends the turn at the first model call that fails, for a caller with
+	// something else to send at once.
+	NoModelRetry bool
 	// Report, when set, receives the provider usage and the model of the turn.
 	Report *turnReport
 	// UsageSink, when set, is called once as the turn finishes (also when it
@@ -242,6 +252,7 @@ func NewAgentLoop(
 		cmdRegistry: commands.NewRegistry(commands.BuiltinDefinitions()),
 		steering:    newSteeringQueue(SteeringOneAtATime),
 		background:  &backgroundSections{},
+		waitToRetry: providers.WaitToRetry,
 	}
 
 	// Register shared tools to all agents (needs al for SubTurnSpawner)
@@ -533,7 +544,10 @@ func (al *AgentLoop) handleInbound(ctx context.Context, msg bus.InboundMessage) 
 	response, err := al.processMessage(tools.WithTurnID(ctx, turnID), msg)
 	procErr := err
 	if err != nil {
-		if msg.Channel == "system" {
+		if errors.Is(err, errTurnCancelled) && msg.Channel != "system" {
+			// Whoever ended the turn (/stop) has answered for it.
+			logger.InfoCF("agent", "Turn cancelled, nothing sent", map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID})
+		} else if msg.Channel == "system" {
 			// A failed follow-up of a turn the assistant started tells nobody, so it is said here.
 			logger.WarnCF("agent", "The follow-up of a background task failed",
 				map[string]any{"sender_id": msg.SenderID, "chat_id": msg.ChatID, "error": err.Error()})
@@ -2219,25 +2233,22 @@ func (al *AgentLoop) runLLMIteration(
 			return response, err
 		}
 
-		// Retry loop for context/token errors
-		maxRetries := 2
-		for retry := 0; retry <= maxRetries; retry++ {
+		// Only the call is made again: the tools it follows have run, and their results
+		// are in messages.
+		retry := 0
+		for ; ; retry++ {
 			response, err = callLLM()
-			if err == nil {
+			// A turn whose own context is done (its deadline passed, or it was
+			// cancelled) cannot be helped by trying again.
+			if err == nil || ctx.Err() != nil {
 				break
 			}
+			wait, reason, again := providers.NextTry(ctx, err, retry)
 
+			// Real context window / token limit errors, not a timeout that names the
+			// same words.
 			errMsg := strings.ToLower(err.Error())
-
-			// Check if this is a network/HTTP timeout — not a context window error.
-			isTimeoutError := errors.Is(err, context.DeadlineExceeded) ||
-				strings.Contains(errMsg, "deadline exceeded") ||
-				strings.Contains(errMsg, "client.timeout") ||
-				strings.Contains(errMsg, "timed out") ||
-				strings.Contains(errMsg, "timeout exceeded")
-
-			// Detect real context window / token limit errors, excluding network timeouts.
-			isContextError := !isTimeoutError && (strings.Contains(errMsg, "context_length_exceeded") ||
+			isContextError := reason != providers.FailoverTimeout && (strings.Contains(errMsg, "context_length_exceeded") ||
 				strings.Contains(errMsg, "context window") ||
 				strings.Contains(errMsg, "context_window") ||
 				strings.Contains(errMsg, "maximum context length") ||
@@ -2248,25 +2259,7 @@ func (al *AgentLoop) runLLMIteration(
 				strings.Contains(errMsg, "prompt is too long") ||
 				strings.Contains(errMsg, "request too large"))
 
-			// A turn whose own context is done (its deadline passed, or it was
-			// cancelled) cannot be helped by trying again, and the backoff below
-			// is not interruptible.
-			if ctx.Err() != nil {
-				break
-			}
-
-			if isTimeoutError && retry < maxRetries {
-				backoff := time.Duration(retry+1) * 5 * time.Second
-				logger.WarnCF("agent", "Timeout error, retrying after backoff", map[string]any{
-					"error":   err.Error(),
-					"retry":   retry,
-					"backoff": backoff.String(),
-				})
-				time.Sleep(backoff)
-				continue
-			}
-
-			if isContextError && retry < maxRetries {
+			if isContextError && retry < providers.MaxRetries {
 				logger.WarnCF(
 					"agent",
 					"Context window error detected, attempting compression",
@@ -2298,7 +2291,22 @@ func (al *AgentLoop) runLLMIteration(
 				)
 				continue
 			}
-			break
+
+			if !again || opts.NoModelRetry {
+				break
+			}
+			// The wait and the new call would keep the model from a job this one gives way to.
+			if cognition.ShouldYield(ctx) {
+				return "", iteration, false, cognition.ErrYielded
+			}
+			providers.LogRetry("agent", err, reason, retry, wait)
+			if werr := al.waitToRetry(ctx, wait); werr != nil {
+				err = werr
+				break
+			}
+			if cognition.ShouldYield(ctx) {
+				return "", iteration, false, cognition.ErrYielded
+			}
 		}
 
 		if err != nil {
@@ -2309,6 +2317,9 @@ func (al *AgentLoop) runLLMIteration(
 					"model":     activeModel,
 					"error":     err.Error(),
 				})
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return "", iteration, false, fmt.Errorf("%w: %w", errTurnCancelled, ctx.Err())
+			}
 			// Attach failover classification so the user boundary can render a
 			// friendly message even on the single-candidate path (which never
 			// passes through the fallback chain that would classify for us).
@@ -2325,7 +2336,10 @@ func (al *AgentLoop) runLLMIteration(
 				providerName = activeCandidates[0].Provider
 			}
 			classified := providers.EnsureClassified(err, providerName, activeModel)
-			return "", iteration, false, fmt.Errorf("LLM call failed after retries: %w", classified)
+			if retry > 0 {
+				return "", iteration, false, fmt.Errorf("LLM call failed after retries: %w", classified)
+			}
+			return "", iteration, false, fmt.Errorf("LLM call failed: %w", classified)
 		}
 
 		if opts.Report != nil {

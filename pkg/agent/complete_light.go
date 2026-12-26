@@ -31,9 +31,18 @@ func (al *AgentLoop) CompleteLight(ctx context.Context, system, prompt string, m
 	if p, m, ok := agent.lightModel(); ok {
 		provider, model = p, m
 	}
-	return providers.Complete(ctx, provider, model, prompt, providers.CompleteOptions{
-		MaxTokens: maxTokens, Temperature: 0, System: system, NoNativeTools: true,
+	var usage providers.UsageInfo
+	resp, err := providers.Retry(ctx, "agent", func() (*providers.LLMResponse, error) {
+		text, u, err := providers.Complete(ctx, provider, model, prompt, providers.CompleteOptions{
+			MaxTokens: maxTokens, Temperature: 0, System: system, NoNativeTools: true,
+		})
+		usage = u
+		return &providers.LLMResponse{Content: text}, err
 	})
+	if err != nil {
+		return "", providers.UsageInfo{}, err
+	}
+	return resp.Content, usage, nil
 }
 
 // lightModel is the agent's routing light model and its provider, when it has one.

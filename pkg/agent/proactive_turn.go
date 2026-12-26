@@ -450,6 +450,7 @@ func (al *AgentLoop) runProactiveTurn(
 		ExtraTools:           []tools.Tool{respond},
 		ModelOverride:        model,
 		NoOutbound:           true,
+		NoModelRetry:         req.Voice, // the template stands by, and what it tells is waiting
 		Report:               report,
 		NoBackgroundSections: req.CallerSuppliesChanges,
 		LeanPrompt:           sweep || compose,

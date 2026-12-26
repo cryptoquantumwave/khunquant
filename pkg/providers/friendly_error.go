@@ -27,11 +27,12 @@ var reasonPriority = map[FailoverReason]int{
 // rate-limit message body, covering both the antigravity form
 // ("resets in 94h48m42s") and the Retry-After header form that providers append
 // ("retry after 30s").
-var retryAfterPattern = regexp.MustCompile(`(?i)(?:resets?\s+in|retry[- ]after:?)\s+([0-9hmsdw.]+)`)
+var retryAfterPattern = regexp.MustCompile(`(?i)(?:resets?\s+(?:in|after)|retry[- ]after:?|(?:retry|try again)\s+in)\s+([0-9][0-9hmsdw.]*)(?:\s*([a-z]+))?`)
 
 // parseRetryAfter extracts a retry/reset wait from an error message, returning
 // 0 when none is present. It accepts Go-style durations ("94h48m42s") and a
-// bare number of seconds ("30").
+// bare number of seconds ("30"). A number with its unit in words ("3 hours") is read as
+// what it is, never as seconds.
 func parseRetryAfter(msg string) time.Duration {
 	m := retryAfterPattern.FindStringSubmatch(msg)
 	if len(m) < 2 {
@@ -44,10 +45,26 @@ func parseRetryAfter(msg string) time.Duration {
 	if d, err := time.ParseDuration(token); err == nil {
 		return d
 	}
-	if secs, err := strconv.Atoi(token); err == nil {
-		return time.Duration(secs) * time.Second
+	n, err := strconv.Atoi(token)
+	if err != nil {
+		return 0
 	}
-	return 0
+	unit := time.Second
+	switch word := strings.ToLower(m[2]); {
+	case word == "ms" || strings.HasPrefix(word, "milli"):
+		unit = time.Millisecond
+	case word == "m" || strings.HasPrefix(word, "min"):
+		unit = time.Minute
+	case strings.HasPrefix(word, "h"):
+		unit = time.Hour
+	case word == "d" || strings.HasPrefix(word, "day"):
+		unit = 24 * time.Hour
+	case strings.HasPrefix(word, "week"):
+		unit = 7 * 24 * time.Hour
+	case strings.HasPrefix(word, "month"):
+		unit = 30 * 24 * time.Hour
+	}
+	return time.Duration(n) * unit
 }
 
 // humanizeDuration renders a duration as a short, rounded, user-facing string.
@@ -156,7 +173,12 @@ func friendlyForReason(reason FailoverReason, provider string, retryAfter time.D
 	resetHint := humanizeDuration(retryAfter)
 
 	switch reason {
-	case FailoverRateLimit, FailoverOverloaded:
+	case FailoverOverloaded:
+		if retryAfter > maxRetryAfter {
+			return fmt.Sprintf("⚠️ The model is busy right now. Please try again in %s.", resetHint)
+		}
+		return "⚠️ The model is busy right now. Please try again in a moment."
+	case FailoverRateLimit:
 		msg := fmt.Sprintf("⚠️ Rate limit reached%s. Please try again later.", on)
 		if resetHint != "" {
 			msg = fmt.Sprintf("⚠️ Rate limit reached%s. Try again in %s.", on, resetHint)

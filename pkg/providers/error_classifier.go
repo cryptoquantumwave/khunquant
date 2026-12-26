@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Common patterns in Go HTTP error messages
@@ -41,10 +42,54 @@ var (
 		substr("usage limit"),
 	}
 
+	// What only a server without room for the call says. It is read before the HTTP
+	// status, because such a call can be refused with a 429 too.
 	overloadedPatterns = []errorPattern{
-		rxp(`overloaded_error`),
-		rxp(`"type"\s*:\s*"overloaded_error"`),
 		substr("overloaded"),
+		rxp(`no capacity (is )?available`),
+	}
+
+	// Server-side failures named in words, for an error that shows no status.
+	serverFailurePatterns = []errorPattern{
+		rxp(`\(unavailable\)`), // a gRPC status
+		rxp(`"status"\s*:\s*"unavailable"`),
+		substr("service unavailable"),
+		substr("temporarily unavailable"),
+		substr("internal server error"),
+		rxp(`\bserver_error\b`),
+	}
+
+	// A limit counted in requests or tokens, whatever status the provider sends it with.
+	quotaPatterns = []errorPattern{
+		rxp(`rate[_ ]limit`),
+		substr("quota"),
+		substr("usage limit"),
+		substr("resource_exhausted"),
+	}
+
+	// A plan's allowance is spent. No short wait brings it back.
+	spentPatterns = []errorPattern{
+		rxp(`usage[_ ]limit`),
+		substr("insufficient_quota"),
+	}
+
+	// The connection was cut before the answer was complete.
+	droppedPatterns = []errorPattern{
+		substr("connection reset"),
+		substr("reset by peer"),
+		substr("connection aborted"),
+		substr("broken pipe"),
+		substr("unexpected eof"),
+	}
+
+	// There was no network for a moment: nothing was sent.
+	offlinePatterns = []errorPattern{
+		substr("server misbehaving"),
+		substr("temporary failure in name resolution"),
+		substr("network is unreachable"),
+		substr("host is unreachable"),
+		substr("no route to host"),
+		substr("network is down"),
 	}
 
 	timeoutPatterns = []errorPattern{
@@ -63,6 +108,8 @@ var (
 		substr("use of closed network connection"),
 		substr("network is unreachable"),
 		substr("host is unreachable"),
+		substr("no route to host"),
+		substr("network is down"),
 		substr("no such host"),
 		substr("temporary failure in name resolution"),
 		substr("server misbehaving"),
@@ -130,10 +177,11 @@ var (
 		rxp(`image exceeds.*mb`),
 	}
 
-	// Transient HTTP status codes that map to timeout (server-side failures).
-	transientStatusCodes = map[int]bool{
-		500: true, 502: true, 503: true,
-		521: true, 522: true, 523: true, 524: true,
+	// Server-side failures that pass. 522 and 524 are a proxy that waited in vain for the
+	// server: timeouts.
+	overloadedStatusCodes = map[int]bool{
+		500: true, 502: true, 503: true, 504: true,
+		521: true, 523: true,
 		529: true,
 	}
 )
@@ -161,18 +209,24 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 	}
 
 	msg := strings.ToLower(err.Error())
-	retryAfter := parseRetryAfter(msg)
-
-	// Concrete transport errors should continue the fallback chain even when
-	// providers do not expose a structured HTTP status.
-	if reason := classifyByErrorType(err); reason != "" {
+	status := extractHTTPStatus(msg)
+	classified := func(reason FailoverReason, status int) *FailoverError {
+		retryAfter := parseRetryAfter(msg)
 		return &FailoverError{
 			Reason:     reason,
 			Provider:   provider,
 			Model:      model,
+			Status:     status,
 			RetryAfter: retryAfter,
+			Momentary:  isMomentary(reason, retryAfter, err, msg),
 			Wrapped:    err,
 		}
+	}
+
+	// Concrete transport errors should continue the fallback chain even when
+	// providers do not expose a structured HTTP status.
+	if reason := classifyByErrorType(err); reason != "" {
+		return classified(reason, 0)
 	}
 
 	// Image dimension/size errors: non-retriable, non-fallback.
@@ -185,38 +239,71 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 		}
 	}
 
+	if matchesAny(msg, overloadedPatterns) {
+		return classified(FailoverOverloaded, status)
+	}
+
 	// Try HTTP status code extraction first.
-	if status := extractHTTPStatus(msg); status > 0 {
-		if reason := classifyByStatus(status); reason != "" {
-			return &FailoverError{
-				Reason:     reason,
-				Provider:   provider,
-				Model:      model,
-				Status:     status,
-				RetryAfter: retryAfter,
-				Wrapped:    err,
-			}
+	if reason := classifyByStatus(status); reason != "" {
+		// The "status" of a message without one can be any number in it, such as the 500
+		// of "quota of 500 requests".
+		if reason == FailoverOverloaded && matchesAny(msg, quotaPatterns) {
+			reason = FailoverRateLimit
 		}
+		return classified(reason, status)
 	}
 
 	// Message pattern matching (priority order from OpenClaw).
 	if reason := classifyByMessage(msg); reason != "" {
-		return &FailoverError{
-			Reason:     reason,
-			Provider:   provider,
-			Model:      model,
-			RetryAfter: retryAfter,
-			Wrapped:    err,
-		}
+		return classified(reason, 0)
 	}
 
 	return nil
+}
+
+// isMomentary decides FailoverError.Momentary.
+func isMomentary(reason FailoverReason, retryAfter time.Duration, err error, msg string) bool {
+	if retryAfter > maxRetryAfter || matchesAny(msg, spentPatterns) || isAgentRun(err) {
+		return false
+	}
+	switch reason {
+	case FailoverOverloaded:
+		return true
+	case FailoverRateLimit:
+		return retryAfter > 0 // a limit that does not say when it resets may last for hours
+	case FailoverNetwork:
+		// Not a name that does not exist, a refused connection or a bad certificate.
+		return isDropped(err, msg) || isOffline(err, msg)
+	}
+	return false
+}
+
+func isDropped(err error, msg string) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) || matchesAny(msg, droppedPatterns)
+}
+
+func isOffline(err error, msg string) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		// A lost network can be a lookup error with none of the three set.
+		return dnsErr.IsTemporary || dnsErr.IsTimeout || !dnsErr.IsNotFound
+	}
+	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETDOWN) || matchesAny(msg, offlinePatterns)
 }
 
 // classifyByErrorType maps concrete transport-layer error types to a retryable
 // fallback reason before message heuristics are applied.
 func classifyByErrorType(err error) FailoverReason {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return FailoverNetwork
+	}
+
+	// A lookup that timed out too: no request was made, so no model was slow.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return FailoverNetwork
 	}
 
@@ -227,6 +314,7 @@ func classifyByErrorType(err error) FailoverReason {
 		syscall.ETIMEDOUT,
 		syscall.EHOSTUNREACH,
 		syscall.ENETUNREACH,
+		syscall.ENETDOWN,
 		syscall.EPIPE,
 	} {
 		if errors.Is(err, transportErr) {
@@ -261,7 +349,9 @@ func classifyByStatus(status int) FailoverReason {
 		return FailoverRateLimit
 	case status == 400:
 		return FailoverFormat
-	case transientStatusCodes[status]:
+	case overloadedStatusCodes[status]:
+		return FailoverOverloaded
+	case status == 522 || status == 524:
 		return FailoverTimeout
 	}
 	return ""
@@ -273,8 +363,8 @@ func classifyByMessage(msg string) FailoverReason {
 	if matchesAny(msg, rateLimitPatterns) {
 		return FailoverRateLimit
 	}
-	if matchesAny(msg, overloadedPatterns) {
-		return FailoverRateLimit // Overloaded treated as rate_limit
+	if matchesAny(msg, serverFailurePatterns) {
+		return FailoverOverloaded
 	}
 	if matchesAny(msg, billingPatterns) {
 		return FailoverBilling

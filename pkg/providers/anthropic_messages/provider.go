@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/protocoltypes"
 )
 
@@ -168,7 +169,7 @@ func buildRequestBody(
 	}
 
 	// Set temperature from options
-	if temp, ok := asFloat(options["temperature"]); ok {
+	if temp, ok := asFloat(options["temperature"]); ok && common.ClaudeTakesTemperature(model) {
 		result["temperature"] = temp
 	}
 

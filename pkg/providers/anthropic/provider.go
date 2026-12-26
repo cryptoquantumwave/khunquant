@@ -243,7 +243,7 @@ func buildParams(
 		params.System = system
 	}
 
-	if temp, ok := options["temperature"].(float64); ok {
+	if temp, ok := options["temperature"].(float64); ok && common.ClaudeTakesTemperature(apiModel) {
 		params.Temperature = anthropic.Float(temp)
 	}
 

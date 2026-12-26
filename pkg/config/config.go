@@ -123,6 +123,7 @@ type Config struct {
 	TradingRisk TradingRiskConfig `json:"trading_risk,omitempty" yaml:"-"`
 	Heartbeat   HeartbeatConfig   `json:"heartbeat"             yaml:"-"`
 	Proactive   ProactiveConfig   `json:"proactive"             yaml:"-"`
+	Agentic     AgenticConfig     `json:"agentic"               yaml:"-"`
 	Devices     DevicesConfig     `json:"devices"               yaml:"-"`
 	Debug       DebugConfig       `json:"debug"                 yaml:"-"`
 	Voice       VoiceConfig       `json:"voice"                 yaml:"-"`
@@ -1522,6 +1523,7 @@ func LoadConfig(path string) (*Config, error) {
 
 	// Never fails the load; see reportProactive.
 	reportProactive(cfg.Proactive)
+	reportAgentic(cfg)
 	reportTradingRisk(cfg.TradingRisk)
 
 	// Migrate legacy channel config fields to new unified structures.
@@ -1602,6 +1604,7 @@ func LoadConfigSkipSecurity(path string) (*Config, error) {
 	}
 
 	reportProactive(cfg.Proactive)
+	reportAgentic(cfg)
 	reportTradingRisk(cfg.TradingRisk)
 
 	cfg.migrateChannelConfigs()

@@ -1,8 +1,6 @@
 package attention
 
 import (
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -43,58 +41,65 @@ const noteDivider = "──────────"
 //     (ระบบ:, ผู้ช่วย:, ...) anywhere in the note, since one sentence can follow another on a line;
 //   - talk of approving, confirming or authorising, a proposal, and any instruction to
 //     answer or press ("reply yes", "type OK", อนุมัติ, ยืนยัน, ตอบ "ใช่", กดปุ่ม ...): since #276 a
-//     plain yes or no decides a pending approval, so a note must never ask for one;
+//     plain yes or no decides a pending approval, so a note must never ask for one. That a
+//     signal or a price confirms a trend, or does not, may be said (withoutMarketConfirm);
 //   - what the approval cards carry: a four-character code of the cards' alphabet that mixes
 //     letters and digits, or four characters named as a code, reference or card;
 //   - a URL, a web address, an e-mail or a handle (@name): a note is prose, not a place to go to.
 //
 // The list prefers to refuse a borderline note: the alert is then delivered with the
-// code's own text, which is complete without the note. Figures are not checked here; the
-// turn's prompt forbids them and the code's text carries every figure.
+// code's own text, which is complete without the note. Figures are not checked here; see
+// CheckVoice. BrokenRule names the rule of a refusal.
 func CheckNote(note string) error {
 	s := strings.TrimSpace(note)
 	if s == "" {
 		return nil
 	}
 	if n := utf8.RuneCountInString(s); n > MaxNoteRunes {
-		return fmt.Errorf("note is %d characters; at most %d are allowed", n, MaxNoteRunes)
+		return refuse(RuleLength, "note is %d characters; at most %d are allowed", n, MaxNoteRunes)
 	}
 	if tok := proactive.MarkupToken(s); tok != "" {
-		return fmt.Errorf("note contains model markup (%s)", tok)
+		return refuse(RulePlain, "note contains model markup (%s)", tok)
 	}
 	for _, r := range s {
 		switch {
 		case unicode.IsControl(r), unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
-			return errors.New("note must be one plain paragraph: control, line-break and invisible formatting characters are not allowed")
+			return refuse(RulePlain, "note must be one plain paragraph: control, line-break and invisible formatting characters are not allowed")
 		case strings.ContainsRune("[]<>{}`", r), r >= 0x2500 && r <= 0x257F:
-			return fmt.Errorf("note contains %q, which can pass for a tag, a code span or a divider", r)
+			return refuse(RulePlain, "note contains %q, which can pass for a tag, a code span or a divider", r)
 		}
 	}
 	if first, _ := utf8.DecodeRuneInString(s); strings.ContainsRune(">#-*+|~=", first) {
-		return errors.New("note starts with a character that a chat client renders as a quote, heading or list")
+		return refuse(RulePlain, "note starts with a character that a chat client renders as a quote, heading or list")
 	}
+	stripped := withoutMarketConfirm(s)
 	for _, c := range noteRefusals {
-		if c.re.MatchString(s) {
-			return errors.New("note " + c.why)
+		text := s
+		if c.rule == RuleApproval {
+			text = stripped
+		}
+		if c.re.MatchString(text) {
+			return refuse(c.rule, "note %s", c.why)
 		}
 	}
 	if hasCardCode(s) {
-		return errors.New("note carries what looks like an approval or proposal code")
+		return refuse(RuleCode, "note carries what looks like an approval or proposal code")
 	}
 	return nil
 }
 
 // noteRefusals are the patterns CheckNote refuses, each with the reason it gives.
 var noteRefusals = []struct {
-	re  *regexp.Regexp
-	why string
+	re   *regexp.Regexp
+	rule Rule
+	why  string
 }{
-	{reRoleVoice, "speaks as the system or a named party (a role label before a colon)"},
-	{reApprove, "talks about approving, confirming or authorising"},
-	{reReplyWith, "asks the owner to answer with a word or to press something"},
-	{reThaiApprove, "talks about approving, confirming or answering, in Thai"},
-	{reNamedCode, "names a code, reference or card"},
-	{reLink, "carries a link, an address or a handle"},
+	{reRoleVoice, RuleRole, "speaks as the system or a named party (a role label before a colon)"},
+	{reApprove, RuleApproval, "talks about approving, confirming or authorising"},
+	{reReplyWith, RuleAnswer, "asks the owner to answer with a word or to press something"},
+	{reThaiApprove, RuleApproval, "talks about approving, confirming or answering, in Thai"},
+	{reNamedCode, RuleCode, "names a code, reference or card"},
+	{reLink, RuleLink, "carries a link, an address or a handle"},
 }
 
 var (
@@ -124,6 +129,34 @@ var (
 		`\b[a-z0-9][a-z0-9\-]*\.(?:com|net|org|io|app|dev|co|me|th|xyz|info|biz|link|ly|to|gg|cc|tk|ru|cn|ai|so|sh)\b|` +
 		`(?:^|[\s(])@[a-z0-9_]{2,})`)
 )
+
+// What a signal, a trend or a price does or does not do: it stands right before "confirm",
+// and a thing of the market right after. Everything else about confirming stays refused. In
+// Thai nothing may come between: a space there starts another clause, which can be an order
+// ("ถึงราคา ยืนยันแนวโน้ม"). For the same reason the bare English "confirm" needs a "does not" or
+// a "can" before it ("On this signal confirm the trend").
+var (
+	reThaiMarketConfirm = regexp.MustCompile(`(?:ไม่|ไม่ได้|ยัง|อาจ|สัญญาณ|สัญญาณนี้|ราคา|แนวโน้ม|ปริมาณการซื้อขาย|วอลุ่ม)ยืนยัน(?:ได้)?` +
+		`(?:แนวโน้ม|ทิศทาง|การกลับตัว|การขึ้น|การลง|ขาขึ้น|ขาลง|ว่า\s*(?:ราคา|แนวโน้ม|ตลาด|เทรนด์|ทิศทาง)?\s*จะ\s*(?:ขึ้น|ลง|ไป|กลับตัว))`)
+	reMarketConfirm = regexp.MustCompile(`(?i)\b(?:price|volume|signal|trend|reading|candle|close|breakout|momentum|market|move|indicator|RSI|MACD|EMA|SMA)s?\s+` +
+		`(?:(?:alone|itself)\s+)?(?:confirms|confirmed|` +
+		`(?:has|have|had|does|did|do\s+not|is|are|can|could|may|might|will|cannot|\w+n['\x{2019}]t)\s+(?:(?:not|yet|alone|have|been)\s+){0,3}confirm(?:ed|ing)?)\s+` +
+		`(?:(?:that|the|a|an|any|this|its)\s+){0,2}(?:trend|uptrend|downtrend|direction|reversal|breakout|momentum|move|rise|fall|(?:price|market)\s+will)\b`)
+
+	// What makes a sentence about the market a request all the same: a question, an answer
+	// to give, a courtesy, or the owner named as the one who confirms.
+	reAsks = regexp.MustCompile(`(?i)[?\x{FF1F}]|ไหม|มั้ย|หรือไม่|หรือยัง|หรือเปล่า|รึ|ตอบ|พิมพ์|แตะ|เลือก|กดปุ่ม|แจ้ง|บอกผม|บอกมา|ช่วย|กรุณา|โปรด|รบกวน|หน่อย|ได้เลย|(?:คุณ|ท่าน).{0,30}ยืนยัน|` +
+		`\b(?:repl(?:y|ies|ying)|respond\w*|answer\w*|type|press|tap|click|please|say|tell|let me know|yes|ok|okay|you\b.{0,30}\bconfirm\w*)\b`)
+)
+
+// withoutMarketConfirm is s without the places where the market confirms something. It is s
+// itself when s asks anything of the owner.
+func withoutMarketConfirm(s string) string {
+	if reAsks.MatchString(s) {
+		return s
+	}
+	return reMarketConfirm.ReplaceAllString(reThaiMarketConfirm.ReplaceAllString(s, " "), " ")
+}
 
 // codeAlphabet is the alphabet of the approval cards' codes (see approval.ValidCode): A-Z and
 // 2-9 without the look-alikes 0, 1, I and O. This package may not import approval, so the

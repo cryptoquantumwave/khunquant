@@ -59,6 +59,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/lab"
 	"github.com/cryptoquantumwave/khunquant/pkg/sandbox/simclock"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // Timeout constants for service operations
@@ -726,6 +727,8 @@ type cronHooks struct {
 	Thai func() bool
 	// Copies writes what is sent about a DCA plan into the chat's session; nil does not.
 	Copies *sentCopies
+	// Desk says who writes a message and writes it; nil is the template for all.
+	Desk *wording.Desk
 }
 
 func setupCronTool(
@@ -794,6 +797,8 @@ func setupCronTool(
 	// live and so owns the alert families a promotion switched off.
 	triggersLive := func() bool { return h.Alerts != nil && h.Alerts().Live() }
 
+	alerts := &alertSender{bus: msgBus, desk: h.Desk, thai: h.Thai}
+
 	// Set onJob handler — alert, DCA, and DN jobs are handled directly in code;
 	// all other jobs are routed through the agent LLM via cronTool.
 	// The ctx carries the per-run job timeout and is cancelled when the cron service
@@ -803,10 +808,10 @@ func setupCronTool(
 		// replaced that runs while they are live is said so (once per job per day).
 		legacyJobs.check(job, triggersLive)
 		if strings.HasPrefix(job.Name, tools.JobPrefixPriceAlert) {
-			return handlePriceAlertJob(ctx, job, cfg, cronService, msgBus)
+			return handlePriceAlertJob(ctx, job, cfg, cronService, alerts)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixIndicatorAlert) {
-			return handleIndicatorAlertJob(ctx, job, cfg, cronService, msgBus)
+			return handleIndicatorAlertJob(ctx, job, cfg, cronService, alerts)
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDCA) && dcaStore != nil {
 			gate := dcaGateDeps{jobs: cronService, thai: h.Thai, silence: dcaSilences, copies: h.Copies}

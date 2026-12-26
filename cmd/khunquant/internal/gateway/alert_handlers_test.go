@@ -138,7 +138,7 @@ func runPrice(t *testing.T, cs *cron.CronService, id string, mb *bus.MessageBus)
 	if job == nil {
 		t.Fatalf("job %s not found", id)
 	}
-	return handlePriceAlertJob(context.Background(), job, &config.Config{}, cs, mb)
+	return handlePriceAlertJob(context.Background(), job, &config.Config{}, cs, &alertSender{bus: mb})
 }
 
 func runIndicator(t *testing.T, cs *cron.CronService, id string, mb *bus.MessageBus) (string, error) {
@@ -147,7 +147,7 @@ func runIndicator(t *testing.T, cs *cron.CronService, id string, mb *bus.Message
 	if job == nil {
 		t.Fatalf("job %s not found", id)
 	}
-	return handleIndicatorAlertJob(context.Background(), job, &config.Config{}, cs, mb)
+	return handleIndicatorAlertJob(context.Background(), job, &config.Config{}, cs, &alertSender{bus: mb})
 }
 
 func pricePayloadOf(t *testing.T, cs *cron.CronService, id string) tools.PriceAlertPayload {

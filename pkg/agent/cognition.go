@@ -128,7 +128,7 @@ func (al *AgentLoop) submit(
 func (st *jobState) result(res cognition.Result) error {
 	switch {
 	case res.Fallback && st.reason == cognition.ReasonBudgetExhausted:
-		return fmt.Errorf("%w (%s)", proactive.ErrTurnSkipped, st.reason)
+		return fmt.Errorf("%w (%s)", proactive.ErrBudgetSpent, st.reason)
 	case res.Fallback: // overran its deadline
 		if st.err != nil {
 			return st.err

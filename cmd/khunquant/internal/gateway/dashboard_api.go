@@ -118,7 +118,11 @@ func (rt *controlRuntime) handleMetrics(w http.ResponseWriter, r *http.Request) 
 			return nil, errors.Join(dashboard.ErrBadRequest, err)
 		}
 		m, err := rd.Metrics(r.Context(), days)
-		return map[string]any{"metrics": m}, err
+		out := map[string]any{"metrics": m}
+		if t := rt.managed().wording; t != nil {
+			out["writers_today"] = t.On(m.To) // by feature; counted since the gateway started
+		}
+		return out, err
 	})
 }
 

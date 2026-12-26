@@ -108,7 +108,7 @@ var (
 	ErrQueueFull = errors.New("cognition: queue full")
 	// ErrQueueWait is the Result error of a job dropped unrun because it waited
 	// longer than its MaxQueueWait. Its Fallback does not run.
-	ErrQueueWait = errors.New("cognition: waited too long for a worker")
+	ErrQueueWait = fmt.Errorf("cognition: waited too long for a worker: %w", proactive.ErrModelBusy)
 	// ErrYielded is what a job's Run returns when it stood down at a safe point
 	// because ShouldYield said a job it yields to was waiting. It is not a failure:
 	// the work was not done and is for the caller to try again.

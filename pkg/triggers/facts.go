@@ -62,6 +62,25 @@ func lineText(thai, above bool, threshold string, how crossed) string {
 	return "already below " + line
 }
 
+// LevelFacts is the facts line of an alert that knows a value is over its line and not when it
+// got there, for the alert jobs that no trigger evaluates: it says where the value stands and
+// neither that it has just crossed nor that it was there already. what names an indicator, ""
+// for the price.
+func LevelFacts(thai bool, symbol, provider, what string, above bool, value, threshold float64) string {
+	now, line := fmtFixed(value, 2), fmtExact(threshold)
+	if !strings.HasPrefix(what, "RSI") { // the only one that is not in the pair's quote currency
+		now, line = withBaht(symbol, fmtPrice(value)), withBaht(symbol, line)
+	}
+	side := say(thai, "below line ", "อยู่ต่ำกว่าเส้น ")
+	if above {
+		side = say(thai, "above line ", "อยู่เหนือเส้น ")
+	}
+	return factsLine(symbol, strings.TrimSpace(what+" "+now), side+line, providerName(provider))
+}
+
+// AlertNoteLabel stands before the note the owner set with an alert.
+func AlertNoteLabel(thai bool) string { return crossNoteLabel(thai) }
+
 // whenFact is when a value went over the line, or, if nobody saw it go over, a time at
 // which it was over. Empty for now.
 func whenFact(thai, above bool, how crossed) string {

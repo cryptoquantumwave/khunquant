@@ -100,8 +100,8 @@ func TestComposer_TheTemplateStandsWhenTheWordsDoNot(t *testing.T) {
 		err  error
 		want ComposerStats
 	}{
-		"invented number": {res: notifyText("BTC is at 71234 now."), want: ComposerStats{Refused: 1}},
-		"another symbol":  {res: notifyText("DOGE crossed your line."), want: ComposerStats{Refused: 1}},
+		"invented number": {res: notifyText("BTC is at 71234 now."), want: ComposerStats{Refused: 1, Retried: 1}},
+		"another symbol":  {res: notifyText("DOGE crossed your line."), want: ComposerStats{Refused: 1, Retried: 1}},
 		"over budget":     {err: fmt.Errorf("proactive turn: %w", proactive.ErrTurnSkipped), want: ComposerStats{Skipped: 1}},
 		"failed":          {err: errors.New("model down"), want: ComposerStats{Failed: 1}},
 	} {
@@ -111,6 +111,66 @@ func TestComposer_TheTemplateStandsWhenTheWordsDoNot(t *testing.T) {
 			out, err := c.Compose(context.Background(), m, items)
 			if out.Note != "" || out.Body != m.Body || (err != nil) != (tc.err != nil) || c.Stats() != tc.want {
 				t.Errorf("message %+v, %v, stats %+v", out, err, c.Stats())
+			}
+		})
+	}
+}
+
+// scriptedRunner answers each turn with the next of its results, and remembers the requests.
+type scriptedRunner struct {
+	reqs []TurnRequest
+	res  []TurnResult
+	errs map[int]error
+}
+
+func (r *scriptedRunner) RunProactiveTurn(_ context.Context, req TurnRequest) (TurnResult, error) {
+	i := len(r.reqs)
+	r.reqs = append(r.reqs, req)
+	if err := r.errs[i]; err != nil {
+		return TurnResult{}, err
+	}
+	return r.res[min(i, len(r.res)-1)], nil
+}
+
+// Words that are refused are asked for once more, and only once, in a turn that may do nothing
+// but word the message, whatever the first turn was. It is told which rule was broken and not
+// what the model wrote.
+func TestComposer_ARefusedTextGetsOneMoreTry(t *testing.T) {
+	const good = "Your coin moved overnight."
+	bad, worse := "Please confirm the zebra order.", "It is at 71234 now."
+	for name, tc := range map[string]struct {
+		d     proactive.Disposition
+		texts []string
+		errs  map[int]error
+		note  string
+		want  ComposerStats
+	}{
+		"the second is good":         {proactive.DispNotify, []string{bad, good}, nil, good, ComposerStats{Composed: 1, Retried: 1}},
+		"the second is refused too":  {proactive.DispNotify, []string{bad, worse, good}, nil, "", ComposerStats{Refused: 1, Retried: 1}},
+		"no budget for the second":   {proactive.DispNotify, []string{bad, good}, map[int]error{1: proactive.ErrTurnSkipped}, "", ComposerStats{Refused: 1, Retried: 1}},
+		"the second says nothing":    {proactive.DispNotify, []string{bad, ""}, nil, "", ComposerStats{Silent: 1, Retried: 1}},
+		"an explanation was refused": {proactive.DispEscalate, []string{bad, good}, nil, good, ComposerStats{Composed: 1, Retried: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &scriptedRunner{errs: tc.errs}
+			for _, s := range tc.texts {
+				run.res = append(run.res, notifyText(s))
+			}
+			c := NewComposer(run)
+			m, items := groupMessage(tc.d)
+			out, err := c.Compose(context.Background(), m, items)
+			if err != nil || out.Note != tc.note || out.Body != m.Body || c.Stats() != tc.want {
+				t.Errorf("message %+v, %v, stats %+v", out, err, c.Stats())
+			}
+			if len(run.reqs) != 2 {
+				t.Fatalf("%d turns", len(run.reqs))
+			}
+			first, second := run.reqs[0], run.reqs[1]
+			if first.Voice != (tc.d == proactive.DispNotify) || !second.Voice || second.DeliverNow || len(second.ForcedSkills) != 0 {
+				t.Errorf("first %+v\nsecond %+v", first, second)
+			}
+			if !strings.Contains(second.Prompt, attention.RuleApproval.Phrase()) || strings.Contains(second.Prompt, "zebra") || strings.Contains(first.Prompt, "written this message once") {
+				t.Errorf("second prompt = %q", second.Prompt)
 			}
 		})
 	}

@@ -1,0 +1,42 @@
+# agentic.mode full with a model that fails: the alert is not lost and not late, it goes out as the
+# sentence the code writes, once.
+version: 1
+scenario: agentic-full-with-the-model-down
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 97000 }
+llm_script:
+  - id: down
+    match: { turn: proactive }
+    respond: { error: "provider unavailable" }
+setup:
+  - call_tool:
+      as: owner
+      name: set_price_alert
+      args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
+timeline:
+  - run_until: "+5m"
+  - market.set: { symbol: BTC/USDT, price: 98600 }
+  - run_until: "+15m"
+expect:
+  - id: the-template
+    message: { to: owner, contains: ["BTC/USDT just crossed above your 98,500 line on Binance — it's at 98,600 now."], count: 1 }
+    within: { from: "+5m", to: "+15m" }
+  - id: one-message
+    message: { to: owner, count: 1 }

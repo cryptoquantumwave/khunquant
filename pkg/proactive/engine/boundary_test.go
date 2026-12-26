@@ -12,7 +12,7 @@ import (
 func TestEngine_ImportBoundary(t *testing.T) {
 	perceptiontest.AssertImports(t, perceptiontest.Boundary{
 		Root:    "pkg/proactive/engine",
-		Allowed: []string{"pkg/attention", "pkg/events", "pkg/logger", "pkg/perception", "pkg/proactive"},
+		Allowed: []string{"pkg/attention", "pkg/events", "pkg/logger", "pkg/perception", "pkg/proactive", "pkg/wording"},
 		Forbidden: []string{
 			"pkg/agent", "pkg/tools", "pkg/providers", "pkg/notify", "pkg/channels",
 		},

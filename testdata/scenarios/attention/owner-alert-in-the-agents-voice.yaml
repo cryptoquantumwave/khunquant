@@ -1,7 +1,8 @@
-# proactive.attention.voice is "agent" by default: an alert the owner set is told in the agent's
+# agentic.mode is full by default: an alert the owner set is told in the agent's
 # own words, with one line of facts under them and without the sentence the code would have
 # written. The second alert shows what the words may not do: the model gives a price that is not
-# in the facts, so its text is refused whole and the code's sentence goes out alone. On the third
+# in the facts, so its text is refused whole; asked once more it does the same, and the code's
+# sentence goes out alone. On the third
 # the model says nothing, which does not silence the alert.
 version: 1
 scenario: owner-alert-in-the-agents-voice
@@ -31,7 +32,7 @@ llm_script:
   - id: invented
     match: { turn: proactive }
     respond: { tool: respond_proactive, args: { decision: notify, text: "BTC is already at 101,250, well past your line." } }
-    times: 1
+    times: 2
   - id: silent
     match: { turn: proactive }
     respond: { tool: respond_proactive, args: { decision: silent } }
@@ -70,8 +71,8 @@ expect:
     message: { contains: ["101,250"], count: 0 }
   - id: one-message-an-alert
     message: { to: owner, count: 3 }
-  - id: one-model-call-a-message
+  - id: one-model-call-a-message-and-one-more-for-the-refused
     llm: {}
-    count: 3
+    count: 4
   - id: the-first-has-no-template-sentence
     message: { to: owner, contains: ["just crossed above your 98,500 line"], count: 0 }

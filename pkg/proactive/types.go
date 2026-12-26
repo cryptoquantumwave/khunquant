@@ -210,6 +210,12 @@ func (t *Trust) UnmarshalJSON(data []byte) error {
 // template deliver that.
 var ErrTurnSkipped = errors.New("proactive: turn skipped by the cognition scheduler")
 
+// ErrBudgetSpent is ErrTurnSkipped when it was the budget that had nothing left.
+var ErrBudgetSpent = fmt.Errorf("%w: its budget is spent", ErrTurnSkipped)
+
+// ErrModelBusy is wrapped by the error of a turn that gave up waiting for the model.
+var ErrModelBusy = errors.New("the model was busy")
+
 // ErrTurnYielded says a heartbeat sweep stood down between two model calls
 // because a compose turn was waiting for the model. It always travels wrapped
 // together with ErrTurnSkipped, so callers that only test for a skip treat it as

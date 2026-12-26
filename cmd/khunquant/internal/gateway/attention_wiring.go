@@ -10,7 +10,6 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
-	"github.com/cryptoquantumwave/khunquant/pkg/proactive/engine"
 )
 
 // attentionStopTimeout bounds how long stopServices waits for the outbox's final
@@ -143,12 +142,15 @@ func buildAttention(d assemblyDeps, svc *notify.Service) (*attention.Outbox, *at
 	lang := ownerLanguage(d)
 	ownerIsThai := func() bool { return lang() == intent.LanguageThai }
 	ob.Thai = ownerIsThai
-	// Set here, before the Run loop below starts, because the field is read by it. It does
-	// not need the perception pipeline: a governed heartbeat alone can group messages. With
-	// the template voice there is no composer at all, so nothing can call a model.
-	if d.AgentLoop != nil && eff.AttentionVoice == config.AttentionVoiceAgent {
-		comp := engine.NewComposer(agentTurnRunner{run: d.AgentLoop})
-		comp.Thai = ownerIsThai
+	// Set here, before the Run loop below starts, because the fields are read by it. It does
+	// not need the perception pipeline: a governed heartbeat alone can group messages. When
+	// the owner has the template write everything there is no composer at all, so nothing here
+	// can call a model.
+	ob.Desk = d.Desk
+	if ob.Desk == nil {
+		ob.Desk = buildDesk(d)
+	}
+	if comp, ok := ob.Desk.Agent.(attention.Composer); ok && anyByAgent(d.Cfg) {
 		ob.Composer = comp
 	}
 

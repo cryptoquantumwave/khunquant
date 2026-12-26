@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // The outbox turns decisions into messages: it owns "decision -> message".
@@ -104,6 +106,9 @@ type Message struct {
 	// Composer sets it and leaves Title and Body as the template had them; the outbox
 	// lays the message out (LeadWithNote) and clears it, so a Deliverer never sees one.
 	Note string
+	// Why is what a Composer that leaves Note empty gives as the reason. The outbox counts it
+	// and clears it.
+	Why wording.Reason
 	// DedupKey is the audit identity of the message.
 	DedupKey string
 	// Silent asks the channel not to buzz the owner (the digest).
@@ -117,6 +122,11 @@ type Message struct {
 	// place of Body. When it is false the session copy carries Body, as it always did.
 	SessionRestricted bool
 	SessionBody       string
+
+	// agentKinds are the kinds in a message that was the agent's to write, nil for any other,
+	// and byTemplate is why code wrote it after all. They are counted when it is delivered.
+	agentKinds []wording.Kind
+	byTemplate wording.Reason
 }
 
 // SessionWithheld stands in the owner's session for the quoted text of a message.
@@ -153,9 +163,13 @@ type Gate interface {
 var _ Gate = (*Governor)(nil)
 
 // Composer is the extension point for the LLM composer: it writes, in the agent's voice, the
-// words a message opens with (Message.Note). With no Composer (a nil field: the owner chose
-// the template voice, or there is no model), or when it returns an error, the message is
-// delivered with the template rendering.
+// words a message opens with (Message.Note). With no Composer, or when it returns an error, the
+// message is delivered with the template rendering.
+//
+// Who writes is the owner's setting for the kind of each item (Outbox.Desk). A message is one
+// text, so it is the agent's only when every kind in it is: one item the owner wants from the
+// template keeps the whole message, and what it says, away from the model. That holds for an
+// explanation too: where the template writes, an escalate decision is not explained.
 //
 // Its words on a message with an escalate decision are worth waiting for: attention asked for
 // an explanation. On any other message they are only the better wording of a message that is
@@ -195,6 +209,9 @@ type Outbox struct {
 	// Composer is the optional LLM composer; see Composer. Set it before Run and Submit
 	// are first used.
 	Composer Composer
+	// Desk says for which kinds of message the Composer may be asked, and keeps count; nil
+	// means for all, uncounted. Set it before Run and Submit are first used.
+	Desk *wording.Desk
 	// Thai, when set, says whether the owner is written to in Thai: the words code writes
 	// around a group of items (how many are not listed) are Thai then. The triggers word
 	// their own titles. Nil means English. It must be cheap and do no I/O. Set it before
@@ -504,54 +521,26 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing)
 			may = neverCompose
 		}
 	}
-	ask := may != neverCompose
-	if !escalate {
-		ask = may == always && !written && o.voiceFits()
-	}
 	m := renderGroup(items, o.thai())
 	m.InterventionID = proactive.NewID()
 	m.Decisions = decs
 
-	if ask && o.Composer != nil {
-		cctx, done, limit := ctx, func() {}, composeTimeout
-		if !escalate {
-			cctx, done = o.untilClosing(ctx)
-			limit = proactive.VoiceTotal
+	kinds, byAgent := o.agentWrites(items)
+	if may != neverCompose && (escalate || !written) && byAgent {
+		why := wording.Reason("")
+		switch {
+		case o.Composer == nil:
+			why = wording.ReasonOff
+		case escalate:
+		case may != always || !o.voiceFits():
+			why = wording.ReasonBusy
+		default:
+			why = o.Desk.Obstacle() // an explanation does not need what this asks for
 		}
-		composed, err := o.compose(cctx, m, items, limit)
-		done()
-		if err != nil {
-			log := logger.WarnCF
-			if errors.Is(err, proactive.ErrTurnSkipped) {
-				log = logger.InfoCF // no budget for it: the plain message was the plan
-			}
-			log("attention", "no words from the model; delivering the template message", map[string]any{"error": err.Error()})
-		} else {
-			composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
-			composed.Digest = false
-			// The session copy of a restricted message keeps its withheld form: it is the
-			// template's, with the note put first as in the message itself. A composer
-			// that rewrote the body (it left no Note) leaves the session with the
-			// template alone.
-			composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
-			note := strings.TrimSpace(composed.Note)
-			if err := CheckVoice(note, items); err != nil {
-				// A note that could pass for system text or a card, or that says what the
-				// facts do not, never reaches the owner, whatever the composer was: the
-				// message goes out as the code wrote it.
-				logger.WarnCF("attention", "composer note refused; delivering the template message",
-					map[string]any{"intervention_id": m.InterventionID, "reason": err.Error()})
-				composed, note = m, ""
-			}
-			if note != "" {
-				// The note leads and the facts follow it, written by code whatever else the
-				// composer did to the message.
-				composed = withVoice(m, items, note, o.thai())
-			}
-			composed.Note = ""
-			m = composed
-			composedOK = true // the compose step ran; a refused note leaves the template, as a silent turn does
+		if why == "" {
+			m, why, composedOK = o.withWords(ctx, m, items, escalate)
 		}
+		m.agentKinds, m.byTemplate = kinds, why
 	}
 
 	// Only a message the deliverer did not take is ever tried again: once it has
@@ -560,6 +549,69 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing)
 		return o.deliveryFailed(ctx, m, composedOK, 1, time.Time{}, derr)
 	}
 	return o.delivered(ctx, m, composedOK)
+}
+
+// agentWrites reports whether a message of items is the agent's to write, and the kinds it is
+// made of. What the agent wrote itself (AgentWritten) has no say.
+func (o *Outbox) agentWrites(items []Item) (kinds []wording.Kind, ok bool) {
+	for _, it := range items {
+		if it.AgentWritten {
+			continue
+		}
+		k := wording.OfCandidate(it.Candidate)
+		if !o.Desk.AgentWrites(k) {
+			return nil, false
+		}
+		if !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+	}
+	return kinds, true
+}
+
+// withWords asks the Composer for m. It returns the message to send, why it is still the
+// template's ("" when it is not), and whether the Composer ran to its end.
+func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalate bool) (Message, wording.Reason, bool) {
+	cctx, done, limit := ctx, func() {}, composeTimeout
+	if !escalate {
+		cctx, done = o.untilClosing(ctx)
+		limit = proactive.VoiceTotal
+	}
+	composed, err := o.compose(cctx, m, items, limit)
+	done()
+	if err != nil {
+		log := logger.WarnCF
+		if errors.Is(err, proactive.ErrTurnSkipped) {
+			log = logger.InfoCF // no budget for it: the plain message was the plan
+		}
+		log("attention", "no words from the model; delivering the template message", map[string]any{"error": err.Error()})
+		return m, wording.ReasonOf(err), false
+	}
+	// The compose step ran: a refused note leaves the template, as a silent turn does.
+	note, why := strings.TrimSpace(composed.Note), composed.Why
+	if err := CheckVoice(note, items); err != nil {
+		// A note that could pass for system text or a card, or that says what the facts do
+		// not, never reaches the owner, whatever the composer was: the message goes out as
+		// the code wrote it.
+		logger.WarnCF("attention", "composer note refused; delivering the template message",
+			map[string]any{"intervention_id": m.InterventionID, "rule": string(BrokenRule(err))})
+		return m, wording.ReasonRefused, true
+	}
+	if note != "" {
+		// The note leads and the facts follow it, written by code whatever else the composer
+		// did to the message.
+		return withVoice(m, items, note, o.thai()), "", true
+	}
+	if why == "" && composed.Body == m.Body && composed.Title == m.Title {
+		why = wording.ReasonSilent
+	}
+	composed.Note, composed.Why = "", ""
+	composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
+	composed.Digest = false
+	// The session copy of a restricted message keeps its withheld form. A composer that
+	// rewrote the body leaves the session with the template alone.
+	composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
+	return composed, why, true
 }
 
 // withVoice is the template message m of items as it goes out in the agent's words: the note
@@ -616,6 +668,9 @@ func (o *Outbox) delivered(ctx context.Context, m Message, composed bool) error 
 		if err := o.g.MarkDelivered(bctx, d, Delivery{Delivered: true, InterventionID: m.InterventionID}); err != nil {
 			errs = append(errs, fmt.Errorf("decision %s: %w", d.ID, err))
 		}
+	}
+	if len(m.agentKinds) > 0 {
+		o.Desk.Note(m.byTemplate, m.agentKinds...)
 	}
 	o.observe(Outcome{Message: m, Delivered: true, Composed: composed, At: o.clock()})
 	return errors.Join(errs...)
@@ -767,7 +822,7 @@ func LeadWithNote(m Message, note string) Message {
 	}
 	out := m
 	out.Note = ""
-	out.Body = joinBlocks(note, noteDivider, title, m.Body)
+	out.Body = LayWords(note, title, m.Body)
 	session := m.Body
 	if m.SessionRestricted {
 		session = m.SessionBody
@@ -795,6 +850,15 @@ func quoteLines(c proactive.Candidate, max int) []string {
 	}
 	return out
 }
+
+// LayWords is a message in the agent's words: the words, the divider, then the parts code
+// wrote, a blank line apart. It is the layout LeadWithNote gives a message of the outbox.
+func LayWords(words string, under ...string) string {
+	return joinBlocks(append([]string{strings.TrimSpace(words), noteDivider}, under...)...)
+}
+
+// QuoteLines shows text from outside as the quoted lines a candidate's Quote is shown as.
+func QuoteLines(text string) string { return quoteBlock(proactive.Candidate{Quote: text}) }
 
 // quoteBlock is the lines of a single message's Quote, one per line.
 func quoteBlock(c proactive.Candidate) string {

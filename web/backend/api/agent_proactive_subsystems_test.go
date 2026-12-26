@@ -227,7 +227,7 @@ func TestSubsystemsPut_CannotTouchOtherConfig(t *testing.T) {
 	for k := range top {
 		switch k {
 		case "enabled", "owner_configured", "owner", "effective", "configured", "downgrades",
-			"validation_error", "subsystems", "paper_trading_mode", "voice_tokens_per_notice":
+			"validation_error", "subsystems", "paper_trading_mode", "voice_tokens_per_notice", "agentic":
 		default:
 			t.Errorf("unexpected key %q in the response", k)
 		}

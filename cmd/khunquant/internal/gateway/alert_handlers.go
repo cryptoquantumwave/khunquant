@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
@@ -15,6 +17,8 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
 	"github.com/cryptoquantumwave/khunquant/pkg/ta"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 const (
@@ -58,23 +62,86 @@ func updateAlertPayload[T any](cs *cron.CronService, jobID string, fn func(*T)) 
 	return p, nil
 }
 
-// deliverAlertMessage publishes content to the job's channel/chat with a bounded
-// timeout. A nil return means the message was enqueued on the bus. It returns an
-// error when the job has no routing or the publish fails.
-func deliverAlertMessage(ctx context.Context, msgBus *bus.MessageBus, job *cron.CronJob, content string) error {
-	channel := job.Payload.Channel
-	chatID := job.Payload.To
-	if channel == "" || chatID == "" {
-		return fmt.Errorf("no delivery channel/chat_id stored on the job (channel=%q chat_id=%q)", channel, chatID)
+// alertSender sends what the alert jobs have to say to the chat each job names.
+type alertSender struct {
+	bus  *bus.MessageBus
+	desk *wording.Desk // who writes; nil is the template
+	thai func() bool   // the language of the facts under the agent's words; nil is English
+
+	mu sync.Mutex
+	// unsent are the jobs whose last message could not be sent. The job says it again on its
+	// next run, from the template: a message is worth one turn of a model, not one a try.
+	unsent map[string]bool
+}
+
+func (a *alertSender) isThai() bool { return a.thai != nil && a.thai() }
+
+func (a *alertSender) say(en, th string) string {
+	if a.isThai() {
+		return th
 	}
+	return en
+}
+
+// send publishes m to the job's channel and chat, in the words of whoever writes it, and
+// bounds the publish (the writer has a limit of its own). A nil return means the message was
+// enqueued on the bus. It returns an error when the job has no routing or the publish fails.
+func (a *alertSender) send(ctx context.Context, job *cron.CronJob, m wording.Message) error {
+	m.Kind, m.Channel, m.ChatID = wording.Alerts, job.Payload.Channel, job.Payload.To
+	if m.Channel == "" || m.ChatID == "" {
+		return fmt.Errorf("no delivery channel/chat_id stored on the job (channel=%q chat_id=%q)", m.Channel, m.ChatID)
+	}
+	var writer wording.Writer = a.desk
+	a.mu.Lock()
+	if a.unsent[job.ID] {
+		writer = wording.Template{}
+	}
+	a.mu.Unlock()
+	w, err := writer.Write(ctx, m)
+	if err != nil {
+		return err
+	}
+
 	pubCtx, cancel := context.WithTimeout(ctx, alertPublishTimeout)
 	defer cancel()
-	return msgBus.PublishOutbound(pubCtx, bus.OutboundMessage{
-		Channel: channel,
-		ChatID:  chatID,
-		Content: content,
-	})
+	err = a.bus.PublishOutbound(pubCtx, bus.OutboundMessage{Channel: m.Channel, ChatID: m.ChatID, Content: w.Text})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		if a.unsent == nil {
+			a.unsent = map[string]bool{}
+		}
+		a.unsent[job.ID] = true
+		return err
+	}
+	delete(a.unsent, job.ID)
+	a.desk.Sent(w, m.Kind)
+	return nil
 }
+
+// alertLevel is the message of an alert whose value is over its line. text is the template
+// and note what the owner wrote with the alert, which text has already. what names an
+// indicator, "" for the price.
+func (a *alertSender) alertLevel(text, note, symbol, provider, what, condition string, value, threshold float64) wording.Message {
+	above := condition == tools.AlertConditionAbove
+	m := wording.Message{Text: text, Direction: "down", Already: true} // the job sees where a value is, not when it got there
+	if above {
+		m.Direction = "up"
+	}
+	if plainAlertName(symbol) && plainAlertName(provider) {
+		m.Facts = triggers.LevelFacts(a.isThai(), symbol, provider, what, above, value, threshold)
+	}
+	if note != "" {
+		m.Outside = []wording.Field{{Label: triggers.AlertNoteLabel(a.isThai()), Text: note}}
+	}
+	return m
+}
+
+// rePlainAlertName is a symbol or a provider as the alert tools store them. A job is a file
+// anybody with the workspace can write, and the facts are given to a model.
+var rePlainAlertName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9/:._-]{0,39}$`)
+
+func plainAlertName(s string) bool { return rePlainAlertName.MatchString(s) }
 
 // alertDataFailure records one data error for an alert and, when the streak
 // reaches alertBrokenNoticeThreshold exactly, tells the user once. bump persists
@@ -84,7 +151,7 @@ func alertDataFailure(
 	ctx context.Context,
 	kind string,
 	job *cron.CronJob,
-	msgBus *bus.MessageBus,
+	out *alertSender,
 	providerID, symbol string,
 	cause error,
 	bump func() (int, error),
@@ -95,9 +162,19 @@ func alertDataFailure(
 			"job_id": job.ID, "error": err.Error(),
 		})
 	} else if count == alertBrokenNoticeThreshold {
-		notice := fmt.Sprintf("Alert '%s' cannot fetch %s from %s: %s. It will keep retrying.",
-			job.Name, symbol, providerID, cause)
-		if derr := deliverAlertMessage(ctx, msgBus, job, notice); derr != nil {
+		m := wording.Message{
+			Text: fmt.Sprintf("Alert '%s' cannot fetch %s from %s: %s. It will keep retrying.",
+				job.Name, symbol, providerID, cause),
+			Outside: []wording.Field{
+				{Label: out.say("Alert:", "การแจ้งเตือน:"), Text: job.Name},
+				{Label: out.say("Error:", "ข้อผิดพลาด:"), Text: cause.Error()},
+			},
+		}
+		if plainAlertName(symbol) && plainAlertName(providerID) {
+			m.Facts = fmt.Sprintf(out.say("%s · %s · no data %d times in a row · still trying",
+				"%s · %s · อ่านข้อมูลไม่ได้ %d ครั้งติดกัน · จะลองต่อไป"), symbol, providerID, count)
+		}
+		if derr := out.send(ctx, job, m); derr != nil {
 			logger.WarnCF("alert", "Failed to deliver broken-alert notice", map[string]any{
 				"job_id": job.ID, "error": derr.Error(),
 			})
@@ -124,7 +201,7 @@ func handlePriceAlertJob(
 	job *cron.CronJob,
 	cfg *config.Config,
 	cronService *cron.CronService,
-	msgBus *bus.MessageBus,
+	out *alertSender,
 ) (string, error) {
 	const kind = "price alert"
 
@@ -134,7 +211,7 @@ func handlePriceAlertJob(
 	}
 
 	fail := func(cause error) (string, error) {
-		return "", alertDataFailure(ctx, kind, job, msgBus, payload.ProviderID, payload.Symbol, cause, func() (int, error) {
+		return "", alertDataFailure(ctx, kind, job, out, payload.ProviderID, payload.Symbol, cause, func() (int, error) {
 			p, err := updateAlertPayload(cronService, job.ID, func(p *tools.PriceAlertPayload) { p.ConsecutiveErrors++ })
 			return p.ConsecutiveErrors, err
 		})
@@ -197,7 +274,8 @@ func handlePriceAlertJob(
 		)
 	}
 
-	if err := deliverAlertMessage(ctx, msgBus, job, notification); err != nil {
+	m := out.alertLevel(notification, payload.AlertMsg, payload.Symbol, payload.ProviderID, "", payload.Condition, price, payload.Threshold)
+	if err := out.send(ctx, job, m); err != nil {
 		// Keep the job (one-shot or recurring) so the next tick retries.
 		logger.ErrorCF("alert", "Failed to deliver price alert; job kept for retry", map[string]any{
 			"job_id": job.ID, "error": err.Error(),
@@ -241,7 +319,7 @@ func handleIndicatorAlertJob(
 	job *cron.CronJob,
 	cfg *config.Config,
 	cronService *cron.CronService,
-	msgBus *bus.MessageBus,
+	out *alertSender,
 ) (string, error) {
 	const kind = "indicator alert"
 
@@ -251,7 +329,7 @@ func handleIndicatorAlertJob(
 	}
 
 	fail := func(cause error) (string, error) {
-		return "", alertDataFailure(ctx, kind, job, msgBus, payload.ProviderID, payload.Symbol, cause, func() (int, error) {
+		return "", alertDataFailure(ctx, kind, job, out, payload.ProviderID, payload.Symbol, cause, func() (int, error) {
 			p, err := updateAlertPayload(cronService, job.ID, func(p *tools.IndicatorAlertPayload) { p.ConsecutiveErrors++ })
 			return p.ConsecutiveErrors, err
 		})
@@ -397,7 +475,8 @@ func handleIndicatorAlertJob(
 		)
 	}
 
-	if err := deliverAlertMessage(ctx, msgBus, job, notification); err != nil {
+	m := out.alertLevel(notification, payload.AlertMsg, payload.Symbol, payload.ProviderID, indLabel+" "+timeframe, payload.Condition, value, payload.Threshold)
+	if err := out.send(ctx, job, m); err != nil {
 		// Keep the job (one-shot or recurring) so the next tick retries.
 		logger.ErrorCF("alert", "Failed to deliver indicator alert; job kept for retry", map[string]any{
 			"job_id": job.ID, "error": err.Error(),

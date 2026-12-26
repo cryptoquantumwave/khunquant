@@ -312,6 +312,8 @@ type perceptionStatsResponse struct {
 		Composed   uint64 `json:"composed"`
 		Silent     uint64 `json:"silent"`
 		Failed     uint64 `json:"failed"`
+		Refused    uint64 `json:"refused"` // twice, so that the template went out
+		Retried    uint64 `json:"retried"` // asked a second time
 		Protective uint64 `json:"protective"`
 	} `json:"composer"`
 }
@@ -367,6 +369,7 @@ func (rt *perceptionRuntime) stats() *perceptionStatsResponse {
 	if rt.composer != nil {
 		c := rt.composer.Stats()
 		out.Composer.Composed, out.Composer.Silent, out.Composer.Failed, out.Composer.Protective = c.Composed, c.Silent, c.Failed, c.Protective
+		out.Composer.Refused, out.Composer.Retried = c.Refused, c.Retried
 	}
 	return out
 }

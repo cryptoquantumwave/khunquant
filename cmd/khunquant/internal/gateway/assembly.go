@@ -35,6 +35,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 	"github.com/cryptoquantumwave/khunquant/pkg/voice"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // This file is the one place the gateway's services are put together. The
@@ -111,6 +112,10 @@ type sharedResources struct {
 	// copies writes what code sends about a DCA plan into the session of the chat it
 	// went to. Per process: a job runs while no notify service does (sent_copies.go).
 	copies sentCopies
+
+	// wording counts who wrote the messages of the day. Per process: saving the setting
+	// reloads the config, and the page shows the counts next to it. A restart loses them.
+	wording wording.Tally
 
 	// portfolioStats are the portfolio triggers' counters, per process
 	// (portfolio_triggers_wiring.go).
@@ -264,6 +269,10 @@ type assemblyDeps struct {
 	// a turn starts, and the caller never sets it.
 	Cognition *cognitionRuntime
 
+	// Desk is who writes the messages of this generation (wording_wiring.go); buildServices
+	// sets it on its own copy of the deps once Cognition is known, and the caller never does.
+	Desk *wording.Desk
+
 	// Policy is the policy engine's shadow record (policy_wiring.go); buildServices sets it
 	// on its own copy of the deps right after the control path, and the caller never sets it.
 	Policy *policyRuntime
@@ -363,6 +372,7 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	// installed on the agent loop.
 	s.Cognition = buildCognition(d)
 	d.Cognition = s.Cognition
+	d.Desk = buildDesk(d)
 
 	s.LossGuard = lossGuardStarter(cfg)
 
@@ -381,7 +391,7 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		execTimeout,
 		cfg,
 		cronHooks{Alerts: s.Alerts.resolver(), DNSync: s.Alerts.requestDNSync, Clock: d.Shared.simClock(),
-			Thai: thaiOwner(ownerLanguage(d)), Copies: &d.Shared.copies},
+			Thai: thaiOwner(ownerLanguage(d)), Copies: &d.Shared.copies, Desk: d.Desk},
 	)
 	d.DNStore = s.DNStore
 	s.Alerts.dn.configure(s.DNStore)

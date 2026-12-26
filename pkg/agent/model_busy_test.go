@@ -306,3 +306,28 @@ func TestModelBusy_SweepYieldsInsteadOfWaiting(t *testing.T) {
 		t.Errorf("%d sweep calls, waits %v; want one call and no wait", n, w.list)
 	}
 }
+
+// The owner who sends /stop has the answer of /stop; the turn it ended says nothing.
+func TestModelBusy_StoppedDuringTheWait_SaysNothing(t *testing.T) {
+	prov := failing(answers("late"), errNoCapacity)
+	al := proactiveLoop(t, prov)
+	wait := al.waitToRetry
+	al.waitToRetry = func(ctx context.Context, d time.Duration) error {
+		if n := al.CancelAllTurns("/stop"); n != 1 {
+			t.Errorf("/stop ended %d turns, want 1", n)
+		}
+		return wait(ctx, d)
+	}
+	start := time.Now()
+	if err := al.handleInbound(context.Background(), dmFrom("424242", "how is my portfolio?")); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want the cancellation", err)
+	}
+	if d := time.Since(start); d > time.Second || prov.callCount() != 1 {
+		t.Errorf("ended after %s and %d calls", d, prov.callCount())
+	}
+	select {
+	case msg := <-al.bus.OutboundChan():
+		t.Errorf("the owner reads %q", msg.Content)
+	default:
+	}
+}

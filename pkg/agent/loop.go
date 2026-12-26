@@ -86,6 +86,9 @@ type AgentLoop struct {
 	waitToRetry func(ctx context.Context, d time.Duration) error
 }
 
+// errTurnCancelled is the error of a turn that was cancelled around a model call.
+var errTurnCancelled = errors.New("the turn was cancelled")
+
 // processOptions configures how a message is processed
 type processOptions struct {
 	SessionKey              string              // Session identifier for history/context
@@ -540,7 +543,10 @@ func (al *AgentLoop) handleInbound(ctx context.Context, msg bus.InboundMessage) 
 	response, err := al.processMessage(tools.WithTurnID(ctx, turnID), msg)
 	procErr := err
 	if err != nil {
-		if msg.Channel == "system" {
+		if errors.Is(err, errTurnCancelled) && msg.Channel != "system" {
+			// Whoever ended the turn (/stop) has answered for it.
+			logger.InfoCF("agent", "Turn cancelled, nothing sent", map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID})
+		} else if msg.Channel == "system" {
 			// A failed follow-up of a turn the assistant started tells nobody, so it is said here.
 			logger.WarnCF("agent", "The follow-up of a background task failed",
 				map[string]any{"sender_id": msg.SenderID, "chat_id": msg.ChatID, "error": err.Error()})
@@ -2310,6 +2316,9 @@ func (al *AgentLoop) runLLMIteration(
 					"model":     activeModel,
 					"error":     err.Error(),
 				})
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return "", iteration, false, fmt.Errorf("%w: %w", errTurnCancelled, ctx.Err())
+			}
 			// Attach failover classification so the user boundary can render a
 			// friendly message even on the single-candidate path (which never
 			// passes through the fallback chain that would classify for us).

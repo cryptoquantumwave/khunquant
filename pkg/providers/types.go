@@ -75,8 +75,8 @@ type FailoverError struct {
 	// Retry-After header or an embedded reset hint). Zero when unknown.
 	RetryAfter time.Duration
 	// Momentary says the same call may well work in a few seconds: the model is
-	// overloaded, the connection dropped, or a rate limit resets that soon. Such an
-	// error sets no cooldown and is worth another try (NextTry).
+	// overloaded, the connection dropped, the network was away, or a rate limit resets
+	// that soon. Such an error sets no cooldown and is worth another try (NextTry).
 	Momentary bool
 	Wrapped   error
 }

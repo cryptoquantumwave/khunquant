@@ -82,6 +82,16 @@ var (
 		substr("unexpected eof"),
 	}
 
+	// There was no network for a moment: nothing was sent.
+	offlinePatterns = []errorPattern{
+		substr("server misbehaving"),
+		substr("temporary failure in name resolution"),
+		substr("network is unreachable"),
+		substr("host is unreachable"),
+		substr("no route to host"),
+		substr("network is down"),
+	}
+
 	timeoutPatterns = []errorPattern{
 		substr("timeout"),
 		substr("timed out"),
@@ -98,6 +108,8 @@ var (
 		substr("use of closed network connection"),
 		substr("network is unreachable"),
 		substr("host is unreachable"),
+		substr("no route to host"),
+		substr("network is down"),
 		substr("no such host"),
 		substr("temporary failure in name resolution"),
 		substr("server misbehaving"),
@@ -260,18 +272,38 @@ func isMomentary(reason FailoverReason, retryAfter time.Duration, err error, msg
 	case FailoverRateLimit:
 		return retryAfter > 0 // a limit that does not say when it resets may last for hours
 	case FailoverNetwork:
-		// Not a name that does not resolve, a refused connection or a bad certificate.
-		return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-			errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
-			errors.Is(err, syscall.EPIPE) || matchesAny(msg, droppedPatterns)
+		// Not a name that does not exist, a refused connection or a bad certificate.
+		return isDropped(err, msg) || isOffline(err, msg)
 	}
 	return false
+}
+
+func isDropped(err error, msg string) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) || matchesAny(msg, droppedPatterns)
+}
+
+func isOffline(err error, msg string) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		// A lost network can be a lookup error with none of the three set.
+		return dnsErr.IsTemporary || dnsErr.IsTimeout || !dnsErr.IsNotFound
+	}
+	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETDOWN) || matchesAny(msg, offlinePatterns)
 }
 
 // classifyByErrorType maps concrete transport-layer error types to a retryable
 // fallback reason before message heuristics are applied.
 func classifyByErrorType(err error) FailoverReason {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return FailoverNetwork
+	}
+
+	// A lookup that timed out too: no request was made, so no model was slow.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return FailoverNetwork
 	}
 
@@ -282,6 +314,7 @@ func classifyByErrorType(err error) FailoverReason {
 		syscall.ETIMEDOUT,
 		syscall.EHOSTUNREACH,
 		syscall.ENETUNREACH,
+		syscall.ENETDOWN,
 		syscall.EPIPE,
 	} {
 		if errors.Is(err, transportErr) {

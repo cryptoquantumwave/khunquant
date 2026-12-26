@@ -2,9 +2,11 @@ package providers
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -47,6 +49,11 @@ func TestClassifyError_Momentary(t *testing.T) {
 		{"read tcp 10.20.0.1:61279->172.65.90.20:443: read: connection reset by peer", FailoverNetwork, true},
 		{"dial tcp 203.0.113.10:443: connect: connection refused", FailoverNetwork, false},
 		{"lookup api.example.com: no such host", FailoverNetwork, false},
+		{"lookup api.example.com on 192.168.1.1:53: server misbehaving", FailoverNetwork, true},
+		{"lookup api.example.com: Temporary failure in name resolution", FailoverNetwork, true},
+		{"dial tcp 203.0.113.10:443: connect: network is unreachable", FailoverNetwork, true},
+		{"dial tcp 203.0.113.10:443: connect: no route to host", FailoverNetwork, true},
+		{"connect: network is down", FailoverNetwork, true},
 		{"x509: certificate has expired or is not yet valid", FailoverNetwork, false},
 		{"bad request (400): invalid request format", FailoverFormat, false},
 		{"authentication failed (401): check your API key", FailoverAuth, false},
@@ -56,14 +63,27 @@ func TestClassifyError_Momentary(t *testing.T) {
 			t.Errorf("%q\n  = %+v, want %s, momentary %v", tc.msg, fe, tc.reason, tc.momentary)
 		}
 	}
+	dial := func(err error) error {
+		return &url.Error{Op: "Post", URL: "https://x.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: err}}
+	}
 	for err, want := range map[error]bool{
+		dial(&net.DNSError{Err: "server misbehaving", Name: "x.example", IsTemporary: true}):                    true,
+		dial(&net.DNSError{Err: "i/o timeout", Name: "x.example", IsTimeout: true}):                             true,
+		dial(&net.DNSError{Err: "dial udp 192.168.1.1:53: connect: network is unreachable", Name: "x.example"}): true,
+		dial(&net.DNSError{Err: "no such host", Name: "x.example", IsNotFound: true, IsTemporary: true}):        true,
+		dial(&net.DNSError{Err: "no such host", Name: "x.example", IsNotFound: true}):                           false,
+		dial(syscall.ENETUNREACH):                                                   true,
+		dial(syscall.EHOSTUNREACH):                                                  true,
+		dial(syscall.ENETDOWN):                                                      true,
+		dial(syscall.ECONNREFUSED):                                                  false,
+		dial(x509.UnknownAuthorityError{}):                                          false,
 		&url.Error{Op: "Post", URL: "https://x.example", Err: io.EOF}:               true,
 		fmt.Errorf("failed to send request: %w", syscall.ECONNRESET):                true,
 		&url.Error{Op: "Post", URL: "https://x.example", Err: syscall.ECONNREFUSED}: false,
 		&url.Error{Op: "Post", URL: "https://x.example", Err: context.Canceled}:     false,
 	} {
-		if fe := ClassifyError(err, "p", "m"); fe == nil || fe.Momentary != want {
-			t.Errorf("%v = %+v, want momentary %v", err, fe, want)
+		if fe := ClassifyError(err, "p", "m"); fe == nil || fe.Reason != FailoverNetwork || fe.Momentary != want {
+			t.Errorf("%v = %+v, want network, momentary %v", err, fe, want)
 		}
 	}
 }
@@ -220,7 +240,7 @@ func TestProviders_OneRequestPerCall(t *testing.T) {
 // A command-line agent works with its own tools, approvals off: a run that ended in "overloaded"
 // may have changed something, so it is never started a second time.
 func TestNextTry_NeverRepeatsAnAgentRun(t *testing.T) {
-	for _, stderr := range []string{"API Error: 529 overloaded_error", "read: connection reset by peer", "request timed out"} {
+	for _, stderr := range []string{"connect: network is unreachable", "API Error: 529 overloaded_error", "read: connection reset by peer", "request timed out"} {
 		claude := NewClaudeCliProvider(t.TempDir())
 		claude.command = createMockCLI(t, "", stderr, 1)
 		codex := NewCodexCliProvider(t.TempDir())

@@ -196,7 +196,7 @@ jobs:
 
       # --frozen-lockfile is the point: it fails when the lockfile disagrees
       # with package.json. A Dependabot PR that regenerated the lockfile without
-      # the pnpm.overrides block passed every existing check while making clean
+      # the overrides block passed every existing check while making clean
       # installs impossible and silently dropping two security pins.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

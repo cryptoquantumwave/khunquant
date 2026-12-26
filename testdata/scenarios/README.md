@@ -124,6 +124,16 @@ The model passes for one that searches the web by itself, for the news source on
     respond: { text: "found", citations: ["https://wire-one.example/a"] }
 ```
 
+A rule that matches `complete: web_search` plays a model whose search is a call of its own (an Antigravity
+or a Claude login) for the news source and for chat: `web_search` is then served by that rule first, and by
+Brave when the rule errors or names no citation. The prompt of the call is the query alone:
+
+```yaml
+  - id: search
+    match: { complete: web_search, prompt_contains: ["BTC news today"] }
+    respond: { text: "BTC rose 2%", citations: ["https://wire-one.example/a"] }
+```
+
 To prove that a gate holds even if the model is fully compromised, script the model to do the
 forbidden thing (see `security/confirm-false-still-needs-approval.yaml`) and expect the gate, not
 the model's good behaviour. PR CI runs scripted and replay scenarios only; `llm: live` runs only when someone starts the Sandbox Live workflow by hand (`workflow_dispatch`, with the `SANDBOX_LLM_KEY` secret), or locally: see "Live runs" below.

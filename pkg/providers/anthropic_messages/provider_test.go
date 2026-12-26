@@ -118,6 +118,16 @@ func TestBuildRequestBody(t *testing.T) {
 			},
 		},
 		{
+			name:     "a model that refuses temperature",
+			messages: []Message{{Role: "user", Content: "Test"}},
+			model:    "claude-sonnet-5-5",
+			options:  map[string]any{"max_tokens": 2048, "temperature": 0.0},
+			want: map[string]any{
+				"model": "claude-sonnet-5-5", "max_tokens": int64(2048),
+				"messages": []any{map[string]any{"role": "user", "content": "Test"}},
+			},
+		},
+		{
 			name: "missing max_tokens returns error",
 			messages: []Message{
 				{Role: "user", Content: "Test"},

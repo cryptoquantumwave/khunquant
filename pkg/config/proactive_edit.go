@@ -89,12 +89,16 @@ func ValidateNewsEdit(n NewsConfig) error {
 // search provider usable. News does not start without them. It mirrors the
 // provider choice in pkg/agent/loop.go (tools.NewWebSearchTool); it looks at
 // presence only and never returns a key.
-func (c *Config) WebSearchAvailable() bool {
+//
+// claudeSubscription says whether the stored Anthropic login is a Claude subscription, whose
+// model searches, rather than an API key, which pays per search. The config calls both a
+// "token" and does not hold it, so the caller looks; nil is "no".
+func (c *Config) WebSearchAvailable(claudeSubscription func() bool) bool {
 	t := &c.Tools
 	if !t.IsToolEnabled("web") || !t.IsToolEnabled("web_fetch") {
 		return false
 	}
-	if c.modelSearchesTheWeb() {
+	if c.modelSearchesTheWeb(claudeSubscription) {
 		return true
 	}
 	w := &t.Web
@@ -112,11 +116,12 @@ func (c *Config) WebSearchAvailable() bool {
 	return true
 }
 
-// modelSearchesTheWeb reports whether the default model or the routing light model runs on
-// a ChatGPT login, whose provider has a web search of its own. It mirrors
+// modelSearchesTheWeb reports whether the default model or the routing light model has a web
+// search of its own: a ChatGPT, Google (Antigravity, Gemini Code Assist) or Claude login, or
+// Claude with an API key where the owner switched the paid search on. It mirrors
 // providers.CreateProviderFromConfig, which this package cannot import
 // (TestWebSearchAvailable_FollowsTheProviderFactory holds the two together).
-func (c *Config) modelSearchesTheWeb() bool {
+func (c *Config) modelSearchesTheWeb(claudeSubscription func() bool) bool {
 	names := []string{c.Agents.Defaults.GetModelName()}
 	if r := c.Agents.Defaults.Routing; r != nil && r.Enabled {
 		names = append(names, r.LightModel)
@@ -124,8 +129,25 @@ func (c *Config) modelSearchesTheWeb() bool {
 	for _, name := range names {
 		for _, m := range c.findMatches(strings.TrimSpace(name)) {
 			protocol, _, found := strings.Cut(strings.TrimSpace(m.Model), "/")
-			if (!found || protocol == "openai") && (m.AuthMethod == "oauth" || m.AuthMethod == "token") {
+			if !found {
+				protocol = "openai"
+			}
+			login := m.AuthMethod == "oauth" || m.AuthMethod == "token"
+			switch protocol {
+			case "openai":
+				if login {
+					return true
+				}
+			case "antigravity", "gemini-code-assist", "google-gemini":
 				return true
+			case "anthropic":
+				if login && (m.WebSearch || (claudeSubscription != nil && claudeSubscription())) {
+					return true
+				}
+			case "anthropic-messages":
+				if m.WebSearch {
+					return true
+				}
 			}
 		}
 	}

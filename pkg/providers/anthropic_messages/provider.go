@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/protocoltypes"
 )
 
@@ -82,7 +84,20 @@ func (p *Provider) Chat(
 	if err != nil {
 		return nil, fmt.Errorf("building request body: %w", err)
 	}
+	body, err := p.send(ctx, requestBody)
+	if err != nil {
+		return nil, err
+	}
 
+	// Parse response
+	return parseResponseBody(body)
+}
+
+// ErrBadRequest begins the error of an answer with HTTP 400.
+var ErrBadRequest = errors.New("bad request (400)")
+
+// send posts one request and returns the body of a successful answer.
+func (p *Provider) send(ctx context.Context, requestBody map[string]any) ([]byte, error) {
 	// Serialize to JSON
 	jsonBody, err := json.Marshal(requestBody)
 	if err != nil {
@@ -126,7 +141,7 @@ func (p *Provider) Chat(
 	case http.StatusTooManyRequests:
 		return nil, fmt.Errorf("rate limited (429): %s", string(body))
 	case http.StatusBadRequest:
-		return nil, fmt.Errorf("bad request (400): %s", string(body))
+		return nil, fmt.Errorf("%w: %s", ErrBadRequest, string(body))
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("endpoint not found (404): %s", string(body))
 	case http.StatusInternalServerError:
@@ -139,8 +154,7 @@ func (p *Provider) Chat(
 		}
 	}
 
-	// Parse response
-	return parseResponseBody(body)
+	return body, nil
 }
 
 // GetDefaultModel returns the default model for this provider.
@@ -168,7 +182,7 @@ func buildRequestBody(
 	}
 
 	// Set temperature from options
-	if temp, ok := asFloat(options["temperature"]); ok {
+	if temp, ok := asFloat(options["temperature"]); ok && common.ClaudeTakesTemperature(model) {
 		result["temperature"] = temp
 	}
 

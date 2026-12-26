@@ -22,7 +22,7 @@ type CallInfo struct {
 	Origin string
 	TurnID string
 	Sender string
-	Caller string // news | news_search | seahorse | complete; "" for turns
+	Caller string // news | news_search | web_search | seahorse | complete; "" for turns
 	Model  string
 	Tools  []string // the tools offered
 }
@@ -240,12 +240,12 @@ func (e *Engine) ChatWith(ctx context.Context, lo *LiveOptions, msgs []protocolt
 	return d.resp, d.err
 }
 
-// scriptsNewsSearch reports whether a rule answers the news source's own search. Only then
-// does the scripted model pass for one that can search the web by itself.
-func (e *Engine) scriptsNewsSearch() bool {
+// scripts reports whether a rule answers one of the given callers. The scripted model
+// passes for one that can search the web by itself only while a rule answers a search.
+func (e *Engine) scripts(callers ...string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return slices.ContainsFunc(e.rules, func(r Rule) bool { return r.Match.Complete == callerNewsSearch })
+	return slices.ContainsFunc(e.rules, func(r Rule) bool { return slices.Contains(callers, r.Match.Complete) })
 }
 
 func (e *Engine) answer(ci CallInfo, msgs []protocoltypes.Message) decision {

@@ -361,7 +361,7 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 	b.dayLeft = n.o.MaxParsesPerDay - used
 
 	assets := n.pickAssets(n.o.Assets(ctx))
-	sum := newsSearches{assets: len(assets), model: n.o.Model != nil && n.o.Model.Available()}
+	sum := newsSearches{assets: len(assets), engine: n.o.Search != nil, model: n.o.Model != nil && n.o.Model.Available()}
 	byModel := 0
 	if sum.model {
 		byModel = n.modelAssets(ctx, assets, b.day)
@@ -419,7 +419,7 @@ func (n *News) modelAssets(ctx context.Context, assets []NewsAsset, day string) 
 // the owner's model.
 type newsSearches struct {
 	asked, answered, refused  int
-	model                     bool // the model can search
+	engine, model             bool // there is one that can search
 	modelAsked, modelAnswered int  // without the searches the budget refused
 	assets                    int
 	links                     int // of both
@@ -431,7 +431,11 @@ type newsSearches struct {
 // may well work, was not asked.
 func (n *News) judge(out perception.Emitter, s newsSearches) {
 	now := n.clock.Now()
+	// The model lost its search (its backend refused it) and there is no engine: such a run
+	// asks nothing, which must not pass for a quiet one.
+	noWay := !s.engine && !s.model && s.assets > 0
 	switch {
+	case noWay:
 	case s.asked+s.modelAsked == 0:
 		return
 	case s.links > 0:
@@ -450,6 +454,8 @@ func (n *News) judge(out perception.Emitter, s newsSearches) {
 	n.linkless++
 	reason, report := perception.NewsSearchEmpty, n.linkless >= newsEmptyRuns
 	switch {
+	case noWay:
+		reason, report = perception.NewsNoSearch, true
 	case s.refused > 0 && !s.model:
 		reason, report = perception.NewsSearchRefused, true
 	case s.modelAsked > 0 && s.answered == 0 && s.modelAnswered == 0:

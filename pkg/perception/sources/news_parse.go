@@ -16,8 +16,11 @@ import (
 
 // The limits the parser's answer is held to.
 const (
-	// NewsParseMaxTokens caps the parser's reply: a fixed schema needs far less.
-	NewsParseMaxTokens = 400
+	// NewsParseMaxTokens caps what one parse may write. The schema needs under 400; the rest
+	// is for a model that thinks first (Gemini, Claude 5), whose thoughts count too and
+	// would otherwise use up the cap before the reply begins. What is looked at of the reply
+	// itself is bounded by newsMaxReply.
+	NewsParseMaxTokens = 4096
 	// NewsSummaryRunes is the longest summary, after cleaning.
 	NewsSummaryRunes = 200
 	// NewsMaxAge is how old an article may say it is, and newsFutureSkew how far ahead.

@@ -2,7 +2,7 @@ import { IconLoader2 } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
-import { addModel, setDefaultModel } from "@/api/models"
+import { addModel, hasPaidSearch, setDefaultModel } from "@/api/models"
 import { maskedSecretPlaceholder } from "@/components/secret-placeholder"
 import {
   AdvancedSection,
@@ -68,6 +68,7 @@ export function AddModelSheet({
   const [form, setForm] = useState<AddForm>(EMPTY_ADD_FORM)
   const [saving, setSaving] = useState(false)
   const [setAsDefault, setSetAsDefault] = useState(false)
+  const [nativeSearch, setNativeSearch] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<keyof AddForm, string>>
   >({})
@@ -76,11 +77,13 @@ export function AddModelSheet({
     form.apiKey,
     t("models.field.apiKeyPlaceholder"),
   )
+  const paidSearch = hasPaidSearch(form.model, form.authMethod)
 
   useEffect(() => {
     if (open) {
       setForm(EMPTY_ADD_FORM)
       setSetAsDefault(false)
+      setNativeSearch(false)
       setFieldErrors({})
       setServerError("")
     }
@@ -129,6 +132,7 @@ export function AddModelSheet({
           ? Number(form.requestTimeout)
           : undefined,
         thinking_level: form.thinkingLevel.trim() || undefined,
+        web_search: (paidSearch && nativeSearch) || undefined,
       })
       if (setAsDefault) {
         await setDefaultModel(modelName)
@@ -212,6 +216,15 @@ export function AddModelSheet({
               checked={setAsDefault}
               onCheckedChange={setSetAsDefault}
             />
+
+            {paidSearch && (
+              <SwitchCardField
+                label={t("models.field.nativeSearch")}
+                hint={t("models.field.nativeSearchHint")}
+                checked={nativeSearch}
+                onCheckedChange={setNativeSearch}
+              />
+            )}
 
             <AdvancedSection>
               <Field

@@ -50,7 +50,7 @@ func TestNewsParse_ProductionLinkHasNoToolsAndFencesTheArticle(t *testing.T) {
 	if rec.calls != 1 || rec.tools != nil {
 		t.Fatalf("%d calls, tools %v: the parse must be a plain completion", rec.calls, rec.tools)
 	}
-	if rec.options["max_tokens"] != 400 || rec.options["temperature"] != 0.0 || rec.options[providers.OptionNoNativeTools] != true {
+	if rec.options["max_tokens"] != sources.NewsParseMaxTokens || rec.options["temperature"] != 0.0 || rec.options[providers.OptionNoNativeTools] != true {
 		t.Errorf("options = %v", rec.options)
 	}
 	if len(rec.msgs) != 2 || rec.msgs[0].Role != "system" || rec.msgs[0].Content != sources.NewsParseSystem || rec.msgs[1].Role != "user" {

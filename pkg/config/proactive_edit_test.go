@@ -62,24 +62,24 @@ func TestWebSearchAvailable(t *testing.T) {
 	w.Brave.Enabled, w.Tavily.Enabled, w.DuckDuckGo.Enabled = false, false, false
 	w.Perplexity.Enabled, w.SearXNG.Enabled, w.GLMSearch.Enabled = false, false, false
 	cfg.Tools.Web.Enabled, cfg.Tools.WebFetch.Enabled = true, true
-	if cfg.WebSearchAvailable() {
+	if cfg.WebSearchAvailable(nil) {
 		t.Error("no provider enabled, yet available")
 	}
 	w.Brave.Enabled = true
-	if cfg.WebSearchAvailable() {
+	if cfg.WebSearchAvailable(nil) {
 		t.Error("brave without a key counts as available")
 	}
 	w.Brave.APIKey = "k"
-	if !cfg.WebSearchAvailable() {
+	if !cfg.WebSearchAvailable(nil) {
 		t.Error("brave with a key is not available")
 	}
 	cfg.Tools.WebFetch.Enabled = false
-	if cfg.WebSearchAvailable() {
+	if cfg.WebSearchAvailable(nil) {
 		t.Error("available with web_fetch off")
 	}
 	cfg.Tools.WebFetch.Enabled = true
 	cfg.Tools.Web.Enabled = false
-	if cfg.WebSearchAvailable() {
+	if cfg.WebSearchAvailable(nil) {
 		t.Error("available with web off")
 	}
 }

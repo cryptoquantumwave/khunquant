@@ -12,7 +12,7 @@ const newsSource = "news"
 
 // newsStaleText words the outage of the news source. No price alert depends on it, and what
 // the owner can do about it is about the way it searches, so it shares no sentence with the
-// exchange data. reason is one of perception.NewsSearch* and NewsModelSearch*; any other is not quoted.
+// exchange data. reason is one of perception.NewsSearch*, NewsModelSearch* and NewsNoSearch; any other is not quoted.
 func newsStaleText(thai bool, reason string, lastOK, at time.Time) (title, detail, facts string) {
 	why := say(thai, "the web searches keep failing", "ค้นหาเว็บไม่สำเร็จหลายรอบติดกัน")
 	step := say(thai,
@@ -41,6 +41,12 @@ func newsStaleText(thai bool, reason string, lastOK, at time.Time) (title, detai
 				"Tavily, in the console under Config, Raw Config (tools.web).",
 			"โมเดลไม่ต้องใช้ key สำหรับค้นหา แต่ตั้งผู้ให้บริการค้นหาไว้เป็นทางสำรองได้ เช่น Brave หรือ Tavily "+
 				"ในคอนโซลที่ Config, Raw Config (tools.web)")
+	case perception.NewsNoSearch:
+		why = say(thai, "your model's account doesn't let it search the web, and no search provider is set up",
+			"บัญชีโมเดลของคุณไม่เปิดให้ค้นหาเว็บ และยังไม่ได้ตั้งผู้ให้บริการค้นหาไว้")
+		step = say(thai,
+			"Set up a search provider, such as Brave or Tavily, in the console under Config, Raw Config (tools.web).",
+			"ตั้งค่าผู้ให้บริการค้นหา เช่น Brave หรือ Tavily ในคอนโซลที่ Config, Raw Config (tools.web)")
 	case perception.NewsSearchEmpty:
 		why = say(thai, "the web searches find no links for any of your assets", "ค้นหาหลายรอบแล้วไม่เจอลิงก์ของสินทรัพย์ใดเลย")
 	}

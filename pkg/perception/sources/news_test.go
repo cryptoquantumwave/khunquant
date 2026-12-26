@@ -285,7 +285,7 @@ func TestNewsParse_IgnoresInjectedInstructions(t *testing.T) {
 				t.Fatalf("%d model calls, want 1", r.llm.nCalls)
 			}
 			// What the model was given: the fixed prompt, the article as data in the fence.
-			if r.llm.systems[0] != NewsParseSystem || r.llm.maxToks[0] != NewsParseMaxTokens || NewsParseMaxTokens > 400 {
+			if r.llm.systems[0] != NewsParseSystem || r.llm.maxToks[0] != NewsParseMaxTokens || NewsParseMaxTokens > 4096 {
 				t.Errorf("system/limit: %d tokens", r.llm.maxToks[0])
 			}
 			p := r.llm.prompts[0]

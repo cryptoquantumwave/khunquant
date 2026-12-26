@@ -1052,6 +1052,11 @@ type ModelConfig struct {
 	RequestTimeout int    `json:"request_timeout,omitempty"`
 	ThinkingLevel  string `json:"thinking_level,omitempty"` // Extended thinking: off|low|medium|high|xhigh|adaptive
 
+	// WebSearch lets a model that pays per search use the web search of its own API:
+	// Claude with an API key. A subscription login searches without it, and a model whose
+	// API has no such search ignores it. Off by default, because every search is billed.
+	WebSearch bool `json:"web_search,omitempty"`
+
 	// Context sizing for this model. Zero means "use agents.defaults". A model
 	// whose real window differs from the default (a local 262144-token Gemma, a
 	// 32k Ollama model, a 1M-token Gemini) sets its own here; the agent uses

@@ -525,6 +525,47 @@ func TestHandleUpdateModel_ContextSizing(t *testing.T) {
 	}
 }
 
+// The paid web search is kept by an update that does not name it, and set by one that does:
+// an older page must neither switch it on nor off.
+func TestUpdateModel_WebSearch(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.DefaultConfig()
+	cfg.ModelList = []config.ModelConfig{{ModelName: "c", Model: "anthropic-messages/claude-sonnet-5-5"}}
+	if err := config.SaveConfig(configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	NewHandler(configPath).RegisterRoutes(mux)
+	do := func(method, path, body string) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	for _, tc := range []struct {
+		field string
+		want  bool
+	}{{"", false}, {`,"web_search":true`, true}, {"", true}, {`,"web_search":false`, false}} {
+		do(http.MethodPut, "/api/models/0", `{"model_name":"c","model":"anthropic-messages/claude-sonnet-5-5"`+tc.field+`}`)
+		c, err := config.LoadConfig(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.ModelList[0].WebSearch; got != tc.want {
+			t.Errorf("after %q: %v, want %v", tc.field, got, tc.want)
+		}
+		if got := strings.Contains(do(http.MethodGet, "/api/models", ""), `"web_search":true`); got != tc.want {
+			t.Errorf("after %q the list says %v", tc.field, got)
+		}
+	}
+}
+
 func TestFetchOpenAICompatibleModels_ResponseShapes(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -138,7 +138,8 @@ func newsWebTools(d assemblyDeps) (*tools.WebSearchTool, *tools.WebFetchTool) {
 	ft, _ := agent.Tools.Get(tools.NameWebFetch)
 	search, _ := st.(*tools.WebSearchTool)
 	fetch, _ := ft.(*tools.WebFetchTool)
-	return search, fetch
+	// Our engine alone: the source asks the model by itself, as a budgeted job.
+	return search.Engine(), fetch
 }
 
 // newsEngine is the searcher over web_search, or nil when no search provider is usable.

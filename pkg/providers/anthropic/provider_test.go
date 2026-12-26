@@ -33,6 +33,19 @@ func TestBuildParams_BasicMessage(t *testing.T) {
 	}
 }
 
+// Newer Claude models answer 400 to a request that sets temperature.
+func TestBuildParams_TemperatureOnlyWhereItIsTaken(t *testing.T) {
+	for model, want := range map[string]bool{"claude-sonnet-4.6": true, "claude-sonnet-5.5": false, "claude-opus-4-7": false} {
+		params, err := buildParams([]Message{{Role: "user", Content: "hi"}}, nil, model, map[string]any{"temperature": 0.0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := params.Temperature.Valid(); got != want {
+			t.Errorf("%s: temperature sent = %v, want %v", model, got, want)
+		}
+	}
+}
+
 func TestBuildParams_SystemMessage(t *testing.T) {
 	messages := []Message{
 		{Role: "system", Content: "You are helpful"},

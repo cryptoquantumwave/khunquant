@@ -170,6 +170,31 @@ func TestNewsModel_Health(t *testing.T) {
 	}
 }
 
+// A model whose backend refused the search is not asked again, and with no engine a run then
+// asks nothing. That is an outage the owner is told of, not a quiet source.
+func TestNewsModel_NothingLeftToSearchWith(t *testing.T) {
+	r, m := modelRig(t, threeAssets, noEngine)
+	m.err = errors.New("refused")
+	if got := r.healthOf(t); got != "" {
+		t.Errorf("the refusal itself: health %q", got)
+	}
+	m.off = true
+	if got := r.healthOf(t); got != perception.NewsNoSearch {
+		t.Errorf("health %q, want %q", got, perception.NewsNoSearch)
+	}
+	m.off, m.err = false, nil
+	m.links["ETH"] = []string{"https://a.example.com/1"}
+	if got := r.healthOf(t); got != "ok" {
+		t.Errorf("after it came back: health %q", got)
+	}
+	// Nothing held and nothing watched is nothing to search for.
+	idle, m2 := modelRig(t, nil, noEngine)
+	m2.off = true
+	if got := idle.healthOf(t); got != "" {
+		t.Errorf("no assets: health %q", got)
+	}
+}
+
 // With many assets the model is asked for one a run, so "no links" is said only once every
 // asset had its turn.
 func TestNewsModel_NoLinksIsJudgedOverAllAssets(t *testing.T) {

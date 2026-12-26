@@ -20,9 +20,10 @@ import (
 // searchingModel stands for a ChatGPT login: a news search is answered with citations, an
 // article with a parse. It records what each kind of call was given.
 type searchingModel struct {
-	mu       sync.Mutex
-	searches []string
-	reads    int
+	mu        sync.Mutex
+	searches  []string
+	reads     int
+	citations []string // nil is the usual three
 }
 
 func (m *searchingModel) HasNativeSearch() bool   { return true }
@@ -34,9 +35,13 @@ func (m *searchingModel) Chat(_ context.Context, msgs []providers.Message, defs 
 	if providers.WantsNativeSearch(defs, o) {
 		b, _ := json.Marshal(msgs)
 		m.searches = append(m.searches, string(b))
+		cited := m.citations
+		if cited == nil {
+			cited = []string{"http://news.example.com/a", "http://10.0.0.1/secret", "http://wire.sample.org/b"}
+		}
 		return &providers.LLMResponse{
 			Content:        "Read https://prose.example.com/x now",
-			Citations:      []string{"http://news.example.com/a", "http://10.0.0.1/secret", "http://wire.sample.org/b"},
+			Citations:      cited,
 			NativeSearches: []providers.NativeSearch{{Action: "search", Query: "BTC news"}},
 			Usage:          &providers.UsageInfo{PromptTokens: 9000, CompletionTokens: 300},
 		}, nil
@@ -106,6 +111,49 @@ func TestNewsModel_TheOwnersCase(t *testing.T) {
 				t.Errorf("budget = %+v", use)
 			}
 		})
+	}
+}
+
+// Google names every source by an address of its own host that forwards to the page. Taken as
+// they are, two sites would be one and nothing would ever be confirmed.
+func TestNewsModel_GooglesForwardingAddressesCountAsTheirPages(t *testing.T) {
+	proxy := newNewsProxy(t)
+	f := newAssemblyFixture(t, func(c *config.Config) {
+		c.Tools.Web.DuckDuckGo.Enabled, c.Tools.Web.Proxy = false, proxy.URL
+	})
+	const fwd = "http://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+	f.al.GetRegistry().GetDefaultAgent().Provider = &searchingModel{citations: []string{fwd + "one", fwd + "inside", fwd + "two"}}
+	sched := newTestScheduler(t, config.CognitionConfig{Enabled: true, MaxConcurrentLLM: 1, WakesPerHour: 6, TokensPerDay: 100000})
+	out := &itemEmitter{}
+	sources.NewNews(sources.NewsOptions{
+		Model: newsModel{sched: sched, can: f.al.CanSearchNews, run: f.al.SearchNewsLinks},
+		Fetch: realFetcher(t, proxy), Complete: newsCompleter{sched: sched, run: f.al.CompleteLight},
+		Seen:            &memNewsSeen{seen: map[string]bool{}},
+		Assets:          func(context.Context) []sources.NewsAsset { return []sources.NewsAsset{{Symbol: "BTC", Weight: 0.7, Held: true}} },
+		MaxParsesPerRun: 3, MaxParsesPerDay: 12,
+	}).Run(context.Background(), out)
+	if len(out.items) != 2 || out.items[1].Corroboration != 2 || out.items[1].Sources[0].Domain != "example.com" || out.items[1].Sources[1].Domain != "sample.org" {
+		t.Fatalf("items = %+v", out.items)
+	}
+	if slices.Contains(proxy.hosts(), "169.254.169.254") {
+		t.Errorf("asked %v", proxy.hosts())
+	}
+}
+
+// The source asks the model as a budgeted job of its own, so the web_search it is given for
+// its engine never does: with no engine there is nothing, with one only the engine.
+func TestNewsWebTools_TheEngineIsWithoutTheModel(t *testing.T) {
+	for _, engine := range []bool{false, true} {
+		f := newAssemblyFixture(t, func(c *config.Config) { c.Tools.Web.DuckDuckGo.Enabled = engine })
+		m := &searchingModel{}
+		f.al.GetRegistry().GetDefaultAgent().Provider = m
+		search, _ := newsWebTools(assemblyDeps{AgentLoop: f.al})
+		if (search != nil) != engine {
+			t.Errorf("engine %v: got %v", engine, search)
+		}
+		if newsEngine(search) == nil == engine {
+			t.Errorf("engine %v: wrong searcher", engine)
+		}
 	}
 }
 

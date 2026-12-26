@@ -66,6 +66,7 @@ type modelResponse struct {
 	ThinkingLevel  string `json:"thinking_level,omitempty"`
 	ContextWindow  int    `json:"context_window,omitempty"`
 	MaxTokens      int    `json:"max_tokens,omitempty"`
+	WebSearch      bool   `json:"web_search,omitempty"`
 	// Meta
 	Configured bool `json:"configured"`
 	IsDefault  bool `json:"is_default"`
@@ -112,6 +113,7 @@ func (h *Handler) handleListModels(w http.ResponseWriter, r *http.Request) {
 			ThinkingLevel:  m.ThinkingLevel,
 			ContextWindow:  m.ContextWindow,
 			MaxTokens:      m.MaxTokens,
+			WebSearch:      m.WebSearch,
 			Configured:     configured[i],
 			IsDefault:      m.ModelName == defaultModel,
 		})
@@ -230,8 +232,8 @@ func (h *Handler) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		mc.ModelConfig.APIKey = *config.NewSecureString(mc.APIKey)
 	}
 
-	// Context sizing is optional in the editor: a request that does not carry
-	// the key keeps the stored value. A request that carries it (0 clears) sets it.
+	// Context sizing and the paid web search are optional in the editor: a request that
+	// does not carry the key keeps the stored value. A request that carries it (0 clears) sets it.
 	var present map[string]json.RawMessage
 	_ = json.Unmarshal(body, &present)
 	if _, ok := present["context_window"]; !ok {
@@ -239,6 +241,9 @@ func (h *Handler) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := present["max_tokens"]; !ok {
 		mc.ModelConfig.MaxTokens = cfg.ModelList[idx].MaxTokens
+	}
+	if _, ok := present["web_search"]; !ok {
+		mc.ModelConfig.WebSearch = cfg.ModelList[idx].WebSearch
 	}
 
 	cfg.ModelList[idx] = mc.ModelConfig

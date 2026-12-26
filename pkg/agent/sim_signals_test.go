@@ -20,6 +20,9 @@ func TestCompleteLightMarksNoNativeTools(t *testing.T) {
 	if sim.OptionNoNativeTools != providers.OptionNoNativeTools {
 		t.Fatalf("sim.OptionNoNativeTools = %q, providers.OptionNoNativeTools = %q", sim.OptionNoNativeTools, providers.OptionNoNativeTools)
 	}
+	if sim.OptionSearchCaller != providers.OptionSearchCaller {
+		t.Fatalf("sim.OptionSearchCaller = %q, providers.OptionSearchCaller = %q", sim.OptionSearchCaller, providers.OptionSearchCaller)
+	}
 	if sim.OptionNativeSearch != providers.OptionNativeSearch {
 		t.Fatalf("sim.OptionNativeSearch = %q, providers.OptionNativeSearch = %q", sim.OptionNativeSearch, providers.OptionNativeSearch)
 	}

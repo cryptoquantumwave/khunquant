@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers"
 )
 
 // This file serves the sub-system settings on the Proactive page: perception,
@@ -164,10 +165,17 @@ func buildSubsystemsView(p config.ProactiveConfig) proactiveSubsystemsView {
 func proactiveStatusFor(cfg *config.Config) proactiveStatusResponse {
 	resp := buildProactiveStatus(cfg)
 	resp.PaperTradingMode = cfg.TradingRisk.PaperTradingMode
-	if cfg.Proactive.Enabled && cfg.Proactive.News.Enabled && !cfg.WebSearchAvailable() {
+	if cfg.Proactive.Enabled && cfg.Proactive.News.Enabled && !cfg.WebSearchAvailable(claudeSubscription) {
 		resp.Subsystems.Notes = append(resp.Subsystems.Notes, noteNewsNeedsWebSearch)
 	}
 	return resp
+}
+
+// claudeSubscription reports whether the stored Anthropic login is a Claude subscription. A
+// login that cannot be read is none.
+func claudeSubscription() bool {
+	cred, err := oauthGetCredential(oauthProviderAnthropic)
+	return err == nil && cred != nil && providers.IsClaudeSubscriptionToken(cred.AccessToken)
 }
 
 // subsystemsRequest is every setting the route may change. A nil group or field is

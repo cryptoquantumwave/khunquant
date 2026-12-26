@@ -258,13 +258,6 @@ func (d *Deps) releaseChanged(ctx context.Context, exec *Execution, why string) 
 	return why
 }
 
-// tellIfLong tells the owner how an operation that outlasted the tool's wait ended.
-func (d *Deps) tellIfLong(ctx context.Context, started time.Time, planID int64, op, result, msg string) {
-	if d.Tell != nil && d.clock().Now().Sub(started) >= OpenWait {
-		d.Tell(ctx, fmt.Sprintf("Delta-neutral plan %d: %s %s", planID, op, result), msg)
-	}
-}
-
 // ---- dn.unwind ----
 
 // UnwindInput is the input of dn.unwind.
@@ -506,15 +499,12 @@ func (d *Deps) validateUnwind(c *journal.Ctx, in UnwindInput) func(context.Conte
 
 func (d *Deps) finalizeUnwind(c *journal.Ctx, s *unwindState) error {
 	var out UnwindResult
-	return c.Step("finalize", &out, func(ctx context.Context, _ int) (any, error) {
+	return c.Step("finalize", &out, func(ctx context.Context, attempt int) (any, error) {
 		ctx = d.tag(ctx, s.in.Origin, s.in.Sender)
 		res, err := d.settleUnwind(ctx, c, s)
 		if err == nil {
-			d.tellIfLong(ctx, s.started, s.in.PlanID, OpUnwind, res.Result, res.Message)
-			// tellIfLong already sent the message of an unwind that outlasted the wait.
-			if len(res.RecoveryStillExecuting) > 0 && d.Tell != nil && d.clock().Now().Sub(s.started) < OpenWait {
-				d.Tell(ctx, fmt.Sprintf("Delta-neutral plan %d: closed, a recovery close is still executing", s.in.PlanID), res.Message)
-			}
+			d.tell(ctx, s.started, s.in.PlanID, attempt, ending{op: OpUnwind, result: res.Result, msg: res.Message,
+				unsaved: s.result == "" && res.Result != ResultClosed, gone: res.FuturesGone, closing: len(res.RecoveryStillExecuting) > 0})
 		}
 		return res, err
 	}, journal.Retries(5), journal.Backoff(5*time.Second))
@@ -863,11 +853,12 @@ func (d *Deps) validateResize(c *journal.Ctx, in ResizeInput) func(context.Conte
 
 func (d *Deps) finalizeResize(c *journal.Ctx, s *resizeState) error {
 	var out ResizeResult
-	return c.Step("finalize", &out, func(ctx context.Context, _ int) (any, error) {
+	return c.Step("finalize", &out, func(ctx context.Context, attempt int) (any, error) {
 		ctx = d.tag(ctx, s.in.Origin, s.in.Sender)
 		res, err := d.settleResize(ctx, c, s)
 		if err == nil {
-			d.tellIfLong(ctx, s.started, s.in.PlanID, OpResize, res.Result, res.Message)
+			d.tell(ctx, s.started, s.in.PlanID, attempt, ending{op: OpResize, result: res.Result, msg: res.Message,
+				unsaved: s.result == ResultResized && res.Result != ResultResized, decrease: s.in.decrease(), delta: res.DeltaUSD, newNotional: res.NewNotional})
 		}
 		return res, err
 	}, journal.Retries(5), journal.Backoff(5*time.Second))

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/agent"
 	"github.com/cryptoquantumwave/khunquant/pkg/bus"
@@ -99,8 +100,8 @@ func TestCeilingNotice_JobAddedAfterUpgradeIsNeverTold(t *testing.T) {
 		t.Fatal("AddJob did not create the job already notified")
 	}
 	pub := &recordingPublisher{}
-	sendCeilingNotices(pub, svc)
-	sendCeilingNotices(pub, cron.NewCronService(path, nil))
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), svc)
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), cron.NewCronService(path, nil))
 	if n := len(pub.messages()); n != 0 {
 		t.Fatalf("a job created under the ceiling was told: %+v", pub.messages())
 	}
@@ -133,13 +134,13 @@ func TestCeilingNotice_SentOncePerGenericJob(t *testing.T) {
 	svc = asBeforeUpgrade(t, path) // all of the above pre-date the ceiling
 
 	pub := &recordingPublisher{}
-	sendCeilingNotices(pub, svc)
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), svc)
 
 	want := []bus.OutboundMessage{
 		{Channel: "telegram", ChatID: "chat-1", Content: "Scheduled task 'morning brief' now runs with " +
 			"read-and-notify tools only: it can no longer trade, change plans or schedules, run commands " +
 			"or use MCP tools. For recurring buys, create a DCA plan (ask me \"create a DCA plan\")."},
-		{Channel: "telegram", ChatID: "chat-2", Content: ceilingNoticeMessage("weekly review")},
+		{Channel: "telegram", ChatID: "chat-2", Content: ceilingNoticeMessage(false, "weekly review").Text},
 	}
 	if got := pub.messages(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("sent %+v\nwant %+v", got, want)
@@ -158,7 +159,7 @@ func TestCeilingNotice_SentOncePerGenericJob(t *testing.T) {
 	addJob(t, svc, "added later", "telegram", "chat-9", false, nil)
 
 	// A second pass in the same process sends nothing.
-	sendCeilingNotices(pub, svc)
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), svc)
 	if n := len(pub.messages()); n != len(want) {
 		t.Fatalf("second pass sent %d message(s) in total, want %d", n, len(want))
 	}
@@ -178,7 +179,7 @@ func TestCeilingNotice_SentOncePerGenericJob(t *testing.T) {
 	if !svc2.GetJob(generic).State.NotifiedCeilingV1 {
 		t.Fatal("UpdateJob dropped the notified flag")
 	}
-	sendCeilingNotices(pub, svc2)
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), svc2)
 	if n := len(pub.messages()); n != len(want) {
 		t.Fatalf("after restart %d message(s) in total, want %d", n, len(want))
 	}
@@ -188,7 +189,7 @@ func TestCeilingNotice_SentOncePerGenericJob(t *testing.T) {
 	if svc2.EnableJob(disabled, true) == nil {
 		t.Fatal("enable failed")
 	}
-	sendCeilingNotices(pub, svc2)
+	(&systemNotices{pub: pub}).sendCeilingNotices(context.Background(), svc2)
 	if n := len(pub.messages()); n != len(want)+1 {
 		t.Fatalf("the re-enabled job was not told: %d message(s)", n)
 	}
@@ -202,7 +203,7 @@ func TestCeilingNotice_PublishFailureIsRetried(t *testing.T) {
 	svc = asBeforeUpgrade(t, path)
 
 	failing := &recordingPublisher{err: errors.New("bus is full")}
-	sendCeilingNotices(failing, svc)
+	(&systemNotices{pub: failing}).sendCeilingNotices(context.Background(), svc)
 	if svc.GetJob(id).State.NotifiedCeilingV1 {
 		t.Fatal("a failed publish was recorded as sent")
 	}
@@ -211,11 +212,11 @@ func TestCeilingNotice_PublishFailureIsRetried(t *testing.T) {
 	}
 
 	ok := &recordingPublisher{}
-	sendCeilingNotices(ok, cron.NewCronService(path, nil)) // the next start
+	(&systemNotices{pub: ok}).sendCeilingNotices(context.Background(), cron.NewCronService(path, nil)) // the next start
 	if n := len(ok.messages()); n != 1 {
 		t.Fatalf("retry sent %d message(s), want 1", n)
 	}
-	sendCeilingNotices(ok, cron.NewCronService(path, nil))
+	(&systemNotices{pub: ok}).sendCeilingNotices(context.Background(), cron.NewCronService(path, nil))
 	if n := len(ok.messages()); n != 1 {
 		t.Fatalf("a third start sent another message (%d in total)", n)
 	}
@@ -237,15 +238,19 @@ func TestSetupCronTool_SendsCeilingNotice(t *testing.T) {
 	al := agent.NewAgentLoop(cfg, msgBus, noopProvider{})
 	defer al.Close()
 
-	setupCronTool(al, msgBus, workspace, true, 0, cfg)
+	cs, _ := setupCronTool(al, msgBus, workspace, true, 0, cfg)
+	if err := cs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Stop()
 
 	select {
 	case msg := <-msgBus.OutboundChan():
-		if msg.Channel != "telegram" || msg.ChatID != "chat-1" || msg.Content != ceilingNoticeMessage("morning brief") {
+		if msg.Channel != "telegram" || msg.ChatID != "chat-1" || msg.Content != ceilingNoticeMessage(false, "morning brief").Text {
 			t.Fatalf("published %+v", msg)
 		}
-	default:
-		t.Fatal("setupCronTool published no notice")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start of the scheduler published no notice")
 	}
 }
 

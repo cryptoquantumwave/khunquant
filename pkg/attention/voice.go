@@ -261,11 +261,16 @@ func checkNames(note, facts string) error {
 	return nil
 }
 
-// checkSaid refuses a note that leaves out what an item says has to be in it.
+// checkSaid refuses a note that leaves out what an item says has to be in it. Of a thing that
+// is done it has to be said outright: "it was not closed" does not say that it was.
 func checkSaid(note string, items []Item) error {
 	for _, it := range items {
+		text := note
+		if it.Candidate.Evidence[proactive.EvidenceOutcome] == proactive.OutcomeDone {
+			text = reNoClaim.ReplaceAllString(note, " ")
+		}
 		for _, forms := range it.Say {
-			if !slices.ContainsFunc(forms, func(form string) bool { return names(note, form) }) {
+			if !slices.ContainsFunc(forms, func(form string) bool { return names(text, form) }) {
 				return refuse(RuleLeftOut, "note leaves out %s", strings.Join(forms, " or "))
 			}
 		}

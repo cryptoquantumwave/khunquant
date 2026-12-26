@@ -90,6 +90,17 @@ type Config struct {
 	// call the model, and are listed as handled when another one does. Optional: nil means
 	// no trigger does.
 	AccountsTold func() bool
+	// ByCode says that no model is to be asked now: code then says what changed, when it
+	// clears a bar of its own (summary.go). Nil means the model is asked.
+	ByCode func() bool
+	// Tell submits a message of code's and returns a one-line summary for the log. Without it
+	// code says nothing.
+	Tell func(ctx context.Context, s Summary) string
+	// Thai and Zone are the language and the clock of the owner, for Tell. Nil is English and
+	// UTC. Futures lists the open futures positions, whose assets count as held; optional.
+	Thai    func() bool
+	Zone    func() *time.Location
+	Futures func() []worldmodel.FuturesView
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
@@ -109,6 +120,8 @@ type Stats struct {
 	NoChanges           uint64 // sweeps with nothing in the diff: no model call
 	NoiseOnly           uint64 // sweeps whose changes were all below the noise floor: no model call
 	ModelCalls          uint64
+	CodeOnly            uint64 // sweeps judged by code (Config.ByCode) that found material changes
+	CodeSummaries       uint64 // messages of code's handed over, those after a failed model included
 	TurnFailures        uint64
 	RangesAbandoned     uint64 // ranges moved past after MaxFailures failed sweeps
 	DecisionsDropped    uint64 // decisions dropped because a trigger had decided the topic
@@ -123,9 +136,13 @@ type State struct {
 	mu        sync.Mutex
 	failFrom  int64 // the mark position the failures count against
 	failCount int
+	// moved and movedAt are the last move of the portfolio that code told of. Only the sweep
+	// that is running touches them.
+	moved   string
+	movedAt time.Time
 
 	sweeps, skipped, noChanges, noiseOnly, modelCalls, turnFailures atomic.Uint64
-	abandoned, dropped, incomplete, panics                          atomic.Uint64
+	abandoned, dropped, incomplete, panics, codeOnly, summaries     atomic.Uint64
 }
 
 // Stats returns the counters.
@@ -135,6 +152,7 @@ func (s *State) Stats() Stats {
 		NoiseOnly: s.noiseOnly.Load(), ModelCalls: s.modelCalls.Load(), TurnFailures: s.turnFailures.Load(),
 		RangesAbandoned: s.abandoned.Load(), DecisionsDropped: s.dropped.Load(),
 		ReconcileIncomplete: s.incomplete.Load(), Panics: s.panics.Load(),
+		CodeOnly: s.codeOnly.Load(), CodeSummaries: s.summaries.Load(),
 	}
 }
 
@@ -147,7 +165,8 @@ const (
 	ResultSkipped     = "skipped"      // the previous sweep was still running
 	ResultNoChanges   = "no_changes"   // nothing in the diff; no model call
 	ResultNoise       = "noise_only"   // only changes below the noise floor; no model call
-	ResultCompleted   = "completed"    // the model ran, its decisions were handled, the mark moved
+	ResultBelowBar    = "below_bar"    // no model is asked, and nothing was worth a message of code's
+	ResultCompleted   = "completed"    // the changes were judged and handled, the mark moved
 	ResultFailed      = "failed"       // the turn (or what it needed) failed; the mark stayed
 	ResultInterrupted = "interrupted"  // the service was stopping; the mark stayed
 	ResultAbandoned   = "abandoned"    // failed too often over the same range; the mark moved past it
@@ -204,7 +223,12 @@ func (r *Runner) Stats() Stats { return r.cfg.State.Stats() }
 //     topics are dropped here, in code; the rest are submitted.
 //  5. Only then does the mark move. A turn that fails or is cut off leaves it where
 //     it was, so the next sweep sees the same changes; after MaxFailures failures
-//     over the same range the sweep moves past it with a WARN naming the range.
+//     over the same range the sweep moves past it with a WARN naming the range, and
+//     code says what the changes were.
+//
+// Where no model is to be asked (Config.ByCode) step 4 is code's: one message at most about
+// the changes that clear its bar and no trigger decided. While none clears it the mark stays,
+// so that small changes add up.
 //
 // One sweep runs at a time; a tick that finds the previous one still running is
 // skipped and counted. Run never panics.
@@ -298,6 +322,29 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 		return Result{Outcome: ResultFailed, Err: fmt.Errorf("reading the triggers' decisions: %w", err)}
 	}
 
+	summary := func(topics []Topic, all bool) (Summary, int, bool) {
+		return r.view(markAt, accountsTold).summarise(material, topics, all)
+	}
+	if r.cfg.ByCode != nil && r.cfg.ByCode() {
+		st.codeOnly.Add(1)
+		sum, told, ok := summary(topics, false)
+		counts["handled_topics"], counts["left_to_triggers"], counts["message"] = len(topics), told, ok
+		logger.InfoCF("heartbeat", "heartbeat: changes judged by code; no model is asked", counts)
+		if !ok && told == 0 && !diff.Truncated {
+			return Result{Outcome: ResultBelowBar, Summary: "nothing worth a message; no model is asked"}
+		}
+		out := fmt.Sprintf("by code: nothing to add, %d left to the triggers", told)
+		if ok {
+			out = r.tell(ctx, sum)
+		}
+		if ctx.Err() != nil {
+			return Result{Outcome: ResultInterrupted, Summary: "interrupted before the changes were handed over"}
+		}
+		r.advance(ctx, cursor, readAt)
+		r.resetFailures()
+		return Result{Outcome: ResultCompleted, Summary: out}
+	}
+
 	changes := worldmodel.RenderChanges(material, MaxChangeItems, MaxChangeChars)
 	if diff.Truncated && !strings.Contains(changes, lostMarker) {
 		changes += "## Changes since your last look\n(" + lostMarker + "; none of the ones that remain is worth listing)\n"
@@ -343,7 +390,14 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 			return Result{Outcome: ResultSkipped, Summary: "skipped: the cognition budget is spent; the mark stayed"}
 		}
 		st.turnFailures.Add(1)
-		return r.failed(ctx, err, seq, cursor, readAt, markAt)
+		return r.failed(ctx, err, seq, cursor, readAt, markAt, func() {
+			if later, terr := r.cfg.Topics.TriggerTopics(ctx, markAt); terr == nil {
+				topics = union(topics, later)
+			}
+			if sum, _, ok := summary(topics, true); ok {
+				r.tell(ctx, sum)
+			}
+		})
 	}
 
 	kept, dropped := Filter(out.Decisions, topics)
@@ -353,9 +407,9 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 			map[string]any{"topic_key": d.Topic.Key, "trigger_kind": d.Topic.Kind, "asset": d.Topic.Asset,
 				"decision_key": d.Decision.DedupKey})
 	}
-	summary := fmt.Sprintf("%d decision(s), %d dropped as repeats of trigger topics", len(out.Decisions), len(dropped))
+	did := fmt.Sprintf("%d decision(s), %d dropped as repeats of trigger topics", len(out.Decisions), len(dropped))
 	if r.cfg.Deliver != nil {
-		summary = r.cfg.Deliver(ctx, kept, out) + "; " + fmt.Sprintf("%d dropped as repeats of trigger topics", len(dropped))
+		did = r.cfg.Deliver(ctx, kept, out) + "; " + fmt.Sprintf("%d dropped as repeats of trigger topics", len(dropped))
 	}
 	if ctx.Err() != nil {
 		// Stopping: what was not handed over must be seen again by the next sweep.
@@ -363,7 +417,20 @@ func (r *Runner) Run(ctx context.Context, heartbeatPrompt string) (res Result) {
 	}
 	r.advance(ctx, cursor, readAt)
 	r.resetFailures()
-	return Result{Outcome: ResultCompleted, Summary: summary}
+	return Result{Outcome: ResultCompleted, Summary: did}
+}
+
+// tell hands a message of code's over.
+func (r *Runner) tell(ctx context.Context, s Summary) string {
+	if r.cfg.Tell == nil {
+		return "by code: nobody to tell"
+	}
+	st := r.cfg.State
+	st.summaries.Add(1)
+	if s.portfolio != "" {
+		st.moved, st.movedAt = s.portfolio, r.cfg.Now()
+	}
+	return "by code: " + r.cfg.Tell(ctx, s)
 }
 
 // maxUnseenNames bounds each list of names in a summary.
@@ -456,8 +523,9 @@ func (r *Runner) resetFailures() {
 // failed records a failed sweep against the range it was looking at. After
 // MaxFailures over the same range (the same mark position) the sweep moves past
 // it, so that one diff that a model cannot handle does not cost a model call at
-// every tick for ever.
-func (r *Runner) failed(ctx context.Context, err error, seq, cursor int64, readAt, markAt time.Time) Result {
+// every tick for ever. The owner is then told of the changes by code (last), so that they are not
+// lost with the model.
+func (r *Runner) failed(ctx context.Context, err error, seq, cursor int64, readAt, markAt time.Time, last func()) Result {
 	st := r.cfg.State
 	st.mu.Lock()
 	if st.failFrom != seq || st.failCount == 0 {
@@ -475,10 +543,14 @@ func (r *Runner) failed(ctx context.Context, err error, seq, cursor int64, readA
 
 	st.abandoned.Add(1)
 	logger.WarnCF("heartbeat", "Heartbeat sweep giving up on a range of changes after repeated failures; "+
-		"the mark moves past it and the model never looks at it", map[string]any{
+		"the mark moves past it and code says what changed", map[string]any{
 		"from_position": seq, "to_position": cursor, "from": markAt.UTC().Format(time.RFC3339),
 		"to": readAt.UTC().Format(time.RFC3339), "failures": n,
 	})
+	last()
+	if ctx.Err() != nil {
+		return Result{Outcome: ResultInterrupted, Summary: "interrupted before the changes were handed over"}
+	}
 	r.advance(ctx, cursor, readAt)
 	r.resetFailures()
 	return Result{Outcome: ResultAbandoned, Err: fmt.Errorf("sweep turn failed %d times over the same changes; moved past them: %w", n, err)}

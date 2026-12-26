@@ -70,6 +70,9 @@ func TestWhoWritesWhat(t *testing.T) {
 			if spec.Choice != wording.Switchable {
 				continue
 			}
+			if !spec.Wired {
+				t.Errorf("%s does not follow the setting yet", spec.Kind)
+			}
 			byAgent := mode == config.AgenticFull || mode == config.AgenticCustom && custom[string(spec.Kind)] == ""
 			for state, st := range states {
 				check := func(path, text, template string, r *wordingRig, sent int) { // sent: what the outbox delivered
@@ -155,7 +158,8 @@ func TestAgentWritesNotices(t *testing.T) {
 		}
 	}
 	noAlerts := map[string]string{"alerts": "template"}
-	neither := map[string]string{"alerts": "template", "dca": "template"}
+	neither := map[string]string{"alerts": "template", "dca": "template", "delta_neutral": "template", "system": "template"}
+	noDCA := map[string]string{"alerts": "template", "dca": "template"}
 	const shadow, live = config.ProactiveModeShadow, config.ProactiveModeLive
 	for name, tc := range map[string]struct {
 		owner               bool
@@ -172,6 +176,7 @@ func TestAgentWritesNotices(t *testing.T) {
 		"no live triggers":                  {true, shadow, shadow, config.AgenticFull, nil, true},
 		"no live triggers, alerts in Low":   {true, shadow, shadow, config.AgenticLow, nil, false},
 		"no live triggers, a DCA plan":      {true, shadow, shadow, config.AgenticCustom, noAlerts, true},
+		"no live triggers, a hedge":         {true, shadow, shadow, config.AgenticCustom, noDCA, true},
 		"no live triggers, neither":         {true, shadow, shadow, config.AgenticCustom, neither, false},
 		"a digest without triggers":         {true, live, shadow, config.AgenticCustom, neither, true},
 		"no digest without triggers":        {true, live, shadow, config.AgenticCustom, all, false},

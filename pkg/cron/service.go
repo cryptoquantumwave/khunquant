@@ -68,6 +68,10 @@ type CronJobState struct {
 	// tool ceiling was sent for this job. Like the other runtime state it stays
 	// with the stored job when UpdateJob replaces the editable parts.
 	NotifiedCeilingV1 bool `json:"notifiedCeilingV1,omitempty"`
+	// MissedUntold is set when a one-shot job is given up as missed, and cleared once the
+	// callback of SetOnMissed has told of it. The job is off by then and nothing else would
+	// bring it up again, so a start that finds the flag asks the callback again.
+	MissedUntold bool `json:"missedUntold,omitempty"`
 	// Migrated is set while a migration to another mechanism (the trigger
 	// registry) has the job switched off. It travels with the job in the store, so a
 	// later generation that does not run the new mechanism can still find the jobs it
@@ -142,7 +146,9 @@ type CronService struct {
 	storePath string
 	store     *CronStore
 	onJob     JobHandlerCtx
-	onMissed  func(job CronJob)
+	onMissed  func(ctx context.Context, job CronJob, again bool) error
+	onStarted func(ctx context.Context)
+	notices   *noticeRun // the goroutine that runs both; nil when it was not started
 	opts      Options
 	now       func() time.Time                       // clock seam; nil means time.Now
 	after     func(d time.Duration) <-chan time.Time // paces runLoop when set (SetClock); nil is a ticker
@@ -150,6 +156,7 @@ type CronService struct {
 	running   bool
 	stopped   bool   // set by Stop, cleared by Start: nothing may run or persist after it
 	gen       uint64 // bumped when Stop finishes; a run that started earlier is then "late"
+	gone      bool   // set with it, cleared by Start: the store may be another service's
 	stopChan  chan struct{}
 	pool      *workerPool
 	baseCtx   context.Context
@@ -190,13 +197,44 @@ func (cs *CronService) SetOptions(opts Options) {
 	cs.opts = opts
 }
 
-// SetOnMissed registers a callback invoked once for every one-shot job that was
-// missed beyond the grace period while the service was down. The job has already
-// been marked "missed" and disabled when the callback runs.
-func (cs *CronService) SetOnMissed(fn func(job CronJob)) {
+// SetOnMissed registers a callback invoked for every one-shot job that was missed beyond the
+// grace period while the service was down. The job has already been marked "missed" and
+// disabled when the callback runs. It is invoked once, unless it returns an error or the
+// process ends first: then the next start invokes it again, with again set.
+//
+// Start does not wait for it. ctx ends when the service stops, and Stop waits for it as for a
+// running job.
+func (cs *CronService) SetOnMissed(fn func(ctx context.Context, job CronJob, again bool) error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.onMissed = fn
+}
+
+// SetOnStarted registers what else is to be said when the service starts. It runs after the
+// callbacks of SetOnMissed and under the same terms.
+func (cs *CronService) SetOnStarted(fn func(ctx context.Context)) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.onStarted = fn
+}
+
+// noticeRun is the goroutine of one start that runs onMissed and onStarted.
+type noticeRun struct {
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// ended reports whether it has returned. A nil one never ran.
+func (n *noticeRun) ended() bool {
+	if n == nil {
+		return true
+	}
+	select {
+	case <-n.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // SetClock makes the service read c.Now for every schedule decision and wait on
@@ -244,24 +282,35 @@ func (cs *CronService) Start() error {
 	cs.baseCtx, cs.baseStop = context.WithCancel(context.Background())
 	cs.pool = newWorkerPool(cs.opts.Workers, cs.opts.Workers*poolQueueMultiplier, cs.executeJobByID)
 	cs.running = true
-	cs.stopped = false
+	cs.stopped, cs.gone = false, false
 	go cs.runLoop(cs.stopChan, cs.after)
-	onMissed := cs.onMissed
+	cs.notices = nil
+	if onMissed, onStarted := cs.onMissed, cs.onStarted; onMissed != nil && len(missed) > 0 || onStarted != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		run := &noticeRun{stop: cancel, done: make(chan struct{})}
+		cs.notices = run
+		go func() {
+			defer close(run.done)
+			defer cancel()
+			cs.reportMissed(ctx, onMissed, missed)
+			if onStarted != nil {
+				onStarted(ctx)
+			}
+		}()
+	}
 	cs.mu.Unlock()
-
-	cs.reportMissed(onMissed, missed)
 	return nil
 }
 
 // reconcileOnStart repairs the persisted schedule state after a (re)start and
-// returns the one-shot jobs that were missed beyond the grace period. The caller
-// holds cs.mu and saves the store afterwards.
+// returns the one-shot jobs that were missed beyond the grace period, those an earlier start
+// could not tell of included. The caller holds cs.mu and saves the store afterwards.
 //
 // NextRunAtMS is persisted state and is deliberately NOT recomputed when it is
 // still valid, so "every" jobs keep their phase across restarts and reloads.
-func (cs *CronService) reconcileOnStart() []CronJob {
+func (cs *CronService) reconcileOnStart() []missedJob {
 	nowMS := cs.nowMS()
-	var missed []CronJob
+	var missed []missedJob
 
 	for i := range cs.store.Jobs {
 		job := &cs.store.Jobs[i]
@@ -273,8 +322,12 @@ func (cs *CronService) reconcileOnStart() []CronJob {
 			job.State.Running = false
 		}
 		if !job.Enabled {
+			if job.State.MissedUntold {
+				missed = append(missed, missedJob{job.clone(), true})
+			}
 			continue
 		}
+		job.State.MissedUntold = false // somebody switched it on again
 
 		switch job.Schedule.Kind {
 		case "at":
@@ -300,7 +353,8 @@ func (cs *CronService) reconcileOnStart() []CronJob {
 				job.State.LastError = fmt.Sprintf("missed while the service was offline (due %s)",
 					time.UnixMilli(dueMS).UTC().Format(time.RFC3339))
 				job.UpdatedAtMS = nowMS
-				missed = append(missed, job.clone())
+				job.State.MissedUntold = true
+				missed = append(missed, missedJob{job.clone(), false})
 				logger.WarnCF("cron", "one-shot job missed beyond the grace period, disabled", map[string]any{
 					"job_id": job.ID, "name": job.Name, "late_ms": nowMS - dueMS,
 				})
@@ -360,24 +414,51 @@ func (cs *CronService) reconcileOnStart() []CronJob {
 	return missed
 }
 
-func (cs *CronService) reportMissed(cb func(job CronJob), jobs []CronJob) {
-	if cb == nil || len(jobs) == 0 {
+// missedJob is a one-shot job that was given up; again says that an earlier start did that.
+type missedJob struct {
+	CronJob
+	again bool
+}
+
+func (cs *CronService) reportMissed(ctx context.Context, cb func(ctx context.Context, job CronJob, again bool) error, jobs []missedJob) {
+	if cb == nil {
 		return
 	}
-	go func() {
-		for _, j := range jobs {
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						logger.ErrorCF("cron", "missed-job callback panicked", map[string]any{
-							"job_id": j.ID, "panic": fmt.Sprint(r),
-						})
-					}
-				}()
-				cb(j)
+	for _, j := range jobs {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.ErrorCF("cron", "missed-job callback panicked", map[string]any{
+						"job_id": j.ID, "panic": fmt.Sprint(r),
+					})
+				}
 			}()
+			if cb(ctx, j.CronJob, j.again) != nil {
+				return
+			}
+			if err := cs.mark(j.ID, func(s *CronJobState) { s.MissedUntold = false }); err != nil {
+				logger.WarnCF("cron", "could not record that a missed task was told of; it is told again at the next start",
+					map[string]any{"job_id": j.ID, "error": err.Error()})
+			}
+		}()
+	}
+}
+
+// mark changes the runtime state of a stored job and saves it. It refuses once Stop has given
+// the store to the service that starts next.
+func (cs *CronService) mark(jobID string, change func(*CronJobState)) error {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.gone {
+		return errors.New("the service has stopped")
+	}
+	for i := range cs.store.Jobs {
+		if cs.store.Jobs[i].ID == jobID {
+			change(&cs.store.Jobs[i].State)
+			return cs.saveStoreUnsafe()
 		}
-	}()
+	}
+	return ErrJobNotFound
 }
 
 func (cs *CronService) Stop() {
@@ -398,7 +479,11 @@ func (cs *CronService) Stop() {
 	cs.pool = nil
 	stopCtx := cs.baseStop
 	timeout := cs.opts.StopTimeout
+	notices := cs.notices
 	cs.mu.Unlock()
+	if notices != nil {
+		notices.stop() // what is still being worded goes out as code has it
+	}
 
 	// Jobs already claimed are allowed to finish, but only for a bounded time.
 	// running=false (set under the lock above) guarantees nobody submits to the
@@ -411,11 +496,20 @@ func (cs *CronService) Stop() {
 	if stopCtx != nil {
 		stopCtx()
 	}
+	if notices != nil {
+		select {
+		case <-notices.done:
+		//simclock:wall a shutdown wait, bounded in wall time
+		case <-time.After(timeout):
+			logger.WarnCF("cron", "timed out waiting for the notices of the start", nil)
+		}
+	}
 	cs.mu.Lock()
 	cs.baseCtx, cs.baseStop = nil, nil
 	// From here the store belongs to whoever starts next (a config reload builds a
 	// new service on the same file): a run still going on this one must not write it.
 	cs.gen++
+	cs.gone = true
 	cs.mu.Unlock()
 }
 
@@ -438,13 +532,13 @@ func (cs *CronService) runLoop(stopChan chan struct{}, after func(d time.Duratio
 	}
 }
 
-// Idle is true when no job is claimed (queued or executing: State.Running) and the
-// worker queue is empty. A job that is due but not yet claimed is a timer: the next
+// Idle is true when no job is claimed (queued or executing: State.Running), the
+// worker queue is empty and the notices of the start are out. A job that is due but not yet claimed is a timer: the next
 // tick claims it. It changes nothing; only the sandbox lab calls it.
 func (cs *CronService) Idle() bool {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
-	if cs.pool != nil && len(cs.pool.queue) != 0 {
+	if cs.pool != nil && len(cs.pool.queue) != 0 || !cs.notices.ended() {
 		return false
 	}
 	for i := range cs.store.Jobs {
@@ -922,17 +1016,7 @@ func (cs *CronService) UpdateJob(job *CronJob) error {
 // UpdatedAtMS. It returns an error if the job is gone or the store cannot be
 // saved; the flag is then unset on disk and the notice is retried next start.
 func (cs *CronService) MarkCeilingNotified(jobID string) error {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	for i := range cs.store.Jobs {
-		if cs.store.Jobs[i].ID != jobID {
-			continue
-		}
-		cs.store.Jobs[i].State.NotifiedCeilingV1 = true
-		return cs.saveStoreUnsafe()
-	}
-	return fmt.Errorf("job not found")
+	return cs.mark(jobID, func(s *CronJobState) { s.NotifiedCeilingV1 = true })
 }
 
 // DisableMigrated switches a job off and records, in the same save, that a

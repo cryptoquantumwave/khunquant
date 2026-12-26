@@ -3,8 +3,10 @@ package gateway
 import (
 	"sync"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // maxWaitingCopies bounds what is kept while no notify service runs.
@@ -53,6 +55,15 @@ func (c *sentCopies) add(key, channel, chatID, text string) {
 	default:
 		c.waiting = append(c.waiting, sentCopy{channel, chatID, text})
 	}
+}
+
+// sent is add for a message that is not sent again, with the agent's words marked as such.
+func (c *sentCopies) sent(m wording.Message, w wording.Written) {
+	text := w.Text
+	if w.Words != "" {
+		text = attention.SessionNoteMark + text
+	}
+	c.add("", m.Channel, m.ChatID, text)
 }
 
 // settled says that the message named key was marked told and is not sent again.

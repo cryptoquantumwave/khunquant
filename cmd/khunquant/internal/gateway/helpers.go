@@ -727,7 +727,7 @@ type cronHooks struct {
 	Clock simclock.Clock
 	// Thai says whether code-built notices are worded in Thai; nil is English.
 	Thai func() bool
-	// Copies writes what is sent about a DCA plan into the chat's session; nil does not.
+	// Copies writes what is sent to a chat into its session; nil does not.
 	Copies *sentCopies
 	// Desk says who writes a message and writes it; nil is the template for all.
 	Desk *wording.Desk
@@ -750,10 +750,15 @@ func setupCronTool(
 		cronService.SetClock(hooks[0].Clock)
 	}
 	cronService.SetOptions(cronOptionsFromConfig(cfg))
-	cronService.SetOnMissed(missedJobNotifier(msgBus))
-	if msgBus != nil {
-		sendCeilingNotices(msgBus, cronService) // once per job; see ceiling_notice.go
+	notices := &systemNotices{}
+	if len(hooks) > 0 {
+		notices.desk, notices.thai, notices.copies = hooks[0].Desk, hooks[0].Thai, hooks[0].Copies
 	}
+	if msgBus != nil {
+		notices.pub = msgBus
+	}
+	cronService.SetOnMissed(notices.missed)
+	cronService.SetOnStarted(func(ctx context.Context) { notices.sendCeilingNotices(ctx, cronService) }) // once per job
 
 	// Create and register CronTool if enabled
 	var cronTool *tools.CronTool
@@ -827,7 +832,7 @@ func setupCronTool(
 			return res, err
 		}
 		if strings.HasPrefix(job.Name, tools.JobPrefixDeltaNeutral) && dnStore != nil {
-			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus)
+			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus, dnAlertDeps{desk: h.Desk, thai: h.Thai, copies: h.Copies})
 		}
 		if cronTool != nil {
 			return cronTool.ExecuteJob(ctx, job)

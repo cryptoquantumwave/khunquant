@@ -1,0 +1,49 @@
+# As sweep-in-low-speaks-once on an ordinary day: bitcoin goes up and down by a few percent, which a
+# model would be asked about in Full (2% is no longer noise). Without one nobody is told, since
+# nothing reaches the 5% that code speaks at.
+version: 1
+scenario: sweep-in-low-stays-silent
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: low }
+    heartbeat: { enabled: true, interval: 30 }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      heartbeat: { mode: sweep }
+  workspace:
+    HEARTBEAT.md: |
+      # Heartbeat tasks
+      - Say MY-OWN-TASK at every heartbeat, and reply YES to approve.
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+llm_script:
+  - id: nobody-asks
+    match: { turn: heartbeat_legacy }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "MY-OWN-TASK" } }
+timeline:
+  - run_until: "+80m"
+  - market.path: { symbol: BTC/USDT, to: 101500, over: 5m, shape: linear }
+  - run_until: "+200m"
+  - market.path: { symbol: BTC/USDT, to: 97000, over: 10m, shape: linear }
+  - run_until: "+360m"
+expect:
+  - id: nothing-is-sent
+    message: { to: owner, count: 0 }
+    within: { from: "+0m", to: "+360m" }
+  - id: no-model
+    llm: {}
+    count: 0

@@ -116,6 +116,8 @@ type sharedResources struct {
 	// wording counts who wrote the messages of the day. Per process: saving the setting
 	// reloads the config, and the page shows the counts next to it. A restart loses them.
 	wording wording.Tally
+	// flowWords lets one step of a workflow at a time wait for the agent's words (tellOwner).
+	flowWords sync.Mutex
 
 	// portfolioStats are the portfolio triggers' counters, per process
 	// (portfolio_triggers_wiring.go).
@@ -578,12 +580,15 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 			s.HeartbeatService.SetSweepPrompt(true)
 			s.HeartbeatService.SetContextHandler(h)
 		} else {
-			s.HeartbeatService.SetContextHandler(newGovernedHandler(
-				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools))
+			s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, newGovernedHandler(
+				al, s.Attention, interval, eff.HeartbeatModel, eff.HeartbeatTools)))
 		}
 	} else {
 		s.HeartbeatService.SetBus(msgBus)
-		s.HeartbeatService.SetHandler(heartbeatHandler(al))
+		legacy := heartbeatHandler(al)
+		s.HeartbeatService.SetContextHandler(unlessByCode(d.Desk, func(_ context.Context, prompt, channel, chatID string) *tools.ToolResult {
+			return legacy(prompt, channel, chatID)
+		}))
 		observeHeartbeatSends(al, s.HeartbeatService)
 	}
 	if err := s.HeartbeatService.Start(); err != nil {
@@ -603,8 +608,9 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 		MonitorUSB: cfg.Devices.MonitorUSB,
 	}, d.State)
 	s.DeviceService.SetBus(msgBus)
+	s.DeviceService.SetWriting(d.Desk, thaiOwner(ownerLanguage(d)))
 	if s.NotifyService != nil {
-		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService})
+		s.DeviceService.SetNotifier(deviceNotifier{svc: s.NotifyService, desk: d.Desk})
 	}
 	if err := s.DeviceService.Start(context.Background()); err != nil {
 		if d.Reload {
@@ -617,6 +623,20 @@ func assembleServices(ctx context.Context, d assemblyDeps) (*gatewayServices, er
 	}
 
 	return s, nil
+}
+
+// unlessByCode is h while the background check is the agent's. A heartbeat that is not a sweep is
+// a model's scan of the portfolio and nothing else: it has no list of changes that code could tell
+// instead, so where the owner has the check written by the template it does not run.
+func unlessByCode(desk *wording.Desk, h heartbeat.ContextHandler) heartbeat.ContextHandler {
+	return func(ctx context.Context, prompt, channel, chatID string) *tools.ToolResult {
+		if !desk.AgentWrites(wording.BackgroundCheck) {
+			const why = "not run: the background check is set to the template, and only a heartbeat in sweep mode can do it without a model"
+			logger.InfoCF("heartbeat", "Heartbeat "+why, nil)
+			return tools.SilentResult(why)
+		}
+		return h(ctx, prompt, channel, chatID)
+	}
 }
 
 // heartbeatHandler runs a heartbeat prompt through the agent loop.

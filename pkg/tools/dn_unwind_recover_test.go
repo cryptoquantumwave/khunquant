@@ -127,7 +127,12 @@ func TestDNUnwind_LeavesAnApprovedCloseAloneAndSaysSo(t *testing.T) {
 	r := newDNRig(t, true)
 	n, _, _, p := offeredRecovery(t, r)
 	var told []string
-	n.deps.Tell = func(_ context.Context, title, body string) { told = append(told, title+": "+body) }
+	n.deps.Tell = func(_ context.Context, n deltaneutral.Notice) {
+		told = append(told, n.Title+": "+n.Body)
+		if !n.Message.AtOnce {
+			t.Error("the tool that waits for this step waits for a model")
+		}
+	}
 	if _, err := r.tg.tap(t, n.svc, "approve"); err != nil { // approved; its workflow has not run yet
 		t.Fatal(err)
 	}
@@ -147,7 +152,7 @@ func TestDNUnwind_LeavesAnApprovedCloseAloneAndSaysSo(t *testing.T) {
 		!strings.Contains(res.Message, "still executing") || !strings.Contains(res.Message, p.Code) {
 		t.Errorf("result: %+v", res)
 	}
-	if len(told) != 1 || !strings.Contains(told[0], p.Code) {
+	if len(told) != 1 || !strings.Contains(told[0], p.Code) || !strings.Contains(told[0], "it is closed, but a recovery close you approved is still running") {
 		t.Errorf("owner notices: %v", told)
 	}
 }

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/attention"
@@ -12,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 func init() {
@@ -67,15 +69,22 @@ func buildDNFlow(d assemblyDeps, outbox *attention.Outbox, ns *notify.Service) *
 	if d.Approval != nil && d.Approval.svc != nil {
 		deps.Proposer = tools.NewApprovalCloser(d.Approval.svc)
 	}
-	if ns != nil {
-		deps.Tell = func(ctx context.Context, title, body string) {
-			res, err := ns.Deliver(ctx, notify.Notification{Severity: proactive.SeverityInfo, Title: title, Body: body})
-			if err != nil || !res.Delivered {
-				logger.WarnCF("gateway", "Could not tell the owner how a delta-neutral operation ended", map[string]any{"plan_title": title})
-			}
+	deps.Thai = thaiOwner(ownerLanguage(d))
+	deps.Tell = dnTeller(ns, d.Desk, d.Shared.workflowWords())
+	return &dnFlowRuntime{deps: deps}
+}
+
+// dnTeller delivers how an operation ended to the owner (tellOwner), from the last step of its
+// workflow: every order of it is placed or refused by then, and its recovery is started.
+func dnTeller(ns *notify.Service, desk *wording.Desk, waiting *sync.Mutex) func(ctx context.Context, n deltaneutral.Notice) {
+	if ns == nil {
+		return nil
+	}
+	return func(ctx context.Context, n deltaneutral.Notice) {
+		if !tellOwner(ctx, ns, desk, waiting, notify.Notification{Severity: proactive.SeverityInfo, Title: n.Title, Body: n.Body}, n.Message) {
+			logger.WarnCF("gateway", "Could not tell the owner how a delta-neutral operation ended", map[string]any{"plan_title": n.Title})
 		}
 	}
-	return &dnFlowRuntime{deps: deps}
 }
 
 // attach connects the workflows to the engine (they start dn.recover through it) and

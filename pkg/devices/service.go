@@ -12,6 +12,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/devices/sources"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/state"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // Notifier is the owner-routed delivery path (pkg/notify). It is declared here
@@ -21,13 +22,15 @@ type Notifier interface {
 	// CanDeliver reports whether a notification would currently reach the
 	// owner.
 	CanDeliver() bool
-	// NotifyInfo sends text to the owner as a low-priority, silent message.
-	NotifyInfo(ctx context.Context, text string) error
+	// NotifyInfo has m written for the owner and sends it as a low-priority, silent message.
+	NotifyInfo(ctx context.Context, m wording.Message) error
 }
 
 type Service struct {
 	bus     *bus.MessageBus
 	notify  Notifier
+	desk    *wording.Desk // who writes what goes to the last active channel; nil is code
+	thai    func() bool   // nil is English
 	state   *state.Manager
 	sources []events.EventSource
 	enabled bool
@@ -73,6 +76,13 @@ func (s *Service) SetNotifier(n Notifier) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.notify = n
+}
+
+// SetWriting says who writes a notice and in which language. Both may be nil.
+func (s *Service) SetWriting(desk *wording.Desk, thai func() bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.desk, s.thai = desk, thai
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -134,14 +144,18 @@ func (s *Service) sendNotification(ev *events.DeviceEvent) {
 	s.mu.RLock()
 	msgBus := s.bus
 	notifier := s.notify
+	desk, thai := s.desk, s.thai
+	ctx := s.ctx // it ends when the service stops: what is being worded goes out as code has it
 	s.mu.RUnlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m := message(thai != nil && thai(), ev)
 
 	// With an owner route the event goes to the owner's direct chat and the
 	// last active chat is not consulted at all.
 	if notifier != nil && notifier.CanDeliver() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := notifier.NotifyInfo(ctx, ev.FormatMessage()); err != nil {
+		if err := notifier.NotifyInfo(ctx, m); err != nil {
 			logger.WarnCF("devices", "Device notification via owner route failed", map[string]any{
 				"kind":   ev.Kind,
 				"action": ev.Action,
@@ -171,14 +185,18 @@ func (s *Service) sendNotification(ev *events.DeviceEvent) {
 		return
 	}
 
-	msg := ev.FormatMessage()
+	m.Channel, m.ChatID = platform, userID
+	w, err := desk.Write(ctx, m)
+	if err != nil {
+		return
+	}
 	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer pubCancel()
-	msgBus.PublishOutbound(pubCtx, bus.OutboundMessage{
-		Channel: platform,
-		ChatID:  userID,
-		Content: msg,
-	})
+	if err := msgBus.PublishOutbound(pubCtx, bus.OutboundMessage{Channel: platform, ChatID: userID, Content: w.Text}); err != nil {
+		logger.WarnCF("devices", "Device notification not sent", map[string]any{"error": err.Error()})
+		return
+	}
+	desk.Sent(w, m.Kind)
 
 	logger.InfoCF("devices", "Device notification sent", map[string]any{
 		"kind":   ev.Kind,

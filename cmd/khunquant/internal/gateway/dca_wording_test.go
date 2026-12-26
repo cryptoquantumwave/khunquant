@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -267,7 +268,7 @@ func tellerRig(t *testing.T, said string) (*wordingRig, *notifytest.Sender, *not
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
-	return w, send, app, svc, dcaTeller(svc, w.desk)
+	return w, send, app, svc, dcaTeller(svc, w.desk, &sync.Mutex{})
 }
 
 func boughtNotice() dca.Notice {

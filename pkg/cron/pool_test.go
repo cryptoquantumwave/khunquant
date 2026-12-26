@@ -578,7 +578,7 @@ func TestStart_MissedAtJob_WithinGrace_Runs(t *testing.T) {
 	}, job)
 	cs.SetOptions(Options{Workers: 2, MisfireGrace: time.Hour, JobTimeout: time.Minute})
 	reported := make(chan CronJob, 1)
-	cs.SetOnMissed(func(j CronJob) { reported <- j })
+	cs.SetOnMissed(func(_ context.Context, j CronJob, _ bool) error { reported <- j; return nil })
 
 	startOrFail(t, cs)
 	if got := recv(t, ran, "the within-grace one-shot job to run"); got != "late" {
@@ -605,9 +605,13 @@ func TestStart_MissedAtJob_Expired_Reported(t *testing.T) {
 		return "", nil
 	}, atJob("old", dueMS))
 	cs.SetOptions(Options{Workers: 2, MisfireGrace: time.Hour, JobTimeout: time.Minute})
-	cs.SetOnMissed(func(j CronJob) {
+	cs.SetOnMissed(func(_ context.Context, j CronJob, again bool) error {
 		calls.Add(1)
 		reported <- j
+		if again {
+			t.Error("the first time is no second time")
+		}
+		return nil
 	})
 
 	startOrFail(t, cs)
@@ -634,7 +638,7 @@ func TestStart_MissedAtJob_Expired_Reported(t *testing.T) {
 	cs2 := NewCronService(cs.storePath, nil)
 	cs2.now = clock.Now
 	cs2.SetOptions(Options{Workers: 2, MisfireGrace: time.Hour})
-	cs2.SetOnMissed(func(CronJob) { calls.Add(1) })
+	cs2.SetOnMissed(func(context.Context, CronJob, bool) error { calls.Add(1); return nil })
 	startOrFail(t, cs2)
 	cs2.Stop() // after Stop no callback goroutine is pending that Start spawned
 	if n := calls.Load(); n != 1 {

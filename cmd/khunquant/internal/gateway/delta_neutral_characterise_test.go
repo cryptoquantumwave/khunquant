@@ -204,7 +204,7 @@ func TestCharacterise_Monitor_MarginCritical(t *testing.T) {
 		a.DeliveredChannel != "telegram" || a.DeliveredChatID != "42" || a.SnapshotID == nil {
 		t.Errorf("alert = %+v", a)
 	}
-	if a.Message != fmt.Sprintf("Delta-neutral plan %d (monitor-test) health alert: [liquidation_distance_low margin_critical]", id) {
+	if !strings.HasPrefix(a.Message, fmt.Sprintf("Your delta-neutral plan %d (monitor-test) has 2 things to look at:\n• it is close to liquidation (4.5%% away)\n• its margin is critical", id)) {
 		t.Errorf("alert message = %q", a.Message)
 	}
 	if !strings.HasPrefix(a.RecommendedAction, "Liquidation distance is dangerously low.") { // the first critical code decides

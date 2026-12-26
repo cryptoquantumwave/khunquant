@@ -208,7 +208,9 @@ type Deps struct {
 	Proposer CloseProposer
 	// Tell sends the owner a plain message; nil sends none. dn.open uses it to say
 	// how an open that outlasted the tool's wait (OpenWait) ended.
-	Tell func(ctx context.Context, title, body string)
+	Tell func(ctx context.Context, n Notice)
+	// Thai says that the owner is written to in Thai; nil is English.
+	Thai func() bool
 	// SaveLeg writes a leg row; nil is Store.SaveExecutionLeg. It exists so a test
 	// can make the bookkeeping fail after an order filled. Production never sets it.
 	SaveLeg func(ctx context.Context, s *Store, leg *ExecutionLeg) (int64, error)
@@ -1022,11 +1024,12 @@ func baseOf(first LegType, amount float64, sz Sizing) float64 {
 // finalize is step 7, the only step that settles the execution and the plan.
 func (d *Deps) finalize(c *journal.Ctx, s *openState) error {
 	var out OpenResult
-	err := c.Step("finalize", &out, func(ctx context.Context, _ int) (any, error) {
+	err := c.Step("finalize", &out, func(ctx context.Context, attempt int) (any, error) {
 		ctx = d.tag(ctx, s.in.Origin, s.in.Sender)
 		res, err := d.settleOpen(ctx, c, s)
-		if err == nil && d.Tell != nil && d.clock().Now().Sub(s.started) >= OpenWait {
-			d.Tell(ctx, fmt.Sprintf("Delta-neutral plan %d: open %s", s.in.PlanID, res.Result), res.Message)
+		if err == nil {
+			d.tell(ctx, s.started, s.in.PlanID, attempt, ending{op: OpOpen, result: res.Result, msg: res.Message,
+				unsaved: s.result == ResultOpened && res.Result != ResultOpened})
 		}
 		return res, err
 	}, journal.Retries(5), journal.Backoff(5*time.Second))

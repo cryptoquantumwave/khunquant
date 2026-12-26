@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,15 +13,20 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
 	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral"
 	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral/fees"
+	"github.com/cryptoquantumwave/khunquant/pkg/deltaneutral/planhealth"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
+	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // handleDeltaNeutralMonitorJob is the cron dispatcher for delta-neutral monitor plans (job name prefix "dn:").
 //
 // It fetches live state for both legs (spot and futures), evaluates health deterministically in pure Go,
-// saves a snapshot, and escalates to the LLM if thresholds are breached.
-// Alerts are always delivered via the message bus if a breach occurs, even if cronTool is nil.
+// saves a snapshot, and on a breach delivers an alert via the message bus, even if cronTool is
+// nil. The alert says what is wrong and what is suggested. Who writes it is the owner's setting,
+// but one with a critical code is code's and goes out at once. Where the agent writes about
+// delta-neutral plans, a turn of the agent then explains the breach.
 func handleDeltaNeutralMonitorJob(
 	ctx context.Context,
 	job *cron.CronJob,
@@ -28,7 +34,12 @@ func handleDeltaNeutralMonitorJob(
 	dnStore *deltaneutral.Store,
 	cronTool *tools.CronTool,
 	msgBus *bus.MessageBus,
+	deps ...dnAlertDeps,
 ) (string, error) {
+	var d dnAlertDeps
+	if len(deps) > 0 {
+		d = deps[0]
+	}
 	// Parse plan ID from "dn:<id>:<name>".
 	parts := strings.SplitN(job.Name, ":", 3)
 	if len(parts) < 2 {
@@ -106,7 +117,8 @@ func handleDeltaNeutralMonitorJob(
 		alertCode = eval.BreachCodes[0]
 	}
 
-	alertMsg := fmt.Sprintf("Delta-neutral plan %d (%s) health alert: %v", planID, plan.Name, eval.BreachCodes)
+	msg := d.message(plan, eval)
+	explain := cronTool != nil && d.desk.AgentWrites(wording.DeltaNeutral)
 
 	alert := &deltaneutral.Alert{
 		PlanID:            planID,
@@ -114,9 +126,9 @@ func handleDeltaNeutralMonitorJob(
 		TriggeredAt:       now,
 		Severity:          eval.Severity,
 		Code:              alertCode,
-		Message:           alertMsg,
+		Message:           msg.Text,
 		RecommendedAction: eval.RecommendedAction,
-		AgentInvoked:      false,
+		AgentInvoked:      explain,
 		DeliveredChannel:  plan.NotifyChannel,
 		DeliveredChatID:   plan.NotifyChatID,
 		CreatedAt:         now,
@@ -131,16 +143,7 @@ func handleDeltaNeutralMonitorJob(
 
 	// Deliver alert via message bus if a channel is configured.
 	if plan.NotifyChannel != "" {
-		// Use a short timeout to avoid blocking the cron job.
-		deliverCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		err := msgBus.PublishOutbound(deliverCtx, bus.OutboundMessage{
-			Channel: plan.NotifyChannel,
-			ChatID:  plan.NotifyChatID,
-			Content: alertMsg,
-		})
-		if err != nil {
+		if err := d.send(ctx, msgBus, msg); err != nil {
 			logger.WarnCF("dn-monitor", "Failed to deliver alert via message bus", map[string]any{
 				"plan_id": planID, "channel": plan.NotifyChannel, "error": err.Error(),
 			})
@@ -170,13 +173,57 @@ func handleDeltaNeutralMonitorJob(
 		}
 	}
 
-	// If cronTool is available, escalate to LLM for agent explanation.
-	if cronTool != nil {
+	if explain {
 		return cronTool.ExecuteJob(ctx, job)
 	}
 
 	// Alert delivered but no agent explanation.
 	return "breach alerted (no agent)", nil
+}
+
+// dnAlertDeps is what an alert of the monitor job is written with. Every field is optional.
+type dnAlertDeps struct {
+	desk   *wording.Desk // who writes; nil is code
+	thai   func() bool
+	copies *sentCopies // the session of the chat it goes to
+}
+
+// message is the alert about a breach. The model is told the findings and never what a person
+// called the plan.
+func (d dnAlertDeps) message(plan *deltaneutral.Plan, eval deltaneutral.HealthEvaluation) wording.Message {
+	snap := eval.Snapshot
+	m := wording.Message{
+		Kind: wording.DeltaNeutral, Whole: true, Outside: []wording.Field{{Text: plan.Name}}, Per: fmt.Sprintf("health of plan %d", plan.ID),
+		Channel: plan.NotifyChannel, ChatID: plan.NotifyChatID,
+	}
+	if slices.ContainsFunc(eval.BreachCodes, deltaneutral.IsCriticalBreachCode) {
+		m.Kind = wording.Protective
+	}
+	m.Text, m.Facts = triggers.DNHealthAlert(d.thai != nil && d.thai(), plan.ID, plan.Name, plan.SpotSymbol, planhealth.Health{
+		Score: snap.HealthScore, BreachCodes: eval.BreachCodes, LiquidationDistancePct: snap.LiquidationDistancePct,
+		MarginRatioPct: snap.MarginRatioPct, MarginRatioKnown: snap.MarginIsKnown(), DeltaDriftPct: snap.DeltaDriftPct, LegMismatchPct: eval.LegMismatchPct,
+	})
+	if !wording.PlainName(plan.SpotSymbol) {
+		m.Facts = ""
+	}
+	return m
+}
+
+// send has m written and puts it on the bus. The publish has a short time of its own, so that a
+// full bus does not hold the job.
+func (d dnAlertDeps) send(ctx context.Context, msgBus *bus.MessageBus, m wording.Message) error {
+	w, err := d.desk.Write(ctx, m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := msgBus.PublishOutbound(ctx, bus.OutboundMessage{Channel: m.Channel, ChatID: m.ChatID, Content: w.Text}); err != nil {
+		return err
+	}
+	d.desk.Sent(w, m.Kind)
+	d.copies.sent(m, w)
+	return nil
 }
 
 // bookedFromStore reads what a plan has booked so far (funding received plus trading

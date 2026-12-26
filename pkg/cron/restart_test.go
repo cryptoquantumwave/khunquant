@@ -62,7 +62,7 @@ func TestStart_CronJobMissedBeyondGrace_SkipsToNextSlotAndRecordsMissed(t *testi
 		return "", nil
 	}, dailyNoonJob("weekly", dueSlot.UnixMilli()))
 	reported := make(chan CronJob, 1)
-	cs.SetOnMissed(func(j CronJob) { reported <- j })
+	cs.SetOnMissed(func(_ context.Context, j CronJob, _ bool) error { reported <- j; return nil })
 
 	startOrFail(t, cs)
 	cs.checkJobs()

@@ -42,6 +42,9 @@ export type Writer = "agent" | "template"
 export interface AgenticSettings {
   mode: AgenticMode
   features: AgenticFeature[]
+  // What the background check does while the template writes it: nothing unless sweep, and
+  // never the owner's own instructions in HEARTBEAT.md.
+  heartbeat: { sweep: boolean; own_tasks: boolean }
 }
 
 export interface AgenticFeature {

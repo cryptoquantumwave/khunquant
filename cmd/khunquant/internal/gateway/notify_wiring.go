@@ -2,14 +2,16 @@ package gateway
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/attention"
 	"github.com/cryptoquantumwave/khunquant/pkg/channels"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/notify"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/routing"
+	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
 
 // notifyCloseTimeout bounds how long stopServices waits for queued session
@@ -52,21 +54,24 @@ func stopNotifyService(svc *notify.Service) {
 }
 
 // deviceNotifier adapts *notify.Service to devices.Notifier.
-type deviceNotifier struct{ svc *notify.Service }
+type deviceNotifier struct {
+	svc  *notify.Service
+	desk *wording.Desk
+}
 
 func (n deviceNotifier) CanDeliver() bool { return n.svc.CanDeliver() }
 
-func (n deviceNotifier) NotifyInfo(ctx context.Context, text string) error {
-	res, err := n.svc.Deliver(ctx, notify.Notification{
+// NotifyInfo keeps what a device says of itself out of the owner's session, which a model
+// reads: anybody who can plug one in chooses those words.
+func (n deviceNotifier) NotifyInfo(ctx context.Context, m wording.Message) error {
+	session := m.Facts + "\n\n" + attention.SessionWithheld
+	if !tellOwner(ctx, n.svc, n.desk, nil, notify.Notification{
 		Severity:            proactive.SeverityInfo,
-		Body:                text,
+		Body:                m.Text,
+		SessionBody:         &session,
 		DisableNotification: true,
-	})
-	if err != nil {
-		return err
-	}
-	if !res.Delivered {
-		return fmt.Errorf("not delivered: %s", res.Reason)
+	}, m) {
+		return errors.New("not delivered")
 	}
 	return nil
 }

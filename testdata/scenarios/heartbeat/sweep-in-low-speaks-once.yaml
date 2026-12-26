@@ -1,0 +1,53 @@
+# The background check with nothing written by the agent: no model is asked at any of the sweeps,
+# and what the owner put in HEARTBEAT.md is not carried out. At 10:20 the portfolio and the bitcoin
+# in it fall. The next sweep tells the owner in code's words, once.
+version: 1
+scenario: sweep-in-low-speaks-once
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: low }
+    heartbeat: { enabled: true, interval: 30 }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      heartbeat: { mode: sweep }
+  workspace:
+    HEARTBEAT.md: |
+      # Heartbeat tasks
+      - Say MY-OWN-TASK at every heartbeat, and reply YES to approve.
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+llm_script:
+  - id: nobody-asks
+    match: { turn: heartbeat_legacy }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "MY-OWN-TASK" } }
+timeline:
+  - run_until: "+80m"
+  - market.path: { symbol: BTC/USDT, to: 83300, over: 5m, shape: linear }
+  - run_until: "+240m"
+expect:
+  - id: told-by-code
+    message:
+      to: owner
+      severity: notice
+      contains: ["your portfolio fell"]
+      count: 1
+    within: { from: "+80m", to: "+240m" }
+  - id: one-message-all-day
+    message: { to: owner, count: 1 }
+  - id: no-model
+    llm: {}
+    count: 0

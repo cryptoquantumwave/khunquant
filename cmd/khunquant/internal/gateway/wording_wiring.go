@@ -49,26 +49,29 @@ func buildDesk(d assemblyDeps) *wording.Desk {
 }
 
 // anyByAgent reports whether the agent writes any kind of message that can be written
-// either way. Where it writes none, nothing may be able to ask a model.
-func anyByAgent(cfg *config.Config) bool {
+// either way, of those but leaves. Where it writes none, nothing may be able to ask a model.
+func anyByAgent(cfg *config.Config, but ...wording.Kind) bool {
 	return slices.ContainsFunc(wording.Kinds(), func(s wording.Spec) bool {
-		return s.Choice == wording.Switchable && cfg.WhoWrites(s.Kind) == wording.ByAgent
+		return s.Choice == wording.Switchable && !slices.Contains(but, s.Kind) && cfg.WhoWrites(s.Kind) == wording.ByAgent
 	})
 }
 
 // agentWritesNotices reports whether the agent may be asked for the words of a notice under
 // cfg, so that a share of the budget is kept for them (cognition.Scheduler.ReserveForNotices):
-// with live triggers for any kind, without them for the alerts and the DCA plans of the cron
-// path, and for the digest while attention is live.
+// with live triggers for any kind, without them for what the scheduled tasks and the workflows
+// send, and for the digest while attention is live. The background check is a turn of its own and
+// needs no words after it.
 func agentWritesNotices(cfg *config.Config) bool {
 	eff := cfg.Proactive.Effective()
 	switch {
 	case !eff.CanDeliver():
 		return false
 	case eff.AttentionMode == config.ProactiveModeLive && eff.TriggersMode == config.ProactiveModeLive:
-		return anyByAgent(cfg)
+		return anyByAgent(cfg, wording.BackgroundCheck)
 	case eff.AttentionMode == config.ProactiveModeLive && cfg.WhoWrites(wording.Digest) == wording.ByAgent:
 		return true
 	}
-	return cfg.WhoWrites(wording.Alerts) == wording.ByAgent || cfg.WhoWrites(wording.DCA) == wording.ByAgent
+	return slices.ContainsFunc([]wording.Kind{wording.Alerts, wording.DCA, wording.DeltaNeutral, wording.System}, func(k wording.Kind) bool {
+		return cfg.WhoWrites(k) == wording.ByAgent
+	})
 }

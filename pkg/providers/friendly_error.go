@@ -27,7 +27,7 @@ var reasonPriority = map[FailoverReason]int{
 // rate-limit message body, covering both the antigravity form
 // ("resets in 94h48m42s") and the Retry-After header form that providers append
 // ("retry after 30s").
-var retryAfterPattern = regexp.MustCompile(`(?i)(?:resets?\s+(?:in|after)|retry[- ]after:?|(?:retry|try again)\s+in)\s+([0-9hmsdw.]+)(?:\s*([a-z]+))?`)
+var retryAfterPattern = regexp.MustCompile(`(?i)(?:resets?\s+(?:in|after)|retry[- ]after:?|(?:retry|try again)\s+in)\s+([0-9][0-9hmsdw.]*)(?:\s*([a-z]+))?`)
 
 // parseRetryAfter extracts a retry/reset wait from an error message, returning
 // 0 when none is present. It accepts Go-style durations ("94h48m42s") and a

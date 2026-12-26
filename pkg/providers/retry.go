@@ -49,6 +49,25 @@ func NextTry(ctx context.Context, err error, retries int) (wait time.Duration, r
 	return wait, reason, true
 }
 
+// agentRunError marks the error of a provider whose one call is a whole run of another agent,
+// which may have used tools of its own (a shell, files) before it failed. Such a call is
+// never made again.
+type agentRunError struct{ error }
+
+func (e agentRunError) Unwrap() error { return e.error }
+
+// markAgentRun is deferred by the Chat of such a provider.
+func markAgentRun(err *error) {
+	if *err != nil {
+		*err = agentRunError{*err}
+	}
+}
+
+func isAgentRun(err error) bool {
+	var run agentRunError
+	return errors.As(err, &run)
+}
+
 func worthAnother(err error) (reason FailoverReason, retryAfter time.Duration, ok bool) {
 	var fx *FallbackExhaustedError
 	if errors.As(err, &fx) {
@@ -72,7 +91,7 @@ func worthAnother(err error) (reason FailoverReason, retryAfter time.Duration, o
 			return "", 0, false
 		}
 	}
-	timedOut := fe.Reason == FailoverTimeout && fe.RetryAfter <= maxRetryAfter
+	timedOut := fe.Reason == FailoverTimeout && fe.RetryAfter <= maxRetryAfter && !isAgentRun(err)
 	return fe.Reason, fe.RetryAfter, fe.Momentary || timedOut
 }
 

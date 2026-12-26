@@ -43,6 +43,7 @@ func TestClassifyError_Momentary(t *testing.T) {
 		{"quota of 500 requests a day exceeded", FailoverRateLimit, false},
 		{"usage limit reached, try again in 3 days", FailoverRateLimit, false},
 		{"rate limit reached, try again in 3 days", FailoverRateLimit, false},
+		{"service unavailable, try again in some time (retry after 120s)", FailoverOverloaded, false},
 		{"read tcp 10.20.0.1:61279->172.65.90.20:443: read: connection reset by peer", FailoverNetwork, true},
 		{"dial tcp 203.0.113.10:443: connect: connection refused", FailoverNetwork, false},
 		{"lookup api.example.com: no such host", FailoverNetwork, false},
@@ -148,6 +149,8 @@ func TestProviders_OneRequestPerCall(t *testing.T) {
 	const overloaded = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
 	const failedSSE = "event: response.failed\ndata: " +
 		`{"type":"response.failed","sequence_number":1,"response":{"id":"r1","object":"response","status":"failed","error":{"code":"server_error","message":"An error occurred."},"output":[]}}` + "\n\n"
+	const errorSSE = "event: error\ndata: " +
+		`{"type":"error","sequence_number":1,"code":"server_is_overloaded","message":"Our servers are busy."}` + "\n\n"
 
 	codex := func(base string) LLMProvider {
 		p := NewCodexProvider("t", "acc")
@@ -177,6 +180,7 @@ func TestProviders_OneRequestPerCall(t *testing.T) {
 		"codex usage limit":      {codex, 429, "", usageLimit, FailoverRateLimit, false, 0, "The usage limit has been reached"},
 		"codex 503":              {codex, 503, "4", `{"error":{"message":"busy"}}`, FailoverOverloaded, true, 4 * time.Second, "503"},
 		"codex failed response":  {codex, 200, "", failedSSE, FailoverOverloaded, true, 0, "server_error"},
+		"codex error event":      {codex, 200, "", errorSSE, FailoverOverloaded, true, 0, "server_is_overloaded"},
 		"antigravity capacity":   {antigravity, 503, "", noCapacity, FailoverOverloaded, true, 3 * time.Second, "status: 503 UNAVAILABLE"},
 		"anthropic overloaded":   {claude, 529, "6", overloaded, FailoverOverloaded, true, 6 * time.Second, "529"},
 		"openai-compatible 502":  {compat, 502, "", `{"error":"bad gateway"}`, FailoverOverloaded, true, 0, "502"},
@@ -210,5 +214,30 @@ func TestProviders_OneRequestPerCall(t *testing.T) {
 				t.Errorf("classified as %+v, want %s, momentary %v, retry after %s", fe, tc.reason, tc.momentary, tc.after)
 			}
 		})
+	}
+}
+
+// A command-line agent works with its own tools, approvals off: a run that ended in "overloaded"
+// may have changed something, so it is never started a second time.
+func TestNextTry_NeverRepeatsAnAgentRun(t *testing.T) {
+	for _, stderr := range []string{"API Error: 529 overloaded_error", "read: connection reset by peer", "request timed out"} {
+		claude := NewClaudeCliProvider(t.TempDir())
+		claude.command = createMockCLI(t, "", stderr, 1)
+		codex := NewCodexCliProvider(t.TempDir())
+		codex.command = createMockCLI(t, "", stderr, 1)
+		for name, p := range map[string]LLMProvider{"claude": claude, "codex": codex} {
+			_, err := p.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}, nil, "", nil)
+			if err == nil || !strings.Contains(err.Error(), stderr) {
+				t.Fatalf("%s: err = %v, want %q in it", name, err, stderr)
+			}
+			for how, e := range map[string]error{
+				"alone":      EnsureClassified(err, "p", "m"),
+				"in a chain": &FallbackExhaustedError{Attempts: []FallbackAttempt{{Error: ClassifyError(err, "p", "m")}}},
+			} {
+				if _, _, ok := NextTry(t.Context(), e, 0); ok {
+					t.Errorf("%s, %s: %v would be run again", name, how, err)
+				}
+			}
+		}
 	}
 }

@@ -43,7 +43,7 @@ var (
 	}
 
 	// What only a server without room for the call says. It is read before the HTTP
-	// status: Antigravity sends "No capacity available" as a 503 and as a 429.
+	// status, because such a call can be refused with a 429 too.
 	overloadedPatterns = []errorPattern{
 		substr("overloaded"),
 		rxp(`no capacity (is )?available`),
@@ -251,7 +251,7 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 
 // isMomentary decides FailoverError.Momentary.
 func isMomentary(reason FailoverReason, retryAfter time.Duration, err error, msg string) bool {
-	if retryAfter > maxRetryAfter || matchesAny(msg, spentPatterns) {
+	if retryAfter > maxRetryAfter || matchesAny(msg, spentPatterns) || isAgentRun(err) {
 		return false
 	}
 	switch reason {

@@ -27,7 +27,8 @@ func NewCodexCliProvider(workspace string) *CodexCliProvider {
 // Chat implements LLMProvider.Chat by executing the codex CLI in non-interactive mode.
 func (p *CodexCliProvider) Chat(
 	ctx context.Context, messages []Message, tools []ToolDefinition, model string, options map[string]any,
-) (*LLMResponse, error) {
+) (_ *LLMResponse, rerr error) {
+	defer markAgentRun(&rerr)
 	if p.command == "" {
 		return nil, fmt.Errorf("codex command not configured")
 	}

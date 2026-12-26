@@ -110,6 +110,7 @@ func (p *CodexProvider) Chat(
 	streamedToolCallIDs := make(map[string]struct{})
 	var searches codexSearches
 	var links codexCitations
+	var errorEvent *responses.ResponseStreamEventUnion
 	for stream.Next() {
 		evt := stream.Current()
 		switch evt.Type {
@@ -138,6 +139,8 @@ func (p *CodexProvider) Chat(
 				evtRespCopy := evtResp
 				resp = &evtRespCopy
 			}
+		case "error": // the SDK ends the stream only on an event with an "error" field
+			errorEvent = &evt
 		}
 	}
 	err := stream.Err()
@@ -171,12 +174,18 @@ func (p *CodexProvider) Chat(
 		logger.ErrorCF("provider.codex", "Codex API call failed", fields)
 		return nil, fmt.Errorf("codex API call: %w%s", err, codexErrorDetail(apiErr))
 	}
-	if resp != nil && resp.Status == responses.ResponseStatusFailed {
+	failed, code, message := false, "", ""
+	switch {
+	case resp != nil && resp.Status == responses.ResponseStatusFailed:
+		failed, code, message = true, string(resp.Error.Code), resp.Error.Message
+	case resp == nil && errorEvent != nil:
+		failed, code, message = true, errorEvent.Code, errorEvent.Message
+	}
+	if failed {
 		logger.ErrorCF("provider.codex", "Codex response failed", map[string]any{
-			"requested_model": model, "resolved_model": resolvedModel,
-			"api_code": string(resp.Error.Code), "api_message": resp.Error.Message,
+			"requested_model": model, "resolved_model": resolvedModel, "api_code": code, "api_message": message,
 		})
-		return nil, fmt.Errorf("codex API call: the response failed (%s): %s", resp.Error.Code, resp.Error.Message)
+		return nil, fmt.Errorf("codex API call: the response failed (%s): %s", code, message)
 	}
 	if resp == nil {
 		fields := map[string]any{

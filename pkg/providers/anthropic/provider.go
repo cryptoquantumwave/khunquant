@@ -73,7 +73,26 @@ func NewProviderWithTokenSourceAndBaseURL(token string, tokenSource func() (stri
 }
 
 func (p *Provider) Chat(
+	ctx context.Context, messages []Message, tools []ToolDefinition, model string, options map[string]any,
+) (*LLMResponse, error) {
+	return p.chat(ctx, answerOnce, messages, tools, model, options)
+}
+
+// sendFunc sends one request and returns the whole answer.
+type sendFunc func(anthropic.MessageNewParams) (*anthropic.Message, error)
+
+func answerOnce(params anthropic.MessageNewParams, send sendFunc) (*LLMResponse, error) {
+	msg, err := send(params)
+	if err != nil {
+		return nil, err
+	}
+	return parseResponse(msg), nil
+}
+
+// chat builds the request and hands it to run, with the way to send it.
+func (p *Provider) chat(
 	ctx context.Context,
+	run func(anthropic.MessageNewParams, sendFunc) (*LLMResponse, error),
 	messages []Message,
 	tools []ToolDefinition,
 	model string,
@@ -96,17 +115,17 @@ func (p *Provider) Chat(
 		return nil, err
 	}
 
-	// OAuth/setup-tokens require streaming; API keys use non-streaming.
-	if p.tokenSource != nil {
-		return p.chatStreaming(ctx, params, opts)
-	}
-
-	resp, err := p.client.Messages.New(ctx, params, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("claude API call: %w%s", err, retryAfterHint(err))
-	}
-
-	return parseResponse(resp), nil
+	return run(params, func(params anthropic.MessageNewParams) (*anthropic.Message, error) {
+		// OAuth/setup-tokens require streaming; API keys use non-streaming.
+		if p.tokenSource != nil {
+			return p.sendStreaming(ctx, params, opts)
+		}
+		resp, err := p.client.Messages.New(ctx, params, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("claude API call: %w%s", err, retryAfterHint(err))
+		}
+		return resp, nil
+	})
 }
 
 // retryAfterHint returns a " (retry after Ns)" fragment when the API error
@@ -120,11 +139,11 @@ func retryAfterHint(err error) string {
 	return ""
 }
 
-func (p *Provider) chatStreaming(
+func (p *Provider) sendStreaming(
 	ctx context.Context,
 	params anthropic.MessageNewParams,
 	opts []option.RequestOption,
-) (*LLMResponse, error) {
+) (*anthropic.Message, error) {
 	stream := p.client.Messages.NewStreaming(ctx, params, opts...)
 	defer stream.Close()
 
@@ -139,7 +158,7 @@ func (p *Provider) chatStreaming(
 		return nil, fmt.Errorf("claude API call: %w%s", err, retryAfterHint(err))
 	}
 
-	return parseResponse(&msg), nil
+	return &msg, nil
 }
 
 func (p *Provider) GetDefaultModel() string {

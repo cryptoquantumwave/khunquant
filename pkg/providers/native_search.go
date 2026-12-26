@@ -1,6 +1,10 @@
 package providers
 
-import "strings"
+import (
+	"errors"
+	"net/http"
+	"strings"
+)
 
 // OptionNativeSearch is the Chat option that says the turn may search the web although no
 // web_search is among its tools, because the agent has no search engine of its own to
@@ -47,4 +51,58 @@ type NativeSearcher interface {
 func HasNativeSearch(p LLMProvider) bool {
 	n, ok := p.(NativeSearcher)
 	return ok && n.HasNativeSearch()
+}
+
+// SeparateSearcher is an optional interface of a NativeSearcher whose search cannot run
+// beside tools: it is a call of its own (IsSearchCall), never a part of a turn. A turn on
+// such a provider is offered our web_search, which that call then serves.
+type SeparateSearcher interface {
+	NativeSearcher
+	SearchesApart() bool
+}
+
+// SearchesInTurn reports whether p's model searches the web inside a call that has tools.
+func SearchesInTurn(p LLMProvider) bool {
+	s, ok := p.(SeparateSearcher)
+	return HasNativeSearch(p) && (!ok || !s.SearchesApart())
+}
+
+// IsSearchCall reports whether a Chat call is a web search and nothing else: it may search,
+// it has no tools, and it is no step of an agent turn (those carry a prompt_cache_key). A
+// SeparateSearcher searches in such a call only, so a backend that refuses the search tool
+// can never cost a turn its answer.
+func IsSearchCall(tools []ToolDefinition, options map[string]any) bool {
+	key, _ := options["prompt_cache_key"].(string)
+	return len(tools) == 0 && key == "" && WantsNativeSearch(nil, options)
+}
+
+// OptionSearchCaller names, in the options of a search call, what it is for. Providers
+// ignore it; the lab's scripted model tells the calls apart by it.
+const OptionSearchCaller = "search_caller"
+
+// ErrSearchToolRefused says that a backend refused the request because of the web search
+// tool in it. Asking again the same way is pointless.
+var ErrSearchToolRefused = errors.New("the model's backend refused its web search tool")
+
+// searchCallMinTokens is the least output a search call allows for: on a model that thinks,
+// the thoughts and the search queries count too, and a small cap ends the call before the
+// answer that carries the citations.
+const searchCallMinTokens = 4096
+
+// searchToolRefused judges a failed search call by its status and error text. A search call
+// holds a short fixed prompt and one tool, so a 400 is about the tool, unless the text says
+// that it is about money, a limit, a login or something passing.
+func searchToolRefused(status int, body string) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	body = strings.ToLower(body)
+	if strings.Contains(body, "web search") || strings.Contains(body, "web_search") || strings.Contains(body, "googlesearch") {
+		return true
+	}
+	switch classifyByMessage(body) {
+	case "", FailoverFormat:
+		return true
+	}
+	return false
 }

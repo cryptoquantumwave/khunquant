@@ -1,20 +1,22 @@
 package providers
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/auth"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 )
 
 const (
@@ -109,13 +111,38 @@ func (p *AntigravityProvider) Chat(
 
 	// Build the inner Gemini-format request
 	innerRequest := p.buildRequest(messages, tools, model, options)
+	if !IsSearchCall(tools, options) {
+		return p.generate(ctx, accessToken, projectID, model, antigravityAgentRequest, innerRequest)
+	}
+	model = geminiSearchModel(model)
+	innerRequest.searchTheWeb()
+	resp, err := p.generate(ctx, accessToken, projectID, model, antigravitySearchRequest, innerRequest)
+	if errors.Is(err, ErrSearchToolRefused) {
+		// The two request types are what clients of this unpublished API are seen to send
+		// with a search. Only when it takes neither does it refuse the tool.
+		resp, err = p.generate(ctx, accessToken, projectID, model, antigravityAgentRequest, innerRequest)
+	}
+	return resp, err
+}
 
+// The requestType of the envelope.
+const (
+	antigravityAgentRequest  = "agent"
+	antigravitySearchRequest = "web_search"
+)
+
+// generate sends one request and reads its answer.
+func (p *AntigravityProvider) generate(
+	ctx context.Context,
+	accessToken, projectID, model, requestType string,
+	innerRequest antigravityRequest,
+) (*LLMResponse, error) {
 	// Wrap in v1internal envelope (matches pi-ai SDK format)
 	envelope := map[string]any{
 		"project":     projectID,
 		"model":       model,
 		"request":     innerRequest,
-		"requestType": "agent",
+		"requestType": requestType,
 		"userAgent":   antigravityUserAgent,
 		"requestId":   fmt.Sprintf("agent-%d-%s", time.Now().UnixMilli(), randomString(9)),
 	}
@@ -157,6 +184,9 @@ func (p *AntigravityProvider) Chat(
 		return nil, fmt.Errorf("reading response: %w", err)
 	}
 
+	if innerRequest.searches() && searchToolRefused(resp.StatusCode, string(respBody)) {
+		return nil, fmt.Errorf("%w: %w", ErrSearchToolRefused, p.parseAntigravityError(resp.StatusCode, respBody))
+	}
 	if resp.StatusCode != http.StatusOK {
 		logger.ErrorCF("provider.antigravity", "API call failed", map[string]any{
 			"status_code": resp.StatusCode,
@@ -175,7 +205,7 @@ func (p *AntigravityProvider) Chat(
 	}
 
 	// Check for empty response (some models might return valid success but empty text)
-	if llmResp.Content == "" && len(llmResp.ToolCalls) == 0 {
+	if llmResp.Content == "" && len(llmResp.ToolCalls) == 0 && len(llmResp.NativeSearches) == 0 {
 		return nil, fmt.Errorf(
 			"antigravity: model returned an empty response (this model might be invalid or restricted)",
 		)
@@ -187,6 +217,37 @@ func (p *AntigravityProvider) Chat(
 // GetDefaultModel returns the default model identifier.
 func (p *AntigravityProvider) GetDefaultModel() string {
 	return antigravityDefaultModel
+}
+
+// HasNativeSearch reports that the login can search the web with Google (NativeSearcher).
+func (p *AntigravityProvider) HasNativeSearch() bool { return true }
+
+// SearchesApart reports that the search cannot stand beside function declarations in one
+// request to this backend (SeparateSearcher).
+func (p *AntigravityProvider) SearchesApart() bool { return true }
+
+// geminiSearchModel is the model a search call runs on: the given one, or the default
+// Gemini model of the same login when that is none of Google's. Antigravity serves Claude
+// and GPT-OSS models too, and Google's search is a tool of Gemini.
+func geminiSearchModel(model string) string {
+	if strings.HasPrefix(strings.ToLower(model), "gemini") {
+		return model
+	}
+	return antigravityDefaultModel
+}
+
+// searchTheWeb makes the request a search call: Google's search is its one tool, and it has
+// room for the thoughts before the answer.
+func (r *antigravityRequest) searchTheWeb() {
+	r.Tools = []antigravityTool{{GoogleSearch: &struct{}{}}}
+	if r.Config == nil {
+		r.Config = &antigravityGenConfig{}
+	}
+	r.Config.MaxOutputTokens = max(r.Config.MaxOutputTokens, searchCallMinTokens)
+}
+
+func (r *antigravityRequest) searches() bool {
+	return len(r.Tools) == 1 && r.Tools[0].GoogleSearch != nil
 }
 
 // --- Request building ---
@@ -222,7 +283,8 @@ type antigravityFunctionResponse struct {
 }
 
 type antigravityTool struct {
-	FunctionDeclarations []antigravityFuncDecl `json:"functionDeclarations"`
+	FunctionDeclarations []antigravityFuncDecl `json:"functionDeclarations,omitempty"`
+	GoogleSearch         *struct{}             `json:"googleSearch,omitempty"`
 }
 
 type antigravityFuncDecl struct {
@@ -432,7 +494,8 @@ type antigravityJSONResponse struct {
 			} `json:"parts"`
 			Role string `json:"role"`
 		} `json:"content"`
-		FinishReason string `json:"finishReason"`
+		FinishReason      string            `json:"finishReason"`
+		GroundingMetadata geminiGroundings `json:"groundingMetadata"`
 	} `json:"candidates"`
 	UsageMetadata struct {
 		PromptTokenCount     int `json:"promptTokenCount"`
@@ -441,15 +504,51 @@ type antigravityJSONResponse struct {
 	} `json:"usageMetadata"`
 }
 
+// geminiGroundings is what Google's search reports: the queries it ran, the pages it found,
+// and which of them (by index) each part of the answer rests on.
+type geminiGroundings struct {
+	WebSearchQueries []string `json:"webSearchQueries"`
+	GroundingChunks  []struct {
+		Web struct {
+			URI string `json:"uri"`
+		} `json:"web"`
+	} `json:"groundingChunks"`
+	GroundingSupports []struct {
+		GroundingChunkIndices []int `json:"groundingChunkIndices"`
+	} `json:"groundingSupports"`
+}
+
+// addTo adds one event's metadata to the findings of the response. The events of a stream
+// may repeat it.
+func (m geminiGroundings) addTo(f *common.WebFindings) {
+	for _, q := range m.WebSearchQueries {
+		if q != "" && !slices.ContainsFunc(f.Searches, func(s NativeSearch) bool { return s.Query == q }) {
+			f.AddSearch(q)
+		}
+	}
+	for _, s := range m.GroundingSupports {
+		for _, i := range s.GroundingChunkIndices {
+			if i >= 0 && i < len(m.GroundingChunks) {
+				f.Cited = append(f.Cited, m.GroundingChunks[i].Web.URI)
+			}
+		}
+	}
+	for _, c := range m.GroundingChunks {
+		f.Sources = append(f.Sources, c.Web.URI)
+	}
+}
+
 func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error) {
 	var contentParts []string
 	var toolCalls []ToolCall
 	var usage *UsageInfo
 	var finishReason string
+	var found common.WebFindings
 
-	scanner := bufio.NewScanner(strings.NewReader(body))
-	for scanner.Scan() {
-		line := scanner.Text()
+	// Not a bufio.Scanner: it stops, silently, at a line of 64 KB, and one event with the
+	// search's rendered widget can be longer.
+	for line := range strings.Lines(body) {
+		line = strings.TrimRight(line, "\r\n")
 		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
@@ -492,6 +591,7 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 			if candidate.FinishReason != "" {
 				finishReason = candidate.FinishReason
 			}
+			candidate.GroundingMetadata.addTo(&found)
 		}
 
 		if resp.UsageMetadata.TotalTokenCount > 0 {
@@ -501,6 +601,10 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 				TotalTokens:      resp.UsageMetadata.TotalTokenCount,
 			}
 		}
+	}
+
+	if len(found.Searches) == 0 && len(found.Sources) > 0 {
+		found.AddSearch("") // pages, but no word of the query: it searched all the same
 	}
 
 	mappedFinish := "stop"
@@ -516,6 +620,9 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		ToolCalls:    toolCalls,
 		FinishReason: mappedFinish,
 		Usage:        usage,
+
+		NativeSearches: found.Searches,
+		Citations:      found.Citations(),
 	}, nil
 }
 

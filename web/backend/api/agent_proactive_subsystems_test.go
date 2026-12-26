@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/auth"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 )
 
@@ -329,7 +330,27 @@ func TestSubsystemsStatus_NewsNeedsWebSearch(t *testing.T) {
 	if s := e.status(t); hasNote(s, noteNewsNeedsWebSearch) {
 		t.Errorf("a ChatGPT login, no provider: notes = %v", s.Subsystems.Notes)
 	}
-	set(func(c *config.Config) { c.ModelList[0].AuthMethod = "" })
+	set(func(c *config.Config) {
+		c.ModelList[0] = config.ModelConfig{ModelName: "gpt", Model: "antigravity/gemini-4-hydrogen-medium", AuthMethod: "oauth"}
+	})
+	if s := e.status(t); hasNote(s, noteNewsNeedsWebSearch) {
+		t.Errorf("an Antigravity login, no provider: notes = %v", s.Subsystems.Notes)
+	}
+	// The console keeps a pasted Claude login and a pasted API key as the same "token".
+	prev := oauthGetCredential
+	t.Cleanup(func() { oauthGetCredential = prev })
+	set(func(c *config.Config) {
+		c.ModelList[0] = config.ModelConfig{ModelName: "gpt", Model: "anthropic/claude-sonnet-5-5", AuthMethod: "token"}
+	})
+	for token, missing := range map[string]bool{"sk-ant-oat01-x": false, "sk-ant-api03-x": true} {
+		oauthGetCredential = func(string) (*auth.AuthCredential, error) { return &auth.AuthCredential{AccessToken: token}, nil }
+		if s := e.status(t); hasNote(s, noteNewsNeedsWebSearch) != missing {
+			t.Errorf("%s: notes = %v", token, s.Subsystems.Notes)
+		}
+	}
+	set(func(c *config.Config) {
+		c.ModelList[0] = config.ModelConfig{ModelName: "gpt", Model: "openai/gpt-5"}
+	})
 	if s := e.status(t); !hasNote(s, noteNewsNeedsWebSearch) {
 		t.Errorf("an API key, no provider: notes = %v", s.Subsystems.Notes)
 	}

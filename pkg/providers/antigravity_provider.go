@@ -200,19 +200,7 @@ func (p *AntigravityProvider) generate(
 
 	// Response is always SSE from streamGenerateContent — each line is "data: {...}"
 	// with a "response" wrapper containing the standard Gemini response
-	llmResp, err := p.parseSSEResponse(string(respBody))
-	if err != nil {
-		return nil, err
-	}
-
-	// Check for empty response (some models might return valid success but empty text)
-	if llmResp.Content == "" && len(llmResp.ToolCalls) == 0 && len(llmResp.NativeSearches) == 0 {
-		return nil, fmt.Errorf(
-			"antigravity: model returned an empty response (this model might be invalid or restricted)",
-		)
-	}
-
-	return llmResp, nil
+	return p.parseSSEResponse(string(respBody))
 }
 
 // GetDefaultModel returns the default model identifier.
@@ -498,6 +486,10 @@ type antigravityJSONResponse struct {
 		FinishReason      string            `json:"finishReason"`
 		GroundingMetadata geminiGroundings `json:"groundingMetadata"`
 	} `json:"candidates"`
+	// PromptFeedback is what a refused prompt gets, with no candidate at all.
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
 	UsageMetadata struct {
 		PromptTokenCount     int `json:"promptTokenCount"`
 		CandidatesTokenCount int `json:"candidatesTokenCount"`
@@ -545,6 +537,7 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 	var usage *UsageInfo
 	var finishReason string
 	var found common.WebFindings
+	var refused bool // the stream says why there is no answer
 
 	// Not a bufio.Scanner: it stops, silently, at a line of 64 KB, and one event with the
 	// search's rendered widget can be longer.
@@ -561,11 +554,13 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		// v1internal SSE wraps the Gemini response in a "response" field
 		var sseChunk struct {
 			Response antigravityJSONResponse `json:"response"`
+			Error    json.RawMessage         `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(data), &sseChunk); err != nil {
 			continue
 		}
 		resp := sseChunk.Response
+		refused = refused || sseChunk.Error != nil || resp.PromptFeedback.BlockReason != ""
 
 		for _, candidate := range resp.Candidates {
 			for _, part := range candidate.Content.Parts {
@@ -608,6 +603,15 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		found.AddSearch("") // pages, but no word of the query: it searched all the same
 	}
 
+	if len(contentParts) == 0 && len(toolCalls) == 0 && len(found.Searches) == 0 {
+		switch finishReason {
+		case "", "STOP", "FINISH_REASON_UNSPECIFIED": // none of these explains it
+		default:
+			refused = true
+		}
+		return nil, emptyAnswer(refused)
+	}
+
 	mappedFinish := "stop"
 	if len(toolCalls) > 0 {
 		mappedFinish = "tool_calls"
@@ -625,6 +629,16 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		NativeSearches: found.Searches,
 		Citations:      found.Citations(),
 	}, nil
+}
+
+// emptyAnswer is the error of an HTTP 200 with no text, tool call or search. A stream that
+// was simply empty is worth another try; one that says why is not.
+func emptyAnswer(refused bool) error {
+	err := errors.New("antigravity: model returned an empty response (this model might be invalid or restricted)")
+	if refused {
+		return err
+	}
+	return &FailoverError{Reason: FailoverOverloaded, Provider: "antigravity", Momentary: true, Wrapped: err}
 }
 
 func extractPartThoughtSignature(thoughtSignature string, thoughtSignatureSnake string) string {

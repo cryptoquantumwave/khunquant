@@ -25,7 +25,8 @@ type BinanceExchange struct {
 	publicSpot *ccxt.Binance      // credential-free instance for public endpoints
 	isTestnet  bool
 	hasAuth    bool
-	markets    exchanges.MarketsWatch
+	// one per client: each loads its markets, and fails, on its own
+	markets [4]exchanges.MarketsWatch
 }
 
 // NewBinanceExchange creates a new BinanceExchange using resolved credentials.
@@ -109,10 +110,10 @@ func NewBinanceExchange(creds config.ExchangeAccount, testnet bool) (*BinanceExc
 		isTestnet:  testnet,
 		hasAuth:    hasAuth,
 	}
-	spot.DerivedExchange = watchedSpot{spot, &b.markets}
-	publicSpot.DerivedExchange = watchedSpot{publicSpot, &b.markets}
-	usdm.DerivedExchange = watchedUSDM{usdm, &b.markets}
-	coinm.DerivedExchange = watchedCoinM{coinm, &b.markets}
+	spot.DerivedExchange = watchedSpot{spot, &b.markets[0]}
+	publicSpot.DerivedExchange = watchedSpot{publicSpot, &b.markets[1]}
+	usdm.DerivedExchange = watchedUSDM{usdm, &b.markets[2]}
+	coinm.DerivedExchange = watchedCoinM{coinm, &b.markets[3]}
 	return b, nil
 }
 

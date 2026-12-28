@@ -104,21 +104,61 @@ func TestReload_UnrelatedChangeKeepsClients(t *testing.T) {
 }
 
 func TestReload_ChangedExchangeIsRebuiltAlone(t *testing.T) {
-	f := retainFixture(t, retainAccounts("key-a"))
-	before := lookUp(t, f.initial)
+	binance := func(c *config.Config) *config.BinanceExchangeConfig { return &c.Exchanges.Binance }
+	for name, change := range map[string]func(*config.Config){
+		"api key": func(c *config.Config) { binance(c).Accounts[0].APIKey = *config.NewSecureString("key-b") },
+		"proxy":   func(c *config.Config) { binance(c).Accounts[0].Proxy = "http://127.0.0.1:2" },
+		"testnet": func(c *config.Config) { binance(c).Testnet = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := retainFixture(t, retainAccounts("key-a"))
+			before := lookUp(t, f.initial)
+			if err := f.reload(func(c *config.Config) {
+				retainAccounts("key-a")(c)
+				change(c)
+			}); err != nil {
+				t.Fatalf("reload: %v", err)
+			}
+			after := lookUp(t, f.al.GetConfig())
+			if after.binance == before.binance || after.binanceEx == before.binanceEx {
+				t.Error("binance kept a client built from the old settings")
+			}
+			if after.bitkub != before.bitkub || after.bitkubEx != before.bitkubEx {
+				t.Error("bitkub was rebuilt although nothing of it changed")
+			}
+		})
+	}
+}
 
-	if err := f.reload(func(c *config.Config) {
+// Webull builds its client from the workspace too: its session is stored there.
+func TestReload_ChangedWorkspaceRebuildsWebullAlone(t *testing.T) {
+	webull := func(c *config.Config) {
 		retainAccounts("key-a")(c)
-		c.Exchanges.Binance.Testnet = true
+		c.Exchanges.Webull.Accounts = []config.WebullExchangeAccount{{ExchangeAccount: c.Exchanges.Binance.Accounts[0]}}
+	}
+	f := retainFixture(t, webull)
+	get := func(cfg *config.Config) exchanges.Exchange {
+		t.Helper()
+		ex, err := exchanges.CreateExchangeForAccount("webull", "main", cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex
+	}
+	before, others := get(f.initial), lookUp(t, f.initial)
+
+	moved := t.TempDir()
+	if err := f.reload(func(c *config.Config) {
+		webull(c)
+		c.Agents.Defaults.Workspace = moved
 	}); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	after := lookUp(t, f.al.GetConfig())
-	if after.binance == before.binance || after.binanceEx == before.binanceEx {
-		t.Error("binance kept a client built before testnet was switched on")
+	if get(f.al.GetConfig()) == before {
+		t.Error("webull kept a client built for the old workspace")
 	}
-	if after.bitkub != before.bitkub || after.bitkubEx != before.bitkubEx {
-		t.Error("bitkub was rebuilt although nothing of it changed")
+	if lookUp(t, f.al.GetConfig()) != others {
+		t.Error("an exchange that does not use the workspace was rebuilt")
 	}
 }
 

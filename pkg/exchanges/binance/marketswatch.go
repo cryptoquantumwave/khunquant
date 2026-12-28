@@ -37,4 +37,11 @@ func (w watchedCoinM) FetchMarketsAsync(args ...any) <-chan ccxt.AsyncResult[[]c
 
 // MarketsLoadFailed reports that one of the clients could not load its markets and will
 // not try again.
-func (b *BinanceExchange) MarketsLoadFailed() bool { return b.markets.Failed() }
+func (b *BinanceExchange) MarketsLoadFailed() bool {
+	for i := range b.markets {
+		if b.markets[i].Failed() {
+			return true
+		}
+	}
+	return false
+}

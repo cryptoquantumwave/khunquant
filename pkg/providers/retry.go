@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
@@ -17,13 +19,38 @@ const (
 	// minCallTime is the time a try must have left before the context's deadline: with
 	// less, the turn is better ended while its caller can still do something else.
 	minCallTime = 10 * time.Second
+
+	// What a turn nobody is waiting on (WithPatience) sits out instead: more tries, a
+	// longer wait a provider asks for, and a limit on all its waits together.
+	patientRetries    = 4
+	patientRetryAfter = 2 * time.Minute
+	patientWaitBudget = 6 * time.Minute
 )
 
-// The waits before the first and the second new try, before jitter.
+// The waits before each new try, before jitter. Only a patient turn gets past the second.
 var (
-	momentaryWaits = [MaxRetries]time.Duration{2 * time.Second, 5 * time.Second}
-	timeoutWaits   = [MaxRetries]time.Duration{5 * time.Second, 10 * time.Second}
+	momentaryWaits = [patientRetries]time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
+	timeoutWaits   = [patientRetries]time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second}
 )
+
+type patienceKey struct{}
+
+// patience counts what a patient turn has waited so far, over all its model calls.
+type patience struct{ waited atomic.Int64 }
+
+// WithPatience marks ctx as that of a turn nobody is waiting on, such as a scheduled
+// job's: NextTry then waits longer for a busy model. Retry does not take it.
+func WithPatience(ctx context.Context) context.Context {
+	return context.WithValue(ctx, patienceKey{}, &patience{})
+}
+
+// Patient reports whether ctx was marked by WithPatience.
+func Patient(ctx context.Context) bool { return patienceOf(ctx) != nil }
+
+func patienceOf(ctx context.Context) *patience {
+	p, _ := ctx.Value(patienceKey{}).(*patience)
+	return p
+}
 
 // NextTry decides whether a model call that failed with err is made again under ctx, and
 // after what wait. retries is how many times it has been made again already. reason is why
@@ -33,8 +60,13 @@ var (
 // at least one of its candidates failed for a moment: the others are in cooldown by then,
 // and the chain skips them.
 func NextTry(ctx context.Context, err error, retries int) (wait time.Duration, reason FailoverReason, ok bool) {
-	reason, retryAfter, ok := worthAnother(err)
-	if !ok || ctx.Err() != nil || retries >= MaxRetries {
+	p := patienceOf(ctx)
+	tries, limit := MaxRetries, maxRetryAfter
+	if p != nil {
+		tries, limit = patientRetries, patientRetryAfter
+	}
+	reason, retryAfter, ok := worthAnother(err, limit)
+	if !ok || ctx.Err() != nil || retries >= tries {
 		return 0, reason, false
 	}
 	wait = momentaryWaits[retries]
@@ -43,6 +75,9 @@ func NextTry(ctx context.Context, err error, retries int) (wait time.Duration, r
 	}
 	wait = max(wait, retryAfter)
 	wait += rand.N(wait / 4) // never sooner than the provider asked
+	if p != nil && time.Duration(p.waited.Load())+wait > patientWaitBudget {
+		return 0, reason, false
+	}
 	if deadline, has := ctx.Deadline(); has && time.Until(deadline) < wait+minCallTime {
 		return 0, reason, false
 	}
@@ -68,12 +103,26 @@ func isAgentRun(err error) bool {
 	return errors.As(err, &run)
 }
 
-func worthAnother(err error) (reason FailoverReason, retryAfter time.Duration, ok bool) {
+// waitsOut reports whether fe is worth another try for a caller that sits out a wait of
+// up to limit: a momentary failure, or a busy model that asks for no longer than that. A
+// spent allowance never is.
+func waitsOut(fe *FailoverError, limit time.Duration) bool {
+	if fe.Momentary {
+		return true
+	}
+	busy := fe.Reason == FailoverOverloaded || fe.Reason == FailoverRateLimit
+	if !busy || fe.RetryAfter <= maxRetryAfter || fe.RetryAfter > limit || fe.Wrapped == nil {
+		return false
+	}
+	return !isAgentRun(fe.Wrapped) && !matchesAny(strings.ToLower(fe.Wrapped.Error()), spentPatterns)
+}
+
+func worthAnother(err error, limit time.Duration) (reason FailoverReason, retryAfter time.Duration, ok bool) {
 	var fx *FallbackExhaustedError
 	if errors.As(err, &fx) {
 		for _, a := range fx.Attempts {
 			var fe *FailoverError
-			if a.Skipped || !errors.As(a.Error, &fe) || !fe.Momentary {
+			if a.Skipped || !errors.As(a.Error, &fe) || !waitsOut(fe, limit) {
 				continue
 			}
 			if !ok || fe.RetryAfter < retryAfter {
@@ -91,8 +140,8 @@ func worthAnother(err error) (reason FailoverReason, retryAfter time.Duration, o
 			return "", 0, false
 		}
 	}
-	timedOut := fe.Reason == FailoverTimeout && fe.RetryAfter <= maxRetryAfter && !isAgentRun(err)
-	return fe.Reason, fe.RetryAfter, fe.Momentary || timedOut
+	timedOut := fe.Reason == FailoverTimeout && fe.RetryAfter <= limit && !isAgentRun(err)
+	return fe.Reason, fe.RetryAfter, waitsOut(fe, limit) || timedOut
 }
 
 // WaitToRetry waits for d, or until ctx is done, whose error it then returns.
@@ -103,6 +152,9 @@ func WaitToRetry(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
+		if p := patienceOf(ctx); p != nil {
+			p.waited.Add(int64(d))
+		}
 		return nil
 	}
 }
@@ -111,7 +163,10 @@ func WaitToRetry(ctx context.Context, d time.Duration) error {
 // after a timeout, which has cost the caller enough. It is for a caller other than the agent
 // loop, which has more to decide between two tries, and not for one that has tries of its own
 // (the summaries of pkg/seahorse). component names the caller in the log.
+//
+// It takes no patience from ctx: it is called from inside a turn, with what the turn holds.
 func Retry(ctx context.Context, component string, call func() (*LLMResponse, error)) (*LLMResponse, error) {
+	ctx = context.WithValue(ctx, patienceKey{}, (*patience)(nil))
 	for retries := 0; ; retries++ {
 		resp, err := call()
 		if err == nil {

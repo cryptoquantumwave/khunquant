@@ -189,7 +189,8 @@ func (fc *FallbackChain) Execute(
 		}
 
 		// Retriable error: mark failure and continue to next candidate.
-		if !failErr.Momentary {
+		// A patient caller waits this one out, and a cooldown would have it skip the candidate.
+		if !failErr.Momentary && !(Patient(ctx) && waitsOut(failErr, patientRetryAfter)) {
 			fc.cooldown.MarkFailure(candidate.Provider, failErr.Reason)
 		}
 		result.Attempts = append(result.Attempts, FallbackAttempt{

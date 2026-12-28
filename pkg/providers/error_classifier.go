@@ -71,6 +71,7 @@ var (
 	spentPatterns = []errorPattern{
 		rxp(`usage[_ ]limit`),
 		substr("insufficient_quota"),
+		substr("free-models-per-day"), // OpenRouter's free models, for the day
 	}
 
 	// The connection was cut before the answer was complete.

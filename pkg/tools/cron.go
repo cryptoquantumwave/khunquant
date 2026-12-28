@@ -537,6 +537,7 @@ func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) (string, e
 	// with the plan ID, and that tag is the one that survives.
 	ctx = WithAutomationScope(ctx, AutomationScope{JobName: job.Name})
 	ctx = WithTurnID(ctx, NewTurnID()) // PublishResponseIfNeeded below asks about this turn after it has returned
+	ctx = providers.WithPatience(ctx)  // nobody is waiting: a busy model is waited for
 
 	// At most one LLM-backed job at a time; wait for the slot honouring ctx so a
 	// job timeout or service stop is not stuck behind a long-running turn.

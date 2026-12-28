@@ -180,6 +180,9 @@ func TestEngine_TrustOnlyGoesDown(t *testing.T) {
 			in.Trust = c.trust
 			s.Emitter().Emit(in)
 			waitFor(t, "the decision", func() bool { return len(rec.dispatches()) == 1 })
+			if cd := rec.dispatches()[0][0].Candidate; cd.AgentWritten || cd.TitleRest != "" || cd.Prose != "" {
+				t.Fatalf("a source's candidate passes for the agent's: %+v", cd)
+			}
 			if got := rec.dispatches()[0][0].Candidate.Trust; got != c.want {
 				t.Fatalf("candidate trust = %s, want %s", got, c.want)
 			}
@@ -192,6 +195,7 @@ type trustEval struct{ trust proactive.Trust }
 func (e *trustEval) Evaluate(context.Context, View, Diff) ([]proactive.Candidate, error) {
 	c := candidate("trust")
 	c.Trust = e.trust
+	c.AgentWritten, c.TitleRest, c.Prose = true, "x", "x" // no source may say so
 	return []proactive.Candidate{c}, nil
 }
 

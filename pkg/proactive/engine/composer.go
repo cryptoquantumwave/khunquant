@@ -105,7 +105,7 @@ func forModel(items []attention.Item, explain bool) (cands []proactive.Candidate
 	cands = make([]proactive.Candidate, len(items))
 	for i, it := range items {
 		c := it.Candidate
-		c.Quote = ""
+		c.Quote, c.TitleRest, c.Prose = "", "", ""
 		if !explain && c.Trust == proactive.TrustUntrusted {
 			c.Subject, c.Facts, c.Title = "", "", withheldOutside
 			if it.AgentWritten {
@@ -268,7 +268,7 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 			if again := attention.BrokenRule(err); again != "" {
 				rule = again
 			}
-			c.logRefused(m, rule, "delivering the template message")
+			c.logRefused(m, rule, thenTemplate)
 			m.Why = wording.ReasonRefused
 			return m, nil
 		}
@@ -299,9 +299,14 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 
 // logRefused says which rule a text broke, and nothing of the text.
 func (c *Composer) logRefused(m attention.Message, rule attention.Rule, then string) {
-	logger.WarnCF("proactive", "model text refused; "+then,
-		map[string]any{"intervention_id": m.InterventionID, "rule": string(rule)})
+	fields := map[string]any{"intervention_id": m.InterventionID, "rule": string(rule)}
+	if then == thenTemplate { // the one line that says why the template goes out (wording.Reason)
+		fields["reason"] = string(wording.ReasonRefused)
+	}
+	logger.WarnCF("proactive", "model text refused; "+then, fields)
 }
+
+const thenTemplate = "delivering the template message"
 
 var errNothingToTell = errors.New("nothing the model may be told")
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"sync"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 )
 
 // Desk gives each message to the writer the owner chose for its kind, and keeps count. It is
@@ -57,6 +59,12 @@ func (d *Desk) Note(why Reason, kinds ...Kind) {
 
 // Sent counts a message of k that Write wrote and that has gone out.
 func (d *Desk) Sent(w Written, k Kind) {
+	// The log says why code wrote it, and none of the text. A writer that refused its own words
+	// has logged that.
+	if d != nil && w.Why != "" && w.Why != ReasonRefused {
+		logger.InfoCF("wording", "the agent did not write this message; the template was sent",
+			map[string]any{"kind": string(k), "reason": string(w.Why)})
+	}
 	if w.Words != "" || w.Why != "" {
 		d.Note(w.Why, k)
 	}

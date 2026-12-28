@@ -250,3 +250,10 @@ func TestSanitizeInline(t *testing.T) {
 		t.Errorf("truncation = %q", got)
 	}
 }
+
+func TestRenderCandidates_NoFurtherText(t *testing.T) {
+	block, _ := renderCandidates([]proactive.Candidate{{Title: "t", TitleRest: "Quietfalcon", Prose: "Quietfalcon"}}, "n")
+	if strings.Contains(block, "Quietfalcon") {
+		t.Errorf("block = %s", block)
+	}
+}

@@ -397,6 +397,14 @@ type Candidate struct {
 	// no model decision can set it, and the trigger registry clears it from any
 	// candidate whose spec is not one of those alerts (see triggers.OwnerAlertSpec).
 	OwnerRequested bool
+	// AgentWritten says that Title is the agent's own sentence and not code's (attention.Item,
+	// which sets it): a digest of such sentences alone is laid out as chat. It is not a mark of
+	// trust and changes nothing about what a model may be told.
+	AgentWritten bool `json:"AgentWritten,omitzero"`
+	// TitleRest and Prose are the rest of such a message (attention.Item), kept for that
+	// digest. Like Title they are the model's text: never given to a model.
+	TitleRest string `json:"TitleRest,omitzero"`
+	Prose     string `json:"Prose,omitzero"`
 	// AskedAt is when the owner set the alert, with OwnerRequested. A notice from before it
 	// is no answer to the alert, so attention does not take the firing for a repeat of one.
 	AskedAt time.Time `json:"AskedAt,omitzero"`

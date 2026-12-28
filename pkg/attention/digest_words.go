@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
@@ -24,6 +25,7 @@ type digestWords struct {
 	first, firstInSession string // the suggestions
 	facts                 string
 	items                 []Item // what the agent is told; none when code has to write the digest
+	own                   string // the digest of the agent's own sentences alone (digest_own.go)
 }
 
 // lead puts note before the facts in m, the digest as code wrote it. The session has its
@@ -63,7 +65,7 @@ func toldItems(lines []*digestLine) []Item {
 }
 
 // shortLines is the lines as they stand under the agent's words, one for each subject.
-func shortLines(lines []*digestLine, more int, thai bool) string {
+func shortLines(lines []*digestLine, more int, thai bool, now time.Time) string {
 	var out []string
 	for _, g := range byGroup(lines) {
 		if g[0].group == groupData {
@@ -72,11 +74,20 @@ func shortLines(lines []*digestLine, more int, thai bool) string {
 			}
 			continue
 		}
-		line := g[0].sentence(g[0].text[0])
-		for _, l := range g[1:] {
-			line += "; " + l.text[0]
+		line := ""
+		for _, l := range g {
+			switch {
+			case l.own != "": // the agent's sentence stands by itself
+				out = append(out, l.chatLine(now, thai))
+			case line == "":
+				line = l.sentence(l.text[0])
+			default:
+				line += "; " + l.text[0]
+			}
 		}
-		out = append(out, line)
+		if line != "" {
+			out = append(out, line)
+		}
 	}
 	if more > 0 {
 		out = append(out, digestMore(more, thai))
@@ -126,6 +137,7 @@ func tellOf(d Decision) Item {
 		// A plan's run was due. What it did is told by its receipt and not here.
 		it.Candidate.Evidence[proactive.EvidenceOutcome] = proactive.OutcomeOpen
 	}
+	it.AgentWritten = ownWords(c) // so that the agent is not told its own note came from outside
 	subject := oneLine(c.Subject, maxDigestSubject)
 	base, _, _ := strings.Cut(subject, "/")
 	switch {

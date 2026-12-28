@@ -463,7 +463,10 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 	if len(others) > 0 {
 		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
 		body = bulletLines(lines, more, thai)
-		w.facts, w.items = shortLines(lines, more, thai), toldItems(lines)
+		w.facts, w.items = shortLines(lines, more, thai, dg.Now), toldItems(lines)
+		if inOwnWords(others) {
+			w.own = ownDigest(lines, more, thai, dg.Now)
+		}
 	}
 	if len(memory)+len(reflect) > 0 {
 		// First, so that a body cut to the channel's length loses the end of the ordinary

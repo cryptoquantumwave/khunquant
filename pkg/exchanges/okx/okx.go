@@ -25,6 +25,18 @@ type OKXExchange struct {
 	hasAuth      bool
 }
 
+// marketsFailed reports whether the client's last market load failed.
+func marketsFailed(client *ccxt.Okx) bool {
+	fix, ok := client.DerivedExchange.(signFix)
+	return ok && fix.markets.Failed()
+}
+
+// MarketsLoadFailed reports that one of the clients could not load its markets and will
+// not try again.
+func (o *OKXExchange) MarketsLoadFailed() bool {
+	return marketsFailed(o.client) || marketsFailed(o.publicClient)
+}
+
 // A ccxt client is never garbage collected: its own goroutines hold it. So the clients
 // of a build whose markets did not load are kept here and tried again, instead of
 // stranding another pair on every retry of an outage.

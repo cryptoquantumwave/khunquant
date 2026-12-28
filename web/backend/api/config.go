@@ -13,6 +13,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/exchanges"
 	"github.com/cryptoquantumwave/khunquant/pkg/exchanges/webull"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/broker"
+	"github.com/cryptoquantumwave/khunquant/pkg/sandbox"
 )
 
 // registerConfigRoutes binds configuration management endpoints to the ServeMux.
@@ -160,19 +161,27 @@ func (h *Handler) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Failed to save config: %v", err), http.StatusInternalServerError)
 		return
 	}
-	invalidateExchangeInstances()
+	h.invalidateExchangeInstances()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
-// invalidateExchangeInstances drops cached exchange/provider instances after
-// a config save so edited credentials, regions, and proxies take effect in
-// this process immediately instead of after a restart. (The gateway is a
-// separate process and follows the existing restart-required model.)
-func invalidateExchangeInstances() {
-	exchanges.ResetInstanceCache()
-	broker.ResetInstanceCache()
+// invalidateExchangeInstances drops, after a config save, the cached exchange and
+// provider instances that the saved config would build differently, so edited
+// credentials, regions, and proxies take effect in this process immediately instead of
+// after a restart. The others are kept: a ccxt client is never garbage collected.
+// (The gateway is a separate process and follows the existing restart-required model.)
+func (h *Handler) invalidateExchangeInstances() {
+	// Read back from disk, so that secrets are resolved as the factories will see them.
+	cfg, err := config.LoadConfig(h.configPath)
+	if on, _ := sandbox.GlobalState(); on || err != nil || cfg.Debug.Sandbox.Enabled {
+		exchanges.ResetInstanceCache()
+		broker.ResetInstanceCache()
+		return
+	}
+	exchanges.RetainUnchanged(cfg)
+	broker.RetainUnchanged(cfg)
 }
 
 func execAllowRemoteOmitted(body []byte) bool {
@@ -289,7 +298,7 @@ func (h *Handler) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Failed to save config: %v", err), http.StatusInternalServerError)
 		return
 	}
-	invalidateExchangeInstances()
+	h.invalidateExchangeInstances()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})

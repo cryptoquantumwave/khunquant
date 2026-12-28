@@ -422,6 +422,11 @@ func handleConfigReload(
 		}
 	}
 
+	// Read now: the steps below stop, start and disarm the sandbox.
+	sandboxOn, _ := sandbox.GlobalState()
+	sandboxed := locked || sandboxOn || services.SandboxServer != nil ||
+		al.GetConfig().Debug.Sandbox.Enabled || newCfg.Debug.Sandbox.Enabled
+
 	newModel := newCfg.Agents.Defaults.ModelName
 	if newModel == "" {
 		newModel = newCfg.Agents.Defaults.Model
@@ -443,7 +448,7 @@ func handleConfigReload(
 		// Try to restart services with old configuration
 		restartErr := reloadServices(al, services, shared, msgBus)
 		// The rebuild may have started the sandbox on another port.
-		resetExchangeClients()
+		reloadExchangeClients(al.GetConfig(), sandboxed)
 		if restartErr != nil {
 			logger.Errorf("  ⚠ Failed to restart services: %v", restartErr)
 		}
@@ -469,7 +474,7 @@ func handleConfigReload(
 		logger.Warn("  Attempting to restart services with old provider and config...")
 		restartErr := reloadServices(al, services, shared, msgBus)
 		// The rebuild may have started the sandbox on another port.
-		resetExchangeClients()
+		reloadExchangeClients(al.GetConfig(), sandboxed)
 		if restartErr != nil {
 			logger.Errorf("  ⚠ Failed to restart services: %v", restartErr)
 		}
@@ -483,15 +488,16 @@ func handleConfigReload(
 	// process-lifetime: it is never stopped, disabled or rebuilt here.
 	syncSandboxForReload(services, newCfg.Debug.Sandbox.Enabled, locked)
 
-	// Drop cached exchange clients so edited credentials, regions and proxies, and a
-	// sandbox that restarts on another port, take effect with the reload instead of
-	// only after a restart. It goes after the sandbox has been stopped or disarmed:
-	// from here until the next server starts, a client build fails closed (armed, no
-	// URL), so nothing built from the previous endpoint can enter the caches again.
-	// Both caches go: the broker's (market, order and futures tools, perception) and
+	// Drop the cached exchange clients that the new config would build differently, so
+	// edited credentials, regions and proxies take effect with the reload instead of
+	// only after a restart; with the sandbox involved drop them all, as it restarts on
+	// another port. It goes after the sandbox has been stopped or disarmed: from here
+	// until the next server starts, a client build fails closed (armed, no URL), so
+	// nothing built from the previous endpoint can enter the caches again. Both caches
+	// are covered: the broker's (market, order and futures tools, perception) and
 	// exchanges' (snapshots, balances). A caller that already holds a client keeps
-	// using it to the end of its call; only the next lookup builds a fresh one.
-	resetExchangeClients()
+	// using it to the end of its call.
+	reloadExchangeClients(newCfg, sandboxed)
 
 	// Restart all services with new config
 	logger.Info("  Restarting all services with new configuration...")

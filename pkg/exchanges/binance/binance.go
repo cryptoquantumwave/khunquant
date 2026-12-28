@@ -25,6 +25,7 @@ type BinanceExchange struct {
 	publicSpot *ccxt.Binance      // credential-free instance for public endpoints
 	isTestnet  bool
 	hasAuth    bool
+	markets    exchanges.MarketsWatch
 }
 
 // NewBinanceExchange creates a new BinanceExchange using resolved credentials.
@@ -100,14 +101,19 @@ func NewBinanceExchange(creds config.ExchangeAccount, testnet bool) (*BinanceExc
 		}
 	}
 
-	return &BinanceExchange{
+	b := &BinanceExchange{
 		spot:       spot,
 		usdm:       usdm,
 		coinm:      coinm,
 		publicSpot: publicSpot,
 		isTestnet:  testnet,
 		hasAuth:    hasAuth,
-	}, nil
+	}
+	spot.DerivedExchange = watchedSpot{spot, &b.markets}
+	publicSpot.DerivedExchange = watchedSpot{publicSpot, &b.markets}
+	usdm.DerivedExchange = watchedUSDM{usdm, &b.markets}
+	coinm.DerivedExchange = watchedCoinM{coinm, &b.markets}
+	return b, nil
 }
 
 func (b *BinanceExchange) requireAuth() error {

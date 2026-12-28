@@ -576,3 +576,15 @@ func resetExchangeClients() {
 	exchanges.ResetInstanceCache()
 	broker.ResetInstanceCache()
 }
+
+// reloadExchangeClients is what a settings reload does to the caches. A client is never
+// collected (ccxt keeps goroutines that hold it), so one that cfg would build the same
+// way is kept. With the sandbox involved every client goes: its server changes port.
+func reloadExchangeClients(cfg *config.Config, sandboxed bool) {
+	if sandboxed {
+		resetExchangeClients()
+		return
+	}
+	exchanges.RetainUnchanged(cfg)
+	broker.RetainUnchanged(cfg)
+}

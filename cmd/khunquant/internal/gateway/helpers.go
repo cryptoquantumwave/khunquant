@@ -167,18 +167,13 @@ func gatewayCmd(debug, locked bool) error {
 		logger.Debugf("sandbox: state armed (enabled, baseURL empty)")
 	}
 
-	provider, modelID, err := providers.CreateProvider(cfg)
+	provider, _, err := providers.CreateProvider(cfg)
 	if err != nil {
 		err = fmt.Errorf("error creating provider: %w", err)
 		if isLocked {
 			return lockFatal(err)
 		}
 		return err
-	}
-
-	// Use the resolved model ID from provider creation
-	if modelID != "" {
-		cfg.Agents.Defaults.ModelName = modelID
 	}
 
 	msgBus := bus.NewMessageBus()
@@ -436,7 +431,7 @@ func handleConfigReload(
 
 	// Create new provider from updated config first to ensure validity
 	// This will use the correct API key and settings from newCfg.ModelList
-	newProvider, newModelID, err := createProvider(newCfg)
+	newProvider, _, err := createProvider(newCfg)
 	if err != nil {
 		logger.Errorf("  ⚠ Error creating new provider: %v", err)
 		logger.Warn("  Attempting to restart services with old provider and config...")
@@ -448,10 +443,6 @@ func handleConfigReload(
 			logger.Errorf("  ⚠ Failed to restart services: %v", restartErr)
 		}
 		return fmt.Errorf("error creating new provider: %w", err)
-	}
-
-	if newModelID != "" {
-		newCfg.Agents.Defaults.ModelName = newModelID
 	}
 
 	// Use the atomic reload method on AgentLoop to safely swap provider and config.

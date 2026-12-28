@@ -1322,7 +1322,7 @@ func TestProcessMessage_SwitchModelRoutesSubsequentRequestsToSelectedProvider(t 
 			ID:   "user1",
 		},
 	})
-	if !strings.Contains(switchResp, "Switched model from local to deepseek") {
+	if !strings.Contains(switchResp, "Switched model from Qwen3.5-35B-A3B to deepseek") {
 		t.Fatalf("unexpected /switch reply: %q", switchResp)
 	}
 

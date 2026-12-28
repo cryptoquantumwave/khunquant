@@ -576,6 +576,21 @@ type AgentDefaults struct {
 	// emit it, but a message that happens to contain the literal string would
 	// otherwise be split unexpectedly.
 	SplitOnMarker bool `json:"split_on_marker" env:"KHUNQUANT_AGENTS_DEFAULTS_SPLIT_ON_MARKER"`
+
+	// Resolved is the entry the running provider was made from, set by
+	// providers.CreateProvider. It is never saved: ModelName stays the owner's.
+	Resolved *ResolvedModel `json:"-" yaml:"-"`
+}
+
+// ResolvedModel is the model_list entry in use and the model ID it sends. It holds
+// no credentials.
+type ResolvedModel struct {
+	Name          string // model_name it was looked up by
+	Model         string // the entry's model, with its protocol
+	ID            string // sent to the provider
+	MaxTokens     int
+	ContextWindow int
+	ThinkingLevel string
 }
 
 const DefaultMaxMediaSize = 20 * 1024 * 1024 // 20 MB

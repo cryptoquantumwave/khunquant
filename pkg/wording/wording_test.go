@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
@@ -133,5 +137,26 @@ func TestDesk_Write(t *testing.T) {
 	var none *Desk
 	if w, err := none.Write(context.Background(), Message{Kind: Alerts, Text: mine}); err != nil || w.Text != mine || w.Why != "" {
 		t.Errorf("no desk: %+v, %v", w, err)
+	}
+}
+
+// A producer's message that goes out from the template says why in the log, and none of its text.
+func TestDesk_SentLogsWhy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	if err := logger.EnableFileLogging(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(logger.DisableFileLogging)
+	d := &Desk{}
+	d.Sent(Written{Text: "Quietfalcon", Why: ReasonBusy}, DCA)
+	d.Sent(Written{Text: "Quietfalcon", Why: ReasonRefused}, DCA) // its writer has said so
+	d.Sent(Written{Text: "Quietfalcon", Words: "Quietfalcon"}, DCA)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"reason":"busy"`) ||
+		strings.Contains(got, "Quietfalcon") {
+		t.Errorf("log = %s", got)
 	}
 }

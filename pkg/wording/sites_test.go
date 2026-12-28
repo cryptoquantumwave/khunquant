@@ -63,6 +63,9 @@ var senders = map[string]sender{
 	// Written by the agent whatever the setting.
 	"pkg/agent/loop.go:registerSharedTools":                 {1, Conversation, ""}, // the message tool
 	"pkg/agent/loop.go:AgentLoop.handleInbound":             {1, Conversation, ""},
+	// The turn's finished answer, or the notice that a settings reload stopped it: code writes
+	// that one, as no model call can be made for a turn that is being cut.
+	"pkg/agent/reload_notice.go:AgentLoop.publishAfterReload": {1, "", door + " (handleInbound, after a settings reload)"},
 	"pkg/agent/loop.go:AgentLoop.PublishResponseIfNeeded":   {1, Conversation, ""},
 	"pkg/agent/loop.go:AgentLoop.deliverAsyncToolResult":    {1, Conversation, ""},
 	"pkg/agent/loop.go:AgentLoop.runAgentLoop":              {1, Conversation, ""},

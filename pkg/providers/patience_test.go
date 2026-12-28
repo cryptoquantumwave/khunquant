@@ -126,3 +126,51 @@ func TestFallbackChain_APatientTurnFindsTheCandidateAgain(t *testing.T) {
 		}
 	}
 }
+
+// The tracker is shared: another turn's failure cools the candidate a patient turn is after.
+func TestFallbackChain_APatientTurnWaitsForAnotherTurnsCooldown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cooledBy error
+		patient  bool
+		again    bool
+	}{
+		"busy, patient":      {errBusyForAMinute, true, true},
+		"busy, plain":        {errBusyForAMinute, false, false},
+		"day spent, patient": {errors.New("Status: 429 (retry after 60s)\n  Body: " + spentDayBody), true, false},
+		"auth, patient":      {errors.New("authentication failed (401)"), true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			tracker := NewCooldownTracker()
+			tracker.nowFunc = func() time.Time { return now }
+			chain := NewFallbackChain(tracker)
+			candidates := []FallbackCandidate{{Provider: "a", Model: "m"}}
+			fail := tc.cooledBy
+			run := func(context.Context, string, string) (*LLMResponse, error) {
+				if fail != nil {
+					return nil, fail
+				}
+				return &LLMResponse{Content: "ok"}, nil
+			}
+			_, _ = chain.Execute(context.Background(), candidates, run) // the owner's turn
+			fail = nil
+
+			ctx := context.Background()
+			if tc.patient {
+				ctx = WithPatience(ctx)
+			}
+			_, err := chain.Execute(ctx, candidates, run)
+			wait, _, again := NextTry(ctx, err, 0)
+			if again != tc.again {
+				t.Fatalf("again = %v, want %v (%v)", again, tc.again, err)
+			}
+			if !again {
+				return
+			}
+			now = now.Add(wait)
+			if _, err := chain.Execute(ctx, candidates, run); err != nil {
+				t.Errorf("after %s: %v", wait, err)
+			}
+		})
+	}
+}

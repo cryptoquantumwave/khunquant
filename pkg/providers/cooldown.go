@@ -26,6 +26,7 @@ type cooldownEntry struct {
 	DisabledUntil  time.Time      // billing-specific disable expiry
 	DisabledReason FailoverReason // reason for disable (billing)
 	LastFailure    time.Time
+	WaitOut        bool // a patient caller would sit out the failure that caused the cooldown
 }
 
 // NewCooldownTracker creates a tracker with default 24h failure window.
@@ -63,6 +64,25 @@ func (ct *CooldownTracker) MarkFailure(provider string, reason FailoverReason) {
 	} else {
 		entry.CooldownEnd = now.Add(calculateStandardCooldown(entry.ErrorCount))
 	}
+}
+
+// setWaitOut says of the latest failure whether a patient caller sits it out.
+func (ct *CooldownTracker) setWaitOut(provider string, waitOut bool) {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	ct.getOrCreate(provider).WaitOut = waitOut
+}
+
+// waitable is the remaining cooldown of a provider that a patient caller may wait for,
+// and 0 when waiting would not help.
+func (ct *CooldownTracker) waitable(provider string) time.Duration {
+	remaining := ct.CooldownRemaining(provider)
+	ct.mu.RLock()
+	defer ct.mu.RUnlock()
+	if entry := ct.entries[provider]; entry == nil || !entry.WaitOut {
+		return 0
+	}
+	return remaining
 }
 
 // MarkSuccess resets all counters and cooldowns for a provider.

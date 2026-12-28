@@ -121,12 +121,21 @@ func worthAnother(err error, limit time.Duration) (reason FailoverReason, retryA
 	var fx *FallbackExhaustedError
 	if errors.As(err, &fx) {
 		for _, a := range fx.Attempts {
-			var fe *FailoverError
-			if a.Skipped || !errors.As(a.Error, &fe) || !waitsOut(fe, limit) {
-				continue
+			after, why := a.Cooldown, a.Reason
+			if a.Skipped {
+				// Only a patient caller waits for a cooldown, its own or another turn's.
+				if limit <= maxRetryAfter || after <= 0 || after > limit {
+					continue
+				}
+			} else {
+				var fe *FailoverError
+				if !errors.As(a.Error, &fe) || !waitsOut(fe, limit) {
+					continue
+				}
+				after, why = fe.RetryAfter, fe.Reason
 			}
-			if !ok || fe.RetryAfter < retryAfter {
-				reason, retryAfter, ok = fe.Reason, fe.RetryAfter, true
+			if !ok || after < retryAfter {
+				reason, retryAfter, ok = why, after, true
 			}
 		}
 		if !ok {

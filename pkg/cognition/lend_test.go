@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
@@ -27,6 +28,7 @@ func TestScheduler_LendRunsTheQueueWhileAJobWaits(t *testing.T) {
 	user := submit(t, s, g.job(&ev, "user", PriUser, "chat"))
 	recv(t, g.started, "the queued job to start")
 	close(userDone) // the wait ends while the borrowed worker is still busy
+	time.Sleep(100 * time.Millisecond) // time enough to go on wrongly
 	select {
 	case <-lender:
 		endedFirst = true

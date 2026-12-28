@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/cron"
@@ -112,15 +111,7 @@ func (t *SetIndicatorAlertTool) createAlert(ctx context.Context, args map[string
 		timeframe = "1h"
 	}
 
-	// Normalize indicator: uppercase and strip any trailing digits
-	// so the LLM can pass "SMA20", "EMA9", "SMA200", etc. and they map correctly.
-	ind := strings.ToUpper(strings.TrimRightFunc(indicator, unicode.IsDigit))
-
-	if !ValidAlertIndicatorFamily(ind) {
-		return ErrorResult(fmt.Sprintf("unknown indicator %q; allowed values: RSI, MACD, SMA, EMA", indicator))
-	}
-
-	// Extract period from arg first; fall back to the digits stripped from indicator string.
+	// An explicit period wins over digits in the name ("SMA200").
 	period := 0
 	if v, ok := args["period"]; ok {
 		switch n := v.(type) {
@@ -130,21 +121,10 @@ func (t *SetIndicatorAlertTool) createAlert(ctx context.Context, args map[string
 			period = n
 		}
 	}
-	if period <= 0 {
-		// Try to read digits from the raw indicator string (e.g. "SMA200" → 200).
-		digits := strings.TrimLeftFunc(strings.ToUpper(indicator), func(r rune) bool { return !unicode.IsDigit(r) })
-		if digits != "" {
-			fmt.Sscanf(digits, "%d", &period)
-		}
-	}
-	// Apply defaults by family.
-	if period <= 0 {
-		switch ind {
-		case "RSI":
-			period = 14
-		case "SMA", "EMA":
-			period = 20
-		}
+	ind, period := alertIndicator(indicator, period)
+
+	if !ValidAlertIndicatorFamily(ind) {
+		return ErrorResult(fmt.Sprintf("unknown indicator %q; allowed values: RSI, MACD, SMA, EMA", indicator))
 	}
 
 	// Validate period for indicators that require it.
@@ -206,6 +186,14 @@ func (t *SetIndicatorAlertTool) createAlert(ctx context.Context, args map[string
 		return ErrorResult("chat_id is required when targeting a channel other than the current session")
 	}
 
+	what := indicatorAlertLine(symbol, ind, period, timeframe, condition, threshold, recurring)
+	want := cronIndicatorTerms(t.cfg, payload)
+	cronAlertMu.Lock()
+	defer cronAlertMu.Unlock()
+	if id, have, ok := findCronAlert(t.cfg, t.cronService, want, channel, chatID); ok {
+		return UserResult(alreadyActive("Indicator alert", id, what, have, want))
+	}
+
 	job, err := t.cronService.AddJob(name, schedule, string(payloadJSON), false, channel, chatID)
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
@@ -213,12 +201,18 @@ func (t *SetIndicatorAlertTool) createAlert(ctx context.Context, args map[string
 	job.Payload.NoHistory = true
 	t.cronService.UpdateJob(job)
 
+	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s", job.ID, what))
+}
+
+func indicatorAlertLine(symbol, ind string, period int, timeframe, condition string, threshold float64,
+	recurring bool,
+) string {
 	label := ind
 	if period > 0 && ind != "MACD" {
 		label = fmt.Sprintf("%s(%d)", ind, period)
 	}
-	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s %s(%s) %s %.4g\n  Timeframe: %s  Recurring: %v",
-		job.ID, symbol, label, timeframe, condition, threshold, timeframe, recurring))
+	return fmt.Sprintf("%s %s(%s) %s %.4g\n  Timeframe: %s  Recurring: %v",
+		symbol, label, timeframe, condition, threshold, timeframe, recurring)
 }
 
 // createTriggerAlert writes the alert to the live trigger registry instead of a cron
@@ -239,18 +233,22 @@ func (t *SetIndicatorAlertTool) createTriggerAlert(ctx context.Context, at Alert
 	if err := p.Validate(); err != nil {
 		return ErrorResult(fmt.Sprintf("invalid indicator alert: %v", err))
 	}
-	spec, err := at.Add(ctx, triggers.Spec{
+	want := indicatorTerms(t.cfg, p.Provider, p.Account, p.Symbol, p.Timeframe, p.Indicator, p.Period,
+		p.Direction, p.Threshold, p.Recurring, p.Message, p.CooldownMin)
+	spec, added, err := at.AddUnless(ctx, triggers.Spec{
 		Kind: triggers.KindIndicatorCross, Params: p.JSON(), Mode: triggers.ModeLive,
 		Origin: triggers.OriginSetIndicatorAlert,
-	})
+	}, sameSpec(t.cfg, want))
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
 	}
-	label := ind
-	if period > 0 && ind != "MACD" {
-		label = fmt.Sprintf("%s(%d)", ind, period)
+	what := indicatorAlertLine(symbol, ind, period, timeframe, condition, threshold, recurring)
+	if !added {
+		have, _ := specTerms(t.cfg, spec)
+		return UserResult(alreadyActive("Indicator alert", spec.ID, what, have, want) +
+			notWatchedNote(marketWatchProblem(t.cfg, p.Provider, p.Account)))
 	}
-	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s %s(%s) %s %.4g\n  Timeframe: %s  Recurring: %v\n  Judged on closed candles only.\n%s%s",
-		spec.ID, symbol, label, timeframe, condition, threshold, timeframe, recurring, liveDeliveryNote,
+	return UserResult(fmt.Sprintf("Indicator alert created (ID: %s)\n  %s\n  Judged on closed candles only.\n%s%s",
+		spec.ID, what, liveDeliveryNote,
 		notWatchedNote(marketWatchProblem(t.cfg, p.Provider, p.Account))))
 }

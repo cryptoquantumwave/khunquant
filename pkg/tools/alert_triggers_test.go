@@ -23,15 +23,21 @@ type fakeAlertTriggers struct {
 
 func (f *fakeAlertTriggers) Live() bool { return f.live }
 
-func (f *fakeAlertTriggers) Add(_ context.Context, s triggers.Spec) (triggers.Spec, error) {
+func (f *fakeAlertTriggers) AddUnless(_ context.Context, s triggers.Spec, same func(triggers.Spec) bool,
+) (triggers.Spec, bool, error) {
 	if f.addErr != nil {
-		return triggers.Spec{}, f.addErr
+		return triggers.Spec{}, false, f.addErr
+	}
+	for _, have := range f.specs {
+		if same(have) {
+			return have, false, nil
+		}
 	}
 	f.n++
 	s.ID = fmt.Sprintf("spec-%d", f.n)
 	s.CreatedAt = time.Unix(int64(1000+f.n), 0)
 	f.specs = append(f.specs, s)
-	return s, nil
+	return s, true, nil
 }
 
 func (f *fakeAlertTriggers) List(_ context.Context, flt triggers.ListFilter) ([]triggers.Spec, error) {

@@ -433,7 +433,7 @@ func TestAlertBackend_ListsStoredSpecsWithoutARegistry(t *testing.T) {
 	if err := b.Remove(context.Background(), specs[0].ID); err == nil {
 		t.Fatal("removed a spec without a registry")
 	}
-	if _, err := b.Add(context.Background(), triggers.Spec{}); err == nil {
+	if _, _, err := b.AddUnless(context.Background(), triggers.Spec{}, nil); err == nil {
 		t.Fatal("added a spec without a registry")
 	}
 }

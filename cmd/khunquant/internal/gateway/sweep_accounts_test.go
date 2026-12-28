@@ -37,6 +37,7 @@ func newAccountsSweep(t *testing.T, triggersMode string) *accountsSweep {
 		c.Proactive.Triggers.Mode = triggersMode
 		c.Exchanges.OKX = config.OKXExchangeConfig{Enabled: true, Accounts: []config.OKXExchangeAccount{{ExchangeAccount: config.ExchangeAccount{Name: "OKX Main"}}}}
 	}))
+	waitUntil(t, "the engine", func() bool { return f.services.Perception.engine.Settle(context.Background()) == nil })
 	a := &accountsSweep{t: t, f: f, at: time.Now().Add(-time.Hour), run: &fakeRunner{res: agent.ProactiveTurnResult{
 		Decisions: []proactive.Decision{{Kind: proactive.DecideSilent}},
 	}}}

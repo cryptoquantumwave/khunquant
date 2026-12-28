@@ -22,8 +22,9 @@ type AlertTriggers interface {
 	// effectively live (which needs the owner) and the registry was built. It is
 	// asked on every call; the tools never remember the answer.
 	Live() bool
-	// Add stores a new spec.
-	Add(ctx context.Context, s triggers.Spec) (triggers.Spec, error)
+	// AddUnless stores a new spec, or returns the stored one that same accepts with
+	// added false, as one step.
+	AddUnless(ctx context.Context, s triggers.Spec, same func(triggers.Spec) bool) (triggers.Spec, bool, error)
 	// List returns the stored specs that match f, in any mode.
 	List(ctx context.Context, f triggers.ListFilter) ([]triggers.Spec, error)
 	// Remove deletes a spec.

@@ -187,7 +187,7 @@ func TestScheduledJobFailure_ToldOncePerStreak(t *testing.T) {
 	}
 	next := time.UnixMilli(*g.job(ids[0]).State.NextRunAtMS)
 	t.Logf("notice:\n%s", again[0])
-	for _, want := range []string{"สรุปพอร์ตทุก 4 ชั่วโมง", "โควตา", "รอบถัดไป", "พิมพ์บอกผม", next.In(mustZone(t, "Asia/Bangkok")).Format("15:04")} {
+	for _, want := range []string{"สรุปพอร์ตทุก 4 ชั่วโมง", "โควตา", "รอบถัดไป", "เปลี่ยนโมเดล", next.In(mustZone(t, "Asia/Bangkok")).Format("15:04")} {
 		if !strings.Contains(again[0], want) {
 			t.Errorf("the notice lacks %q: %s", want, again[0])
 		}
@@ -268,33 +268,53 @@ func TestJobFailed_WhoIsToldAndWhat(t *testing.T) {
 		Enabled: true, Schedule: cron.CronSchedule{Kind: "cron", TZ: "Asia/Bangkok"},
 		Payload: cron.CronPayload{Channel: "telegram", To: "chat-1"},
 	}
-	for name, err := range map[string]error{
-		"busy":    errors.New("antigravity API error (UNAVAILABLE): No capacity available for model x"),
-		"timeout": context.DeadlineExceeded,
-		"spent":   errDayQuota,
-		"all in cooldown": &providers.FallbackExhaustedError{
-			Attempts: []providers.FallbackAttempt{{Provider: "a", Skipped: true}},
+	const ask = "ถ้าอยากได้ตอนนี้เลย พิมพ์บอกผมได้ครับ"
+	const askEn = "If you want it now, just ask me."
+	const picks = " ถ้ารีบใช้ เปลี่ยนโมเดลในหน้าตั้งค่าได้ครับ"
+	const picksEn = " If you need it sooner, you can pick another model in the settings."
+	for name, tc := range map[string]struct {
+		err    error
+		th, en [2]string // the reason and the last sentence
+	}{
+		"busy": {
+			errors.New("antigravity API error (UNAVAILABLE): No capacity available for model x"),
+			[2]string{"เยอะ", ask}, [2]string{"too busy", askEn},
 		},
-		"other": errors.New("secret-token-123 broke"),
+		"timeout": {context.DeadlineExceeded, [2]string{"นานเกินไป", ask}, [2]string{"too long", askEn}},
+		"other":   {errors.New("secret-token-123 broke"), [2]string{"ข้อผิดพลาด", ask}, [2]string{"went wrong", askEn}},
+		"spent": {
+			errDayQuota,
+			[2]string{"โควตา", "ระหว่างนี้ผมจะยังตอบอะไรไม่ได้จนกว่าโควตาจะรีเซ็ต" + picks},
+			[2]string{"quota", "Until the quota resets I cannot answer." + picksEn},
+		},
+		"sign-in": {
+			errors.New("authentication failed (401): check your API key"),
+			[2]string{"เข้าสู่ระบบ", "ระหว่างนี้ผมจะยังตอบอะไรไม่ได้จนกว่าจะล็อกอินใหม่" + picks},
+			[2]string{"sign-in", "Until it is signed in again I cannot answer." + picksEn},
+		},
+		"billing": {
+			errors.New("Status: 402 insufficient credits"),
+			[2]string{"เครดิต", "ระหว่างนี้ผมจะยังตอบอะไรไม่ได้จนกว่าจะแก้เรื่องเครดิตหรือการชำระเงิน" + picks},
+			[2]string{"credit", "Until the credit or payment is sorted out I cannot answer." + picksEn},
+		},
+		"too long": {
+			errors.New("context_length_exceeded"),
+			[2]string{"ยาวเกิน", "ถ้าสั่งตอนนี้ก็จะไม่ผ่านเหมือนกัน ลองแบ่งงานนี้เป็นงานย่อย ๆ ได้ครับ"},
+			[2]string{"more to read", "Asking now would fail the same way; try splitting the task into smaller ones."},
+		},
 	} {
 		for _, thai := range []bool{true, false} {
-			text := jobFailedText(thai, job, err, next, now)
+			text := jobFailedText(thai, job, tc.err, next, now)
 			t.Logf("%s:\n%s", name, text)
-			want := map[string][2]string{
-				"busy":            {"เยอะ", "too busy"},
-				"timeout":         {"นานเกินไป", "too long"},
-				"spent":           {"โควตา", "quota"},
-				"all in cooldown": {"เยอะ", "too busy"},
-				"other":           {"ข้อผิดพลาด", "went wrong"},
-			}[name]
-			i := 1
+			want := tc.en
 			if thai {
-				i = 0
+				want = tc.th
 			}
-			if !strings.Contains(text, want[i]) || !strings.Contains(text, "20:00") || !strings.Contains(text, "...'") {
+			if !strings.Contains(text, want[0]) || !strings.HasSuffix(text, want[1]) ||
+				!strings.Contains(text, "20:00") || !strings.Contains(text, "...'") {
 				t.Errorf("%s, thai %v: %s", name, thai, text)
 			}
-			for _, bad := range []string{"secret", "429", "API", "advise", "⚠"} {
+			for _, bad := range []string{"secret", "429", "401", "API", "advise", "⚠"} {
 				if strings.Contains(text, bad) {
 					t.Errorf("%s shows %q: %s", name, bad, text)
 				}
@@ -302,7 +322,6 @@ func TestJobFailed_WhoIsToldAndWhat(t *testing.T) {
 		}
 	}
 	once := jobFailedText(true, job, errDayQuota, time.Time{}, now)
-	t.Logf("no next run:\n%s", once)
 	if strings.Contains(once, "รอบถัดไป") {
 		t.Errorf("no further run, yet: %s", once)
 	}
@@ -346,3 +365,25 @@ type noticeStore struct{ marked int }
 func (s *noticeStore) ListJobs(bool) []cron.CronJob { return nil }
 func (s *noticeStore) MarkFailureTold(string) error  { s.marked++; return nil }
 func (s *noticeStore) Stopping() bool               { return false }
+
+func TestNextRunText_AsAPersonSaysIt(t *testing.T) {
+	bangkok, tokyo := mustZone(t, "Asia/Bangkok"), mustZone(t, "Asia/Tokyo")
+	now := time.Date(2026, 3, 5, 16, 0, 0, 0, bangkok)
+	for _, tc := range []struct {
+		next    time.Time
+		machine *time.Location
+		th, en  string
+	}{
+		{time.Date(2026, 3, 5, 20, 0, 0, 0, bangkok), bangkok, "20:00 น.", "at 20:00"},
+		{time.Date(2026, 3, 6, 0, 0, 0, 0, bangkok), bangkok, "พรุ่งนี้ 00:00 น.", "tomorrow at 00:00"},
+		{time.Date(2026, 3, 9, 20, 0, 0, 0, bangkok), bangkok, "9 มี.ค. 20:00 น.", "on 9 Mar at 20:00"},
+		{time.Date(2027, 1, 1, 8, 0, 0, 0, bangkok), bangkok, "1 ม.ค. 2027 08:00 น.", "on 1 Jan 2027 at 08:00"},
+		{time.Date(2026, 3, 5, 20, 0, 0, 0, bangkok), tokyo, "20:00 น. +07", "at 20:00 +07"},
+	} {
+		for thai, want := range map[bool]string{true: tc.th, false: tc.en} {
+			if got := nextRunText(thai, tc.next, now, tc.machine); got != want {
+				t.Errorf("%v, thai %v: %q, want %q", tc.next, thai, got, want)
+			}
+		}
+	}
+}

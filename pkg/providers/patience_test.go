@@ -174,3 +174,26 @@ func TestFallbackChain_APatientTurnWaitsForAnotherTurnsCooldown(t *testing.T) {
 		})
 	}
 }
+
+// Every candidate skipped for a spent allowance is a spent allowance, not a busy model.
+func TestDiagnose_ASkippedCandidateRemembersItsAllowanceIsSpent(t *testing.T) {
+	tracker := NewCooldownTracker()
+	chain := NewFallbackChain(tracker)
+	candidates := []FallbackCandidate{{Provider: "a", Model: "m"}}
+	fail := errors.New("Status: 429\n  Body: " + spentDayBody)
+	run := func(context.Context, string, string) (*LLMResponse, error) { return nil, fail }
+
+	_, _ = chain.Execute(context.Background(), candidates, run)
+	_, err := chain.Execute(context.Background(), candidates, run)
+	if _, spent := Diagnose(err); !spent {
+		t.Errorf("not said to be spent: %v", err)
+	}
+
+	tracker.MarkSuccess("a")
+	fail = errors.New("authentication failed (401)")
+	_, _ = chain.Execute(context.Background(), candidates, run)
+	_, err = chain.Execute(context.Background(), candidates, run)
+	if _, spent := Diagnose(err); spent {
+		t.Errorf("a cleared allowance is still said to be spent: %v", err)
+	}
+}

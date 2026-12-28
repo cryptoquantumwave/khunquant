@@ -36,6 +36,7 @@ type FallbackAttempt struct {
 	Skipped  bool // true if skipped due to cooldown
 	// Cooldown is what is left of that cooldown when a patient caller may wait for it.
 	Cooldown time.Duration
+	Spent    bool // the cooldown is that of a spent allowance
 }
 
 // NewFallbackChain creates a new fallback chain with the given cooldown tracker.
@@ -130,6 +131,7 @@ func (fc *FallbackChain) Execute(
 				Skipped:  true,
 				Reason:   FailoverRateLimit,
 				Cooldown: fc.cooldown.waitable(candidate.Provider),
+				Spent:    fc.cooldown.spent(candidate.Provider),
 				Error: fmt.Errorf(
 					"provider %s in cooldown (%s remaining)",
 					candidate.Provider,
@@ -195,7 +197,8 @@ func (fc *FallbackChain) Execute(
 		// A patient caller waits this one out, and a cooldown would have it skip the candidate.
 		if !failErr.Momentary && !(Patient(ctx) && waitsOut(failErr, patientRetryAfter)) {
 			fc.cooldown.MarkFailure(candidate.Provider, failErr.Reason)
-			fc.cooldown.setWaitOut(candidate.Provider, waitsOut(failErr, patientRetryAfter))
+			fc.cooldown.describe(candidate.Provider, waitsOut(failErr, patientRetryAfter),
+				matchesAny(strings.ToLower(err.Error()), spentPatterns))
 		}
 		result.Attempts = append(result.Attempts, FallbackAttempt{
 			Provider: candidate.Provider,

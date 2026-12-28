@@ -14,7 +14,6 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers"
 	"github.com/cryptoquantumwave/khunquant/pkg/tools"
-	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
 	"github.com/cryptoquantumwave/khunquant/pkg/utils"
 	"github.com/cryptoquantumwave/khunquant/pkg/wording"
 )
@@ -77,7 +76,7 @@ func (n *systemNotices) jobFailed(ctx context.Context, store failureNoticeStore,
 // jobFailedText is the notice. next is zero when the job has no further run.
 func jobFailedText(thai bool, job cron.CronJob, err error, next, now time.Time) string {
 	name := utils.Truncate(strings.Join(strings.Fields(job.Name), " "), jobNameRunes)
-	when := ""
+	why, last := jobFailureWords(thai, err)
 	if next.After(now) {
 		loc := time.Local
 		if job.Schedule.TZ != "" {
@@ -85,32 +84,74 @@ func jobFailedText(thai bool, job cron.CronJob, err error, next, now time.Time) 
 				loc = l
 			}
 		}
-		when = triggers.When(thai, next.In(loc), now)
-	}
-	why := jobFailureReason(thai, err)
-	if thai {
-		text := fmt.Sprintf("งาน '%s' รอบนี้ยังไม่ได้ผลลัพธ์ครับ เพราะ%s\n", name, why)
-		if when != "" {
-			text += "รอบถัดไป " + when + " "
+		when := nextRunText(thai, next.In(loc), now, time.Local)
+		if thai {
+			last = "รอบถัดไป " + when + " " + last
+		} else {
+			last = "The next run is " + when + ". " + last
 		}
-		return text + "ถ้าอยากได้ตอนนี้เลย พิมพ์บอกผมได้ครับ"
 	}
-	text := fmt.Sprintf("The scheduled task '%s' did not get its result this time, because %s.\n", name, why)
-	if when != "" {
-		text += "The next run is " + when + ". "
+	if thai {
+		return fmt.Sprintf("งาน '%s' รอบนี้ยังไม่ได้ผลลัพธ์ครับ เพราะ%s\n%s", name, why, last)
 	}
-	return text + "If you want it now, just ask me."
+	return fmt.Sprintf("The scheduled task '%s' did not get its result this time, because %s.\n%s", name, why, last)
 }
 
-// jobFailureReason says in plain words why the run failed. The error itself is never shown:
-// it is in the job's record and the log.
-func jobFailureReason(thai bool, err error) string {
+var thaiShortMonths = [...]string{
+	"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
+}
+
+// nextRunText says when t is, as a person says it at now, in t's zone. The zone is named
+// only when its clock differs from that of the machine.
+func nextRunText(thai bool, t, now time.Time, machine *time.Location) string {
+	now = now.In(t.Location())
+	clock := t.Format("15:04")
+	sameDay := func(d time.Time) bool { return t.Year() == d.Year() && t.YearDay() == d.YearDay() }
+	day := t.Format("2 Jan")
+	if thai {
+		day = fmt.Sprintf("%d %s", t.Day(), thaiShortMonths[t.Month()-1])
+	}
+	if t.Year() != now.Year() {
+		day += t.Format(" 2006")
+	}
+	var out string
+	switch {
+	case thai:
+		out = clock + " น."
+		if sameDay(now.AddDate(0, 0, 1)) {
+			out = "พรุ่งนี้ " + out
+		} else if !sameDay(now) {
+			out = day + " " + out
+		}
+	case sameDay(now):
+		out = "at " + clock
+	case sameDay(now.AddDate(0, 0, 1)):
+		out = "tomorrow at " + clock
+	default:
+		out = "on " + day + " at " + clock
+	}
+	_, there := t.Zone()
+	if _, here := t.In(machine).Zone(); there != here {
+		out += " " + t.Format("MST")
+	}
+	return out
+}
+
+// jobFailureWords says in plain words why the run failed, and what the owner can do now.
+// The error itself is never shown: it is in the job's record and the log.
+func jobFailureWords(thai bool, err error) (why, then string) {
 	say := func(en, th string) string {
 		if thai {
 			return th
 		}
 		return en
 	}
+	// Asking again is no use until somebody, or the quota's reset, has put it right.
+	stuck := func(en, th string) string {
+		return say("Until "+en+" I cannot answer. If you need it sooner, you can pick another model in the settings.",
+			"ระหว่างนี้ผมจะยังตอบอะไรไม่ได้จนกว่า"+th+" ถ้ารีบใช้ เปลี่ยนโมเดลในหน้าตั้งค่าได้ครับ")
+	}
+	ask := say("If you want it now, just ask me.", "ถ้าอยากได้ตอนนี้เลย พิมพ์บอกผมได้ครับ")
 	// The job's error carries the friendly text; what it wraps says what happened.
 	if cause := errors.Unwrap(err); cause != nil {
 		err = cause
@@ -118,20 +159,24 @@ func jobFailureReason(thai bool, err error) string {
 	reason, spent := providers.Diagnose(err)
 	switch {
 	case spent:
-		return say("the AI model's usage quota is used up until it resets", "โควตาใช้งานโมเดล AI หมดแล้ว ต้องรอให้โควตารีเซ็ต")
+		return say("the AI model's usage quota is used up", "โควตาใช้งานโมเดล AI หมดแล้ว"),
+			stuck("the quota resets", "โควตาจะรีเซ็ต")
 	case reason == providers.FailoverOverloaded || reason == providers.FailoverRateLimit:
-		return say("the AI model was too busy", "โมเดล AI มีคนใช้งานเยอะจนตอบไม่ทัน")
+		return say("the AI model was too busy", "โมเดล AI มีคนใช้งานเยอะจนตอบไม่ทัน"), ask
 	case reason == providers.FailoverTimeout:
-		return say("the AI model took too long to answer", "โมเดล AI ใช้เวลาตอบนานเกินไป")
+		return say("the AI model took too long to answer", "โมเดล AI ใช้เวลาตอบนานเกินไป"), ask
 	case reason == providers.FailoverNetwork:
-		return say("the AI model could not be reached over the network", "เชื่อมต่อกับโมเดล AI ไม่ได้")
+		return say("the AI model could not be reached over the network", "เชื่อมต่อกับโมเดล AI ไม่ได้"), ask
 	case reason == providers.FailoverAuth:
-		return say("the sign-in to the AI model no longer works and needs to be done again",
-			"การเข้าสู่ระบบของโมเดล AI ใช้ไม่ได้แล้ว ต้องล็อกอินใหม่")
+		return say("the sign-in to the AI model no longer works", "การเข้าสู่ระบบของโมเดล AI ใช้ไม่ได้แล้ว"),
+			stuck("it is signed in again", "จะล็อกอินใหม่")
 	case reason == providers.FailoverBilling:
-		return say("the AI model's account is out of credit", "บัญชีโมเดล AI เครดิตหมดหรือมีปัญหาการชำระเงิน")
+		return say("the AI model's account is out of credit", "บัญชีโมเดล AI เครดิตหมดหรือมีปัญหาการชำระเงิน"),
+			stuck("the credit or payment is sorted out", "จะแก้เรื่องเครดิตหรือการชำระเงิน")
 	case reason == providers.FailoverContextOverflow:
-		return say("there was more to read than the AI model can take", "ข้อมูลยาวเกินกว่าที่โมเดล AI รับได้")
+		return say("there was more to read than the AI model can take", "ข้อมูลยาวเกินกว่าที่โมเดล AI รับได้"),
+			say("Asking now would fail the same way; try splitting the task into smaller ones.",
+				"ถ้าสั่งตอนนี้ก็จะไม่ผ่านเหมือนกัน ลองแบ่งงานนี้เป็นงานย่อย ๆ ได้ครับ")
 	}
-	return say("something went wrong while it ran", "มีข้อผิดพลาดระหว่างทำงาน")
+	return say("something went wrong while it ran", "มีข้อผิดพลาดระหว่างทำงาน"), ask
 }

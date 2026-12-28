@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -149,13 +150,14 @@ func Diagnose(err error) (reason FailoverReason, spent bool) {
 		reason, _, cause = fx.DominantReason()
 		if cause == nil { // every candidate was in cooldown
 			reason = FailoverRateLimit
+			spent = !slices.ContainsFunc(fx.Attempts, func(a FallbackAttempt) bool { return !a.Spent })
 		}
 	default:
 		if classified := ClassifyError(err, "", ""); classified != nil {
 			reason = classified.Reason
 		}
 	}
-	return reason, cause != nil && matchesAny(strings.ToLower(cause.Error()), spentPatterns)
+	return reason, spent || cause != nil && matchesAny(strings.ToLower(cause.Error()), spentPatterns)
 }
 
 // FriendlyError renders a provider error into a short, user-facing message.

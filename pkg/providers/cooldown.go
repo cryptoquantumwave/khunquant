@@ -27,6 +27,7 @@ type cooldownEntry struct {
 	DisabledReason FailoverReason // reason for disable (billing)
 	LastFailure    time.Time
 	WaitOut        bool // a patient caller would sit out the failure that caused the cooldown
+	Spent          bool // that failure was a spent allowance
 }
 
 // NewCooldownTracker creates a tracker with default 24h failure window.
@@ -66,11 +67,21 @@ func (ct *CooldownTracker) MarkFailure(provider string, reason FailoverReason) {
 	}
 }
 
-// setWaitOut says of the latest failure whether a patient caller sits it out.
-func (ct *CooldownTracker) setWaitOut(provider string, waitOut bool) {
+// describe says of the latest failure whether a patient caller sits it out, and whether it
+// was a spent allowance.
+func (ct *CooldownTracker) describe(provider string, waitOut, spent bool) {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
-	ct.getOrCreate(provider).WaitOut = waitOut
+	entry := ct.getOrCreate(provider)
+	entry.WaitOut, entry.Spent = waitOut, spent
+}
+
+// spent reports whether the latest failure of a provider was a spent allowance.
+func (ct *CooldownTracker) spent(provider string) bool {
+	ct.mu.RLock()
+	defer ct.mu.RUnlock()
+	entry := ct.entries[provider]
+	return entry != nil && entry.Spent
 }
 
 // waitable is the remaining cooldown of a provider that a patient caller may wait for,
@@ -100,6 +111,7 @@ func (ct *CooldownTracker) MarkSuccess(provider string) {
 	entry.CooldownEnd = time.Time{}
 	entry.DisabledUntil = time.Time{}
 	entry.DisabledReason = ""
+	entry.WaitOut, entry.Spent = false, false
 }
 
 // IsAvailable returns true if the provider is not in cooldown or disabled.

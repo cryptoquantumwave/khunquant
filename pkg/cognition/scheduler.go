@@ -404,16 +404,22 @@ func (s *Scheduler) Run(ctx context.Context) error {
 
 	<-ctx.Done()
 
+	// A cause given to the cancellation of ctx reaches the jobs, so that they can tell why.
+	stopErr := ErrStopped
+	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
+		stopErr = fmt.Errorf("%w: %w", ErrStopped, cause)
+	}
+
 	s.mu.Lock()
 	s.stopped = true
 	dropped := s.drainQueuesLocked()
 	for it := range s.running {
-		it.cancel(ErrStopped)
+		it.cancel(stopErr)
 	}
 	s.broadcastLocked()
 	s.mu.Unlock()
 	for _, it := range dropped {
-		it.finish(Result{Err: ErrStopped})
+		it.finish(Result{Err: stopErr})
 	}
 
 	done := make(chan struct{})

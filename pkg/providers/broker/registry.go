@@ -19,6 +19,8 @@ var (
 	factories        = map[string]ProviderFactory{}
 	accountFactories = map[string]ProviderAccountFactory{}
 	instanceCache    = map[string]Provider{}
+	// instanceInputs records what each cached instance was built from.
+	instanceInputs = map[string]string{}
 )
 
 // RegisterFactory registers a named provider factory. Called from adapter init() functions.
@@ -81,6 +83,8 @@ func CreateProviderForAccount(name, accountName string, cfg *config.Config) (Pro
 		return p, nil
 	}
 
+	// Read before the factory runs, so it describes what the factory was given.
+	inputs := cfg.ExchangeClientInputs(name)
 	var (
 		p   Provider
 		err error
@@ -96,7 +100,24 @@ func CreateProviderForAccount(name, accountName string, cfg *config.Config) (Pro
 		return nil, err
 	}
 	instanceCache[cacheKey] = p
+	instanceInputs[cacheKey] = inputs
 	return p, nil
+}
+
+// RetainUnchanged drops the cached instances that cfg would build differently, those
+// whose inputs are not known, and those that say they can no longer work. A dropped
+// instance is left as it is: a caller may be in the middle of an order with it.
+func RetainUnchanged(cfg *config.Config) {
+	mu.Lock()
+	defer mu.Unlock()
+	for key, instance := range instanceCache {
+		name, _, _ := strings.Cut(key, "\x00")
+		inputs := cfg.ExchangeClientInputs(name)
+		broken, ok := any(instance).(interface{ MarketsLoadFailed() bool })
+		if inputs == "" || inputs != instanceInputs[key] || (ok && broken.MarketsLoadFailed()) {
+			delete(instanceCache, key)
+		}
+	}
 }
 
 // ResetInstanceCache drops all cached provider instances so the next

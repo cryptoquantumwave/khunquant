@@ -27,6 +27,8 @@ var (
 	factories        = map[string]ExchangeFactory{}
 	accountFactories = map[string]ExchangeAccountFactory{}
 	instanceCache    = map[string]Exchange{}
+	// instanceInputs records what each cached instance was built from.
+	instanceInputs = map[string]string{}
 )
 
 // RegisterFactory registers a named exchange factory. Called from subpackage init() functions.
@@ -90,6 +92,8 @@ func CreateExchangeForAccount(name, accountName string, cfg *config.Config) (Exc
 		return ex, nil
 	}
 
+	// Read before the factory runs, so it describes what the factory was given.
+	inputs := cfg.ExchangeClientInputs(name)
 	var (
 		ex  Exchange
 		err error
@@ -105,7 +109,24 @@ func CreateExchangeForAccount(name, accountName string, cfg *config.Config) (Exc
 		return nil, err
 	}
 	instanceCache[cacheKey] = ex
+	instanceInputs[cacheKey] = inputs
 	return ex, nil
+}
+
+// RetainUnchanged drops the cached instances that cfg would build differently, those
+// whose inputs are not known, and those that say they can no longer work. A dropped
+// instance is left as it is: a caller may be in the middle of an order with it.
+func RetainUnchanged(cfg *config.Config) {
+	factoriesMu.Lock()
+	defer factoriesMu.Unlock()
+	for key, instance := range instanceCache {
+		name, _, _ := strings.Cut(key, "\x00")
+		inputs := cfg.ExchangeClientInputs(name)
+		broken, ok := any(instance).(interface{ MarketsLoadFailed() bool })
+		if inputs == "" || inputs != instanceInputs[key] || (ok && broken.MarketsLoadFailed()) {
+			delete(instanceCache, key)
+		}
+	}
 }
 
 // ResetInstanceCache drops all cached exchange instances so the next

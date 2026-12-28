@@ -296,7 +296,33 @@ func (r *Registry) stamp() time.Time { return r.now().Truncate(time.Millisecond)
 func (r *Registry) Add(ctx context.Context, s Spec) (Spec, error) {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
+	return r.add(ctx, s)
+}
 
+// AddUnless is Add, unless a stored spec satisfies same: that one is returned with
+// added false. The look and the add are one step, so two callers cannot both add.
+// same is called with no entry's lock held.
+func (r *Registry) AddUnless(ctx context.Context, s Spec, same func(Spec) bool) (Spec, bool, error) {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
+	for _, e := range r.snap.Load().ordered {
+		if e.trig == nil {
+			continue // kept but never run: it must not stand in for a working one
+		}
+		e.mu.Lock()
+		have := cloneSpec(e.spec)
+		e.mu.Unlock()
+		if same(have) {
+			return have, false, nil
+		}
+	}
+	added, err := r.add(ctx, s)
+	return added, err == nil, err
+}
+
+// add is Add with writeMu held.
+func (r *Registry) add(ctx context.Context, s Spec) (Spec, error) {
 	if s.ID == "" {
 		s.ID = r.newID()
 	}

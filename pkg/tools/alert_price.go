@@ -156,6 +156,14 @@ func (t *SetPriceAlertTool) createAlert(ctx context.Context, args map[string]any
 		return ErrorResult("chat_id is required when targeting a channel other than the current session")
 	}
 
+	what := priceAlertLine(symbol, condition, threshold, recurring)
+	want := priceTerms(t.cfg, providerID, account, symbol, condition, threshold, recurring, message, cooldown)
+	cronAlertMu.Lock()
+	defer cronAlertMu.Unlock()
+	if id, have, ok := findCronAlert(t.cfg, t.cronService, want, channel, chatID); ok {
+		return UserResult(alreadyActive("Price alert", id, what, have, want))
+	}
+
 	job, err := t.cronService.AddJob(name, schedule, string(payloadJSON), false, channel, chatID)
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
@@ -163,8 +171,11 @@ func (t *SetPriceAlertTool) createAlert(ctx context.Context, args map[string]any
 	job.Payload.NoHistory = true
 	t.cronService.UpdateJob(job)
 
-	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v",
-		job.ID, symbol, condition, "price", threshold, recurring))
+	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s", job.ID, what))
+}
+
+func priceAlertLine(symbol, condition string, threshold float64, recurring bool) string {
+	return fmt.Sprintf("%s %s price %.8g\n  Recurring: %v", symbol, condition, threshold, recurring)
 }
 
 func (t *SetPriceAlertTool) listAlerts(ctx context.Context) *ToolResult {
@@ -186,13 +197,20 @@ func (t *SetPriceAlertTool) createTriggerAlert(ctx context.Context, at AlertTrig
 	if err := p.Validate(); err != nil {
 		return ErrorResult(fmt.Sprintf("invalid price alert: %v", err))
 	}
-	spec, err := at.Add(ctx, triggers.Spec{
+	want := priceTerms(t.cfg, p.Provider, p.Account, p.Symbol, p.Direction, p.Threshold, p.Recurring, p.Message, p.CooldownMin)
+	spec, added, err := at.AddUnless(ctx, triggers.Spec{
 		Kind: triggers.KindPriceCross, Params: p.JSON(), Mode: triggers.ModeLive, Origin: triggers.OriginSetPriceAlert,
-	})
+	}, sameSpec(t.cfg, want))
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("creating alert: %v", err))
 	}
-	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s %s %s %.8g\n  Recurring: %v\n%s%s%s",
-		spec.ID, symbol, condition, "price", threshold, recurring, liveDeliveryNote, pricePollNote(t.cfg),
+	what := priceAlertLine(symbol, condition, threshold, recurring)
+	if !added {
+		have, _ := specTerms(t.cfg, spec)
+		return UserResult(alreadyActive("Price alert", spec.ID, what, have, want) +
+			notWatchedNote(marketWatchProblem(t.cfg, providerID, account)))
+	}
+	return UserResult(fmt.Sprintf("Price alert created (ID: %s)\n  %s\n%s%s%s",
+		spec.ID, what, liveDeliveryNote, pricePollNote(t.cfg),
 		notWatchedNote(marketWatchProblem(t.cfg, providerID, account))))
 }

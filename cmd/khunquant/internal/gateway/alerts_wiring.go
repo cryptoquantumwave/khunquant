@@ -106,12 +106,13 @@ func (b alertBackend) Live() bool {
 	return reg != nil && reg.GlobalMode() == triggers.ModeLive
 }
 
-func (b alertBackend) Add(ctx context.Context, s triggers.Spec) (triggers.Spec, error) {
+func (b alertBackend) AddUnless(ctx context.Context, s triggers.Spec, same func(triggers.Spec) bool,
+) (triggers.Spec, bool, error) {
 	reg := b.a.reg.Load()
 	if reg == nil {
-		return triggers.Spec{}, errNoRegistry
+		return triggers.Spec{}, false, errNoRegistry
 	}
-	return reg.Add(ctx, s)
+	return reg.AddUnless(ctx, s, same)
 }
 
 // List reads the registry when there is one, and the stored specs when there is not,

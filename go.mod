@@ -4,12 +4,12 @@ go 1.26.12
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/adhocore/gronx v1.20.17
+	github.com/adhocore/gronx v1.20.18
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 	github.com/atc0005/go-teams-notify/v2 v2.14.0
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/ccxt/ccxt/go/v4 v4.5.97
+	github.com/ccxt/ccxt/go/v4 v4.5.99
 	github.com/creack/pty v1.1.24
 	github.com/ergochat/irc-go v0.7.0
 	github.com/ergochat/readline v0.1.3
@@ -41,7 +41,7 @@ require (
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.33.0
+	maunium.net/go/mautrix v0.34.0
 	modernc.org/sqlite v1.64.0
 	ta-lib.github.io/go v0.8.4
 )
@@ -90,7 +90,7 @@ require (
 	github.com/vektah/gqlparser/v2 v2.5.27 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.mau.fi/libsignal v0.2.1 // indirect
-	go.mau.fi/util v0.11.1 // indirect
+	go.mau.fi/util v0.12.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect

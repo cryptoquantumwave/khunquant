@@ -82,6 +82,9 @@ type digestLine struct {
 	whole bool
 	// tell is the line for the agent that writes the digest: one item a thing (see digest_words.go).
 	tell []Item
+	// own is the agent's sentence when every item of the line is one (see ownWords), and notes
+	// what code says of the item besides.
+	own, notes string
 }
 
 // digestLines are the lines of the ordinary items, the first maxDigestItems of them, and how
@@ -105,8 +108,15 @@ func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (s
 		if saysItsTime(d.Candidate) {
 			at = time.Time{}
 		}
+		own := ""
+		if ownWords(d.Candidate) {
+			own = oneLine(d.Candidate.Title, maxLineRunes)
+		}
 		key := group + "\x00" + text
 		if l := byText[key]; l != nil {
+			if own == "" {
+				l.own, l.tell[0].AgentWritten = "", false
+			}
 			l.decisions++
 			l.tell[0].Candidate.Trust = min(l.tell[0].Candidate.Trust, d.Candidate.Trust)
 			if at.Before(l.first) {
@@ -118,7 +128,8 @@ func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (s
 			continue
 		}
 		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at,
-			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)}}
+			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)},
+			own: own, notes: delayedNote(d, thai) + heldNote(d.Reason, thai)}
 		byText[key] = l
 		lines = append(lines, l)
 	}

@@ -299,6 +299,7 @@ func (o *Outbox) SetDataView(f func() proactive.DataView) {
 // decisions moved to the digest (see the file comment); the returned error is the
 // governor's.
 func (o *Outbox) Submit(ctx context.Context, it Item) (Decision, error) {
+	it.Candidate.AgentWritten = it.AgentWritten // kept with the decision: a digest is made from it
 	d, err := o.g.Decide(ctx, it.Candidate)
 	if err != nil {
 		return d, err
@@ -548,6 +549,8 @@ func (o *Outbox) flushWith(ctx context.Context, group []buffered, may composing)
 			m, why, composedOK = o.withWords(ctx, m, items, escalate, func(note string) Message {
 				return withVoice(m, items, note, o.thai())
 			})
+		} else {
+			sayTemplate(m.InterventionID, why)
 		}
 		m.agentKinds, m.byTemplate = kinds, why
 	}
@@ -594,7 +597,8 @@ func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalat
 		if errors.Is(err, proactive.ErrTurnSkipped) {
 			log = logger.InfoCF // no budget for it: the plain message was the plan
 		}
-		log("attention", "no words from the model; delivering the template message", map[string]any{"error": err.Error()})
+		log("attention", "no words from the model; delivering the template message",
+			map[string]any{"reason": string(wording.ReasonOf(err)), "error": err.Error()})
 		return m, wording.ReasonOf(err), false
 	}
 	// The compose step ran: a refused note leaves the template, as a silent turn does.
@@ -604,7 +608,7 @@ func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalat
 		// not, never reaches the owner, whatever the composer was: the message goes out as
 		// the code wrote it.
 		logger.WarnCF("attention", "composer note refused; delivering the template message",
-			map[string]any{"intervention_id": m.InterventionID, "rule": string(BrokenRule(err))})
+			map[string]any{"intervention_id": m.InterventionID, "reason": string(wording.ReasonRefused), "rule": string(BrokenRule(err))})
 		return m, wording.ReasonRefused, true
 	}
 	if note != "" {
@@ -615,6 +619,9 @@ func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalat
 	if why == "" && composed.Body == m.Body && composed.Title == m.Title {
 		why = wording.ReasonSilent
 	}
+	if why != "" && why != wording.ReasonRefused { // a Composer that refused its own words has logged it
+		sayTemplate(m.InterventionID, why)
+	}
 	composed.Note, composed.Why = "", ""
 	composed.InterventionID, composed.Decisions = m.InterventionID, m.Decisions
 	composed.Digest = m.Digest
@@ -622,6 +629,13 @@ func (o *Outbox) withWords(ctx context.Context, m Message, items []Item, escalat
 	// rewrote the body leaves the session with the template alone.
 	composed.SessionRestricted, composed.SessionBody = m.SessionRestricted, m.SessionBody
 	return composed, why, true
+}
+
+// sayTemplate logs why a message that was the agent's to write goes out as code wrote it.
+// Never any of its text.
+func sayTemplate(interventionID string, why wording.Reason) {
+	logger.InfoCF("attention", "the agent did not write this message; delivering the template message",
+		map[string]any{"intervention_id": interventionID, "reason": string(why)})
 }
 
 // withVoice is the template message m of items as it goes out in the agent's words: the note
@@ -742,6 +756,10 @@ func (o *Outbox) digestInWords(ctx context.Context, m Message, day string, w dig
 	if !o.Desk.AgentWrites(wording.Digest) {
 		return m, false
 	}
+	if w.own != "" { // the agent has written it already: no model is asked
+		m.agentKinds = []wording.Kind{wording.Digest}
+		return w.leadOwn(m), false
+	}
 	for i := range w.items {
 		if it := &w.items[i]; !o.Desk.AgentWrites(wording.Kind(it.Candidate.TriggerID)) {
 			it.Candidate.Trust, it.Say = proactive.TrustUntrusted, nil
@@ -750,7 +768,7 @@ func (o *Outbox) digestInWords(ctx context.Context, m Message, day string, w dig
 	o.mu.Lock()
 	asked := o.digestAsked == day
 	o.mu.Unlock()
-	why, composed := o.Desk.Obstacle(), false
+	why, composed, called := o.Desk.Obstacle(), false, false
 	switch {
 	case o.Composer == nil:
 		why = wording.ReasonOff
@@ -765,7 +783,11 @@ func (o *Outbox) digestInWords(ctx context.Context, m Message, day string, w dig
 		o.mu.Lock()
 		o.digestAsked = day
 		o.mu.Unlock()
+		called = true
 		m, why, composed = o.withWords(ctx, m, w.items, false, func(note string) Message { return w.lead(m, note) })
+	}
+	if !called {
+		sayTemplate(m.InterventionID, why)
 	}
 	m.agentKinds, m.byTemplate = []wording.Kind{wording.Digest}, why
 	return m, composed

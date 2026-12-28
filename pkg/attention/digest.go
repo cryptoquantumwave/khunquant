@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -465,7 +464,7 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
 		body = bulletLines(lines, more, thai)
 		w.facts, w.items = shortLines(lines, more, thai, dg.Now), toldItems(lines)
-		if !slices.ContainsFunc(others, func(d Decision) bool { return !ownWords(d.Candidate) }) {
+		if inOwnWords(others) {
 			w.own = ownDigest(lines, more, thai, dg.Now)
 		}
 	}

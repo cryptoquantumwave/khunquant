@@ -8,8 +8,8 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
-// A digest of the agent's own sentences alone (the hourly check's, kept for the morning).
-// No model may be told them, since the turn that wrote them may have read outside text, and
+// A digest of the agent's own sentences (the hourly check's, kept for the morning), alone or
+// beside items from outside. No model may be told any of it, since the turn that wrote them may have read outside text, and
 // the owner is not to read them as a report: code puts a short lead before them, and neither
 // title, heading nor bullet. What the template says besides stays.
 
@@ -21,18 +21,54 @@ func ownWords(c proactive.Candidate) bool {
 		CheckNote(c.Title) == nil
 }
 
-// ownDigest is lines, every one the agent's, as chat.
+// inOwnWords reports whether items are a digest that code lays out as chat: at least one
+// sentence of the agent's that may stand so, and beside them only what came from outside, so
+// that there is nothing a model may be told.
+func inOwnWords(items []Decision) bool {
+	mine := false
+	for _, d := range items {
+		switch c := d.Candidate; {
+		case ownWords(c):
+			mine = true
+		// An unmarked heartbeat item is no outside item: code's sweep summary, or a
+		// sentence queued before the mark was kept.
+		case c.AgentWritten || c.TriggerID == "heartbeat" || c.Trust != proactive.TrustUntrusted:
+			return false
+		}
+	}
+	return mine
+}
+
+// ownDigest is lines as chat: the agent's sentences, then what is from outside, said to be
+// so, as it stands under a model's words. "" when no sentence of the agent's is shown.
 func ownDigest(lines []*digestLine, more int, thai bool, now time.Time) string {
 	lead := "Here is what I noted earlier."
 	if thai {
 		lead = "มีเรื่องที่ผมจดไว้ก่อนหน้านี้ อยากเล่าให้ฟังครับ"
 	}
 	out := []string{lead}
+	var outside []*digestLine
 	for _, l := range lines {
+		if l.own == "" {
+			outside = append(outside, l)
+			continue
+		}
 		out = append(out, l.chatLine(now, thai))
+	}
+	if len(out) == 1 {
+		return ""
+	}
+	if len(outside) > 0 {
+		label := "The following came from outside; I have not checked it."
+		if thai {
+			label = "ส่วนนี้มาจากข้างนอก ผมยังไม่ได้ตรวจครับ"
+		}
+		out = append(out, label+"\n"+shortLines(outside, 0, thai, now))
 	}
 	switch {
 	case more <= 0:
+	case len(outside) > 0:
+		out = append(out, digestMore(more, thai)) // not all of them are the agent's
 	case thai:
 		out = append(out, "ยังมีอีก "+strconv.Itoa(more)+" เรื่องที่ผมจดไว้ครับ")
 	default:

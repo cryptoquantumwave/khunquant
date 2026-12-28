@@ -187,7 +187,7 @@ func TestDigestOwnWords_TemplateOtherwise(t *testing.T) {
 		"approval words":    {ok, own("b", "Please approve the order now.", bkkAt(1, 3, 0), "")},
 		"a link":            {own("l", "Read www.example.com today.", bkkAt(1, 2, 0), "")},
 		"news alone":        {news},
-		"news beside":       {ok, news},
+		"a sweep beside":    {ok, sweep},
 		"a sweep summary":   {sweep},
 		"the same from out": {ok, outside},
 		"the same, out first": {
@@ -362,5 +362,21 @@ func TestDigestOwnWords_WhyTheTemplate(t *testing.T) {
 	e.tickAt(e.clock.Now().Add(time.Minute))
 	if got := reasons(); !slices.Equal(got, []string{"cognition_off"}) {
 		t.Errorf("no composer: logged %q", got)
+	}
+}
+
+// Items from outside beside the agent's sentences come after them, said to be from outside.
+func TestDigestOwnWords_BesideOutside(t *testing.T) {
+	news := item("n", "news_relevant:1", "ข่าวเกี่ยวกับ BTC: กองทุนมีความเคลื่อนไหว", "BTC", warning, 0, bkkAt(1, 3, 0), ReasonInfoToDigest)
+	ext := item("e", "external:btc-news", "btc-news", "btc-news", info, 0, bkkAt(1, 4, 0), ReasonInfoToDigest)
+	c := ownCase(news, ext, own("a", ownThai, bkkAt(0, 9, 59), ""))
+	c.dg.Thai = true
+	w := &digestWriter{say: "x"}
+	m := sendDigestWith(t, c, w, nil)
+	want := "มีเรื่องที่ผมจดไว้ก่อนหน้านี้ อยากเล่าให้ฟังครับ\n\nเมื่อวานตอน 09:59 น. " + ownThai +
+		"\n\nส่วนนี้มาจากข้างนอก ผมยังไม่ได้ตรวจครับ\nข่าว · 03:00 · BTC: กองทุนมีความเคลื่อนไหว\n" +
+		"การแจ้งเตือนจากภายนอก: btc-news · 04:00 · ได้รับการแจ้งเตือน"
+	if m.Body != want || !m.TitleInBody || w.asked != 0 {
+		t.Errorf("asked %d, body =\n%s\nwant\n%s", w.asked, m.Body, want)
 	}
 }

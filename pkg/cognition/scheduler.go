@@ -206,6 +206,52 @@ func (s *Scheduler) ReserveForNotices() {
 	s.budget.mu.Unlock()
 }
 
+type lendKey struct{}
+
+// Lend runs wait with the worker of ctx's job lent to the queue, so that an idle job does
+// not keep others from running. It returns once wait has returned and the job the borrower
+// was running has ended, so no more jobs run at once than before. Outside the scheduler it
+// only runs wait. A job calls it between two model calls, from its own goroutine.
+func Lend(ctx context.Context, wait func() error) error {
+	lend, _ := ctx.Value(lendKey{}).(func(func() error) error)
+	if lend == nil {
+		return wait()
+	}
+	return lend(wait)
+}
+
+func (s *Scheduler) lend(wait func() error) error {
+	back, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-back:
+				return
+			default:
+			}
+			it, wake, stop := s.next()
+			switch {
+			case stop:
+				return
+			case it != nil:
+				s.execute(it)
+			default:
+				select {
+				case <-wake:
+				case <-back:
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(back)
+		<-ended
+	}()
+	return wait()
+}
+
 type yieldKey struct{}
 
 // ShouldYield reports whether ctx belongs to a running job that named kinds in
@@ -495,6 +541,7 @@ func (s *Scheduler) runItem(it *item) Result {
 	if len(j.YieldTo) > 0 {
 		ctx = context.WithValue(ctx, yieldKey{}, func() bool { return s.waitingKind(it, j.YieldTo) })
 	}
+	ctx = context.WithValue(ctx, lendKey{}, s.lend)
 	start := s.clock.Now()
 	usage, err := safe(func() (Usage, error) { return j.Run(ctx) })
 	if usage.Duration <= 0 {

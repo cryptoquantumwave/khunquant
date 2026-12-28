@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -133,6 +134,30 @@ func (e *FallbackExhaustedError) DominantReason() (FailoverReason, string, error
 		}
 	}
 	return best, bestProvider, bestErr
+}
+
+// Diagnose says why a model call failed, for a caller that words the reason itself. reason
+// is "" when it is not known. spent says an allowance is used up, which no short wait
+// brings back.
+func Diagnose(err error) (reason FailoverReason, spent bool) {
+	var fe *FailoverError
+	var fx *FallbackExhaustedError
+	cause := err
+	switch {
+	case errors.As(err, &fe):
+		reason, cause = fe.Reason, fe.Wrapped
+	case errors.As(err, &fx):
+		reason, _, cause = fx.DominantReason()
+		if cause == nil { // every candidate was in cooldown
+			reason = FailoverRateLimit
+			spent = !slices.ContainsFunc(fx.Attempts, func(a FallbackAttempt) bool { return !a.Spent })
+		}
+	default:
+		if classified := ClassifyError(err, "", ""); classified != nil {
+			reason = classified.Reason
+		}
+	}
+	return reason, spent || cause != nil && matchesAny(strings.ToLower(cause.Error()), spentPatterns)
 }
 
 // FriendlyError renders a provider error into a short, user-facing message.

@@ -826,7 +826,9 @@ func setupCronTool(
 			return handleDeltaNeutralMonitorJob(ctx, job, cfg, dnStore, cronTool, msgBus, dnAlertDeps{desk: h.Desk, thai: h.Thai, copies: h.Copies})
 		}
 		if cronTool != nil {
-			return cronTool.ExecuteJob(ctx, job)
+			res, err := cronTool.ExecuteJob(ctx, job)
+			notices.jobFailed(ctx, cronService, job, err)
+			return res, err
 		}
 		return "", fmt.Errorf("no executor configured for job %q", job.Name)
 	})

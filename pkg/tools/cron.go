@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -45,12 +46,26 @@ type sessionResetter interface {
 // is the friendly, classified text (what the job result used to carry), and it
 // still unwraps to the underlying error so callers can match on it.
 type jobError struct {
-	msg string
-	err error
+	msg  string
+	err  error
+	sent bool // the turn had sent a message to the job's chat before it failed
 }
 
 func (e *jobError) Error() string { return e.msg }
 func (e *jobError) Unwrap() error { return e.err }
+
+// ResultSent reports whether err is that of a job whose turn had already sent to its chat,
+// by the rule PublishResponseIfNeeded goes by.
+func ResultSent(err error) bool {
+	var je *jobError
+	return errors.As(err, &je) && je.sent
+}
+
+// turnSentReporter is implemented by executors that can say whether the turn of ctx sent
+// a message to the chat; it forgets the turn.
+type turnSentReporter interface {
+	SentInTurn(ctx context.Context, channel, chatID string) bool
+}
 
 // JobExecutor is the interface for executing cron jobs through the agent
 type JobExecutor interface {
@@ -537,6 +552,7 @@ func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) (string, e
 	// with the plan ID, and that tag is the one that survives.
 	ctx = WithAutomationScope(ctx, AutomationScope{JobName: job.Name})
 	ctx = WithTurnID(ctx, NewTurnID()) // PublishResponseIfNeeded below asks about this turn after it has returned
+	ctx = providers.WithPatience(ctx)  // nobody is waiting: a busy model is waited for
 
 	// At most one LLM-backed job at a time; wait for the slot honouring ctx so a
 	// job timeout or service stop is not stuck behind a long-running turn.
@@ -562,10 +578,14 @@ func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) (string, e
 	}()
 	if err != nil {
 		// Return a friendly, classified message as the job error instead of a
-		// raw error dump. We deliberately do NOT publish to the channel here —
-		// scheduled-job failures are surfaced via the job result, not pushed to
-		// the user's chat (see TestCronTool_ExecuteJobReturnsErrorWithoutPublish).
-		return "", &jobError{msg: providers.FriendlyError(err), err: err}
+		// raw error dump. We deliberately do NOT publish to the channel here: the
+		// gateway tells the owner once per streak of failures
+		// (see TestCronTool_ExecuteJobReturnsErrorWithoutPublish).
+		sent := false
+		if r, ok := t.executor.(turnSentReporter); ok {
+			sent = r.SentInTurn(ctx, channel, chatID)
+		}
+		return "", &jobError{msg: providers.FriendlyError(err), err: err, sent: sent}
 	}
 
 	if scope, ok := AutomationScopeFrom(ctx); ok && scope.Quiet {

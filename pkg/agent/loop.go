@@ -720,6 +720,14 @@ func (al *AgentLoop) Stop() {
 	al.running.Store(false)
 }
 
+// SentInTurn reports whether the message tool sent to the chat during the turn of ctx, for
+// a caller that will publish nothing for it, and forgets the turn.
+func (al *AgentLoop) SentInTurn(ctx context.Context, channel, chatID string) bool {
+	turnID := tools.TurnID(ctx)
+	defer al.clearTurnMessageState(turnID)
+	return al.messageSentInTurn(turnID, channel, chatID)
+}
+
 // PublishResponseIfNeeded publishes a turn's final response unless the message
 // tool already sent to the same chat during that turn.
 //
@@ -2000,6 +2008,18 @@ func (al *AgentLoop) buildArtifactTags(refs []string) []string {
 	return tags
 }
 
+// sitOut waits before a new try of a model call. A patient turn's wait can be minutes,
+// so its scheduler worker is lent to the queue meanwhile: the owner's chat goes on.
+func (al *AgentLoop) sitOut(ctx context.Context, d time.Duration) error {
+	if !providers.Patient(ctx) {
+		return al.waitToRetry(ctx, d)
+	}
+	if err := cognition.Lend(ctx, func() error { return al.waitToRetry(ctx, d) }); err != nil {
+		return err
+	}
+	return ctx.Err() // it may have ended while the borrowed worker finished its job
+}
+
 // runLLMIteration executes the LLM call loop with tool handling.
 // Returns (finalContent, iteration, responseHandled, error).
 func (al *AgentLoop) runLLMIteration(
@@ -2300,7 +2320,7 @@ func (al *AgentLoop) runLLMIteration(
 				return "", iteration, false, cognition.ErrYielded
 			}
 			providers.LogRetry("agent", err, reason, retry, wait)
-			if werr := al.waitToRetry(ctx, wait); werr != nil {
+			if werr := al.sitOut(ctx, wait); werr != nil {
 				err = werr
 				break
 			}

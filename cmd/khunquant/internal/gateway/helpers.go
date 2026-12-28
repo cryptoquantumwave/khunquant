@@ -434,6 +434,14 @@ func handleConfigReload(
 
 	logger.Infof(" New model is '%s', recreating provider...", newModel)
 
+	// A turn the stop cuts says so in its chat once the channels are back, on every path
+	// out of here.
+	al.HoldReloadMessages()
+	defer al.ReleaseReloadMessages()
+	if services.Cognition != nil {
+		services.Cognition.why = agent.ErrSettingsReload
+	}
+
 	// Stop all services before reloading
 	logger.Info("  Stopping all services...")
 	shared.retireLabGeneration()

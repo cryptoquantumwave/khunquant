@@ -33,8 +33,10 @@ var cognitionDrainShare = 3
 type cognitionRuntime struct {
 	al     *agent.AgentLoop
 	sched  *cognition.Scheduler
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
+	// why is the cause stop gives the jobs it cancels; nil on a shutdown.
+	why error
 
 	mu       sync.Mutex
 	cached   *cognitionStatsResponse
@@ -66,7 +68,7 @@ func buildCognition(d assemblyDeps) *cognitionRuntime {
 	if agentWritesNotices(d.Cfg) {
 		sched.ReserveForNotices()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	rt := &cognitionRuntime{al: d.AgentLoop, sched: sched, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(rt.done)
@@ -104,7 +106,7 @@ func (rt *cognitionRuntime) stop(timeout time.Duration) {
 		//simclock:wall the stop drain: bounded in wall time
 		time.Sleep(cognitionPoll)
 	}
-	rt.cancel()
+	rt.cancel(rt.why)
 	select {
 	case <-rt.done:
 	//simclock:wall a shutdown wait, bounded in wall time

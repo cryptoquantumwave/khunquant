@@ -81,6 +81,7 @@ type AgentLoop struct {
 
 	// sched is the cognition scheduler, nil without cognition (see cognition.go).
 	sched atomic.Pointer[schedulerHolder]
+	reload reloadHold // messages of turns a settings reload cut
 
 	// waitToRetry waits before a failed model call is made again, or until the turn's
 	// context is done. Only a test replaces it.
@@ -543,8 +544,15 @@ func (al *AgentLoop) handleInbound(ctx context.Context, msg bus.InboundMessage) 
 	turnID := tools.NewTurnID()
 	response, err := al.processMessage(tools.WithTurnID(ctx, turnID), msg)
 	procErr := err
+	// Only a person's turn is told about: a follow-up on "system" has nobody waiting.
+	cut := msg.Channel != "system" && cutByReload(ctx, err)
 	if err != nil {
-		if errors.Is(err, errTurnCancelled) && msg.Channel != "system" {
+		if cut {
+			logger.InfoCF("agent", "Turn stopped by a settings reload",
+				map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID})
+			channel, chatID := replyTarget(msg)
+			al.sendAfterReload(bus.OutboundMessage{Channel: channel, ChatID: chatID, Content: al.reloadNotice(msg)})
+		} else if errors.Is(err, errTurnCancelled) && msg.Channel != "system" {
 			// Whoever ended the turn (/stop) has answered for it.
 			logger.InfoCF("agent", "Turn cancelled, nothing sent", map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID})
 		} else if msg.Channel == "system" {
@@ -564,7 +572,10 @@ func (al *AgentLoop) handleInbound(ctx context.Context, msg bus.InboundMessage) 
 		// messages to the user.
 		alreadySent := al.messageSentInTurn(turnID, channel, chatID)
 
-		if !alreadySent {
+		if !alreadySent && cut {
+			// The answer was ready as the reload cut the turn: its context can no longer publish.
+			al.sendAfterReload(bus.OutboundMessage{Channel: channel, ChatID: chatID, Content: response})
+		} else if !alreadySent {
 			al.bus.PublishOutbound(ctx, bus.OutboundMessage{
 				Channel: channel,
 				ChatID:  chatID,
@@ -2318,7 +2329,7 @@ func (al *AgentLoop) runLLMIteration(
 					"error":     err.Error(),
 				})
 			if errors.Is(ctx.Err(), context.Canceled) {
-				return "", iteration, false, fmt.Errorf("%w: %w", errTurnCancelled, ctx.Err())
+				return "", iteration, false, fmt.Errorf("%w: %w: %w", errTurnCancelled, ctx.Err(), context.Cause(ctx))
 			}
 			// Attach failover classification so the user boundary can render a
 			// friendly message even on the single-candidate path (which never

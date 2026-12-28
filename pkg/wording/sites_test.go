@@ -59,6 +59,7 @@ var senders = map[string]sender{
 	gw + "control_wiring.go:controlRuntime.attachStop":    {1, Commands, ""},
 	"pkg/tools/cron.go:CronTool.ExecuteJob":               {3, Commands, ""},
 	"pkg/agent/cognition.go:AgentLoop.inboundSpec":        {2, ModelFailure, ""},
+	gw + "job_failure_notice.go:systemNotices.jobFailed": {1, ModelFailure, ""},
 
 	// Written by the agent whatever the setting.
 	"pkg/agent/loop.go:registerSharedTools":                 {1, Conversation, ""}, // the message tool

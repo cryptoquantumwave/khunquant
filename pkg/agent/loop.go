@@ -720,6 +720,14 @@ func (al *AgentLoop) Stop() {
 	al.running.Store(false)
 }
 
+// SentInTurn reports whether the message tool sent to the chat during the turn of ctx, for
+// a caller that will publish nothing for it, and forgets the turn.
+func (al *AgentLoop) SentInTurn(ctx context.Context, channel, chatID string) bool {
+	turnID := tools.TurnID(ctx)
+	defer al.clearTurnMessageState(turnID)
+	return al.messageSentInTurn(turnID, channel, chatID)
+}
+
 // PublishResponseIfNeeded publishes a turn's final response unless the message
 // tool already sent to the same chat during that turn.
 //

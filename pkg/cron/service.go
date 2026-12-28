@@ -68,6 +68,10 @@ type CronJobState struct {
 	// tool ceiling was sent for this job. Like the other runtime state it stays
 	// with the stored job when UpdateJob replaces the editable parts.
 	NotifiedCeilingV1 bool `json:"notifiedCeilingV1,omitempty"`
+	// FailureTold records that the owner was told this job is failing, so the runs that
+	// fail after it say nothing. A run that works clears it. Not LastStatus: a missed run
+	// or a cancelled one changes that without anybody having been told.
+	FailureTold bool `json:"failureTold,omitempty"`
 	// MissedUntold is set when a one-shot job is given up as missed, and cleared once the
 	// callback of SetOnMissed has told of it. The job is off by then and nothing else would
 	// bring it up again, so a start that finds the flag asks the callback again.
@@ -461,6 +465,18 @@ func (cs *CronService) mark(jobID string, change func(*CronJobState)) error {
 	return ErrJobNotFound
 }
 
+// MarkFailureTold records that the owner was told the job is failing.
+func (cs *CronService) MarkFailureTold(jobID string) error {
+	return cs.mark(jobID, func(s *CronJobState) { s.FailureTold = true })
+}
+
+// Stopping reports whether Stop has begun: a run that fails from then on was cut off.
+func (cs *CronService) Stopping() bool {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return cs.stopped
+}
+
 func (cs *CronService) Stop() {
 	cs.mu.Lock()
 
@@ -721,6 +737,7 @@ func (cs *CronService) executeJobByID(jobID string) {
 	} else {
 		job.State.LastStatus = StatusOK
 		job.State.LastError = ""
+		job.State.FailureTold = false
 	}
 
 	// Compute next run time

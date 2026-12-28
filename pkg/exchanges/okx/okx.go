@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
@@ -24,6 +25,25 @@ type OKXExchange struct {
 	hasAuth      bool
 }
 
+// A ccxt client is never garbage collected: its own goroutines hold it. So the clients
+// of a build whose markets did not load are kept here and tried again, instead of
+// stranding another pair on every retry of an outage.
+type pairKey struct {
+	apiKey, secret, passphrase, proxy, sandboxURL string
+	testnet                                       bool
+}
+
+type pendingPair struct {
+	mu     sync.Mutex
+	ex     *OKXExchange
+	loaded bool
+}
+
+var (
+	pendingMu sync.Mutex
+	pending   = map[pairKey]*pendingPair{}
+)
+
 // NewOKXExchange creates a new OKXExchange using resolved credentials.
 // If credentials are empty, a public-only instance is created for market data endpoints.
 // Public endpoints (OHLCV, tickers, order book) always use a credential-free CCXT
@@ -36,6 +56,53 @@ func NewOKXExchange(creds config.OKXExchangeAccount, testnet bool) (*OKXExchange
 		return nil, fmt.Errorf("sandbox: enabled but server not started")
 	}
 
+	if creds.APIKey.String() == "" || creds.Secret.String() == "" || creds.Passphrase.String() == "" {
+		return buildOKXExchange(creds, testnet, isSandboxed, baseURL)
+	}
+
+	key := pairKey{
+		apiKey: creds.APIKey.String(), secret: creds.Secret.String(), passphrase: creds.Passphrase.String(),
+		proxy: creds.Proxy, sandboxURL: baseURL, testnet: testnet,
+	}
+	if !isSandboxed {
+		key.sandboxURL = ""
+	}
+	pendingMu.Lock()
+	p := pending[key]
+	if p == nil {
+		ex, err := buildOKXExchange(creds, testnet, isSandboxed, baseURL)
+		if err != nil {
+			pendingMu.Unlock()
+			return nil, err
+		}
+		p = &pendingPair{ex: ex}
+		pending[key] = p
+	}
+	pendingMu.Unlock()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.loaded {
+		// Forced: after a failed load a plain call returns no markets and no error.
+		if _, err := p.ex.client.LoadMarkets(true); err != nil {
+			return nil, fmt.Errorf("okx: load markets: %w", err)
+		}
+		p.loaded = true
+		pendingMu.Lock()
+		if pending[key] == p {
+			delete(pending, key)
+		}
+		pendingMu.Unlock()
+	}
+	return p.ex, nil
+}
+
+// buildOKXExchange builds the two clients without any network call.
+func buildOKXExchange(
+	creds config.OKXExchangeAccount,
+	testnet, isSandboxed bool,
+	baseURL string,
+) (*OKXExchange, error) {
 	hasAuth := creds.APIKey.String() != "" && creds.Secret.String() != "" && creds.Passphrase.String() != ""
 
 	var ccxtCreds map[string]interface{}
@@ -78,12 +145,6 @@ func NewOKXExchange(creds config.OKXExchangeAccount, testnet bool) (*OKXExchange
 			if err := sandbox.VerifyExchangeURLsSandboxed(ex); err != nil {
 				return nil, fmt.Errorf("verify sandbox URLs: %w", err)
 			}
-		}
-	}
-
-	if hasAuth {
-		if _, err := client.LoadMarkets(); err != nil {
-			return nil, fmt.Errorf("okx: load markets: %w", err)
 		}
 	}
 

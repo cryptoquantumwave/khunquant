@@ -89,6 +89,16 @@ func NewAgentInstance(
 	os.MkdirAll(workspace, 0o755)
 
 	model := resolveAgentModel(agentCfg, defaults)
+	// An agent on the default model takes the ID and the settings of the entry the
+	// provider was made from. primary is what the candidates are looked up by.
+	primary := model
+	resolved := resolvedDefaultModel(agentCfg, defaults)
+	if resolved != nil {
+		model, primary = resolved.ID, resolved.Model
+		if !strings.Contains(primary, "/") {
+			primary = "openai/" + primary
+		}
+	}
 	fallbacks := resolveAgentFallbacks(agentCfg, defaults)
 	var mcpServers []string
 	if agentCfg != nil && agentCfg.MCPServers != nil {
@@ -372,9 +382,15 @@ func NewAgentInstance(
 
 	// The model entry the agent runs, resolved once: it carries this model's
 	// own context sizing and thinking level.
-	modelCfg, modelCfgErr := cfg.GetModelConfig(model)
-	if modelCfgErr != nil {
-		modelCfg = nil
+	var modelCfg *config.ModelConfig
+	if resolved != nil {
+		modelCfg = &config.ModelConfig{
+			MaxTokens:     resolved.MaxTokens,
+			ContextWindow: resolved.ContextWindow,
+			ThinkingLevel: resolved.ThinkingLevel,
+		}
+	} else if mc, err := cfg.GetModelConfig(model); err == nil {
+		modelCfg = mc
 	}
 	maxTokens, contextWindow := resolveContextSizing(defaults, modelCfg)
 	if maxTokens >= contextWindow {
@@ -404,7 +420,7 @@ func NewAgentInstance(
 	}
 
 	// Resolve fallback candidates
-	candidates := resolveModelCandidates(cfg, defaults.Provider, model, fallbacks)
+	candidates := resolveModelCandidates(cfg, defaults.Provider, primary, fallbacks)
 
 	candidateProviders := make(map[string]providers.LLMProvider)
 	populateCandidateProvidersFromNames(cfg, workspace, fallbacks, candidateProviders)
@@ -565,6 +581,18 @@ func resolveAgentModel(agentCfg *config.AgentConfig, defaults *config.AgentDefau
 		return strings.TrimSpace(agentCfg.Model.Primary)
 	}
 	return defaults.GetModelName()
+}
+
+// resolvedDefaultModel is the recorded entry, when this agent runs the default
+// model and the record is still the one of that name.
+func resolvedDefaultModel(agentCfg *config.AgentConfig, defaults *config.AgentDefaults) *config.ResolvedModel {
+	if agentCfg != nil && agentCfg.Model != nil && strings.TrimSpace(agentCfg.Model.Primary) != "" {
+		return nil
+	}
+	if r := defaults.Resolved; r != nil && r.Name == defaults.GetModelName() {
+		return r
+	}
+	return nil
 }
 
 // resolveAgentFallbacks resolves the fallback models for an agent.

@@ -57,5 +57,18 @@ func CreateProvider(cfg *config.Config) (LLMProvider, string, error) {
 		return nil, "", fmt.Errorf("failed to create provider for model %q: %w", model, err)
 	}
 
+	// Recorded here because several entries can share a name or an ID: only this
+	// call knows which one the provider was made from.
+	if modelID != "" {
+		cfg.Agents.Defaults.Resolved = &config.ResolvedModel{
+			Name:          model,
+			Model:         modelCfg.Model,
+			ID:            modelID,
+			MaxTokens:     modelCfg.MaxTokens,
+			ContextWindow: modelCfg.ContextWindow,
+			ThinkingLevel: modelCfg.ThinkingLevel,
+		}
+	}
+
 	return provider, modelID, nil
 }

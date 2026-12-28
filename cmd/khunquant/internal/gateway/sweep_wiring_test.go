@@ -31,6 +31,8 @@ var snapshotSeq int
 // then at to, and waits for it to work them off.
 func emitMove(t *testing.T, rt *perceptionRuntime, from, to float64) {
 	t.Helper()
+	// engine.Run starts on its own goroutine: Settle fails until it has.
+	waitUntil(t, "the engine", func() bool { return rt.engine.Settle(context.Background()) == nil })
 	now := time.Now()
 	snapshotSeq++
 	rt.engine.Emitter().Emit(btcSnapshot(now.Add(-2*time.Minute), from, snapshotSeq))

@@ -13,12 +13,37 @@ import (
 // the owner is not to read them as a report: code puts a short lead before them, and neither
 // title, heading nor bullet. What the template says besides stays.
 
-// ownWords reports whether c is a sentence of the agent's that may stand as chat. It passes
-// what it passes when it is sent at once (markup) and, having no heading over it, what a
-// model's note passes.
+// ownWords reports whether c is a message of the agent's that may stand as chat. All of it
+// passes what it passes when it is sent at once (markup); its first line, having no heading
+// over it, also passes what a model's note does, a title's length at a time.
 func ownWords(c proactive.Candidate) bool {
-	return c.AgentWritten && strings.TrimSpace(c.Title) != "" && !proactive.ContainsMarkup(c.Title) &&
-		CheckNote(c.Title) == nil
+	if !c.AgentWritten || strings.TrimSpace(c.Title) == "" ||
+		proactive.ContainsMarkup(ownLine(c)+"\n"+c.Prose) {
+		return false
+	}
+	for rest := ownLine(c); rest != ""; {
+		var part string
+		if part, rest = SplitTitle(rest); CheckNote(part) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// ownLine is the whole first line of the agent's message c.
+func ownLine(c proactive.Candidate) string {
+	return itemTitle(c) + titleRest(Item{Candidate: c, TitleRest: c.TitleRest})
+}
+
+// ownProse is the further lines of c, each cleaned, "" when there are none.
+func ownProse(c proactive.Candidate) string {
+	var out []string
+	for _, raw := range strings.Split(c.Prose, "\n") {
+		if l := oneLine(raw, maxKeptProseRunes); l != "" {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // inOwnWords reports whether items are a digest that code lays out as chat: at least one
@@ -90,6 +115,9 @@ func (l *digestLine) chatLine(now time.Time, thai bool) string {
 		}
 	}
 	text += l.notes
+	if l.prose != "" {
+		text += "\n" + l.prose
+	}
 	if thai {
 		return when + " " + text
 	}

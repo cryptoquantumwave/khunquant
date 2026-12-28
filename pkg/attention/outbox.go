@@ -299,7 +299,7 @@ func (o *Outbox) SetDataView(f func() proactive.DataView) {
 // decisions moved to the digest (see the file comment); the returned error is the
 // governor's.
 func (o *Outbox) Submit(ctx context.Context, it Item) (Decision, error) {
-	it.Candidate.AgentWritten = it.AgentWritten // kept with the decision: a digest is made from it
+	keepOwnText(&it) // a digest is made from the decision alone
 	d, err := o.g.Decide(ctx, it.Candidate)
 	if err != nil {
 		return d, err
@@ -343,6 +343,22 @@ func (o *Outbox) Submit(ctx context.Context, it Item) (Decision, error) {
 		}
 	}
 	return d, nil
+}
+
+// The most of a message's further text that is kept with its decision: what one text and one
+// question of a proactive turn can hold (tools.MaxProactiveTextRunes each).
+const (
+	maxKeptRestRunes  = 1200
+	maxKeptProseRunes = 2*1200 + 1
+)
+
+// keepOwnText puts on the candidate what a digest needs of a message the agent wrote.
+func keepOwnText(it *Item) {
+	c := &it.Candidate
+	c.AgentWritten, c.TitleRest, c.Prose = it.AgentWritten, "", ""
+	if it.AgentWritten {
+		c.TitleRest, c.Prose = clampRunes(it.TitleRest, maxKeptRestRunes), clampRunes(it.Prose, maxKeptProseRunes)
+	}
 }
 
 // takeLocked empties the buffer. The caller holds o.mu.

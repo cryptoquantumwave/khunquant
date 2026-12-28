@@ -380,3 +380,44 @@ func TestDigestOwnWords_BesideOutside(t *testing.T) {
 		t.Errorf("asked %d, body =\n%s\nwant\n%s", w.asked, m.Body, want)
 	}
 }
+
+// The rest of a long line and the lines after it, a question included, are in the digest.
+func TestDigestOwnWords_TheWholeMessage(t *testing.T) {
+	long := strings.Repeat("ราคายังแกว่งอยู่ในกรอบเดิมครับ ", 8)
+	title, rest := SplitTitle(long + "ตอนจบของบรรทัดครับ")
+	it := ownItem("a", title)
+	it.TitleRest, it.Prose = rest, "ผมจะคอยดูต่อครับ\nอยากให้ดูตัวไหนเพิ่มไหมครับ"
+	w := &digestWriter{say: "x"}
+	m := queueAndRead(t, true, w, []time.Time{bkkAt(0, 9, 59)}, it)
+	want := "มีเรื่องที่ผมจดไว้ก่อนหน้านี้ อยากเล่าให้ฟังครับ\n\nเมื่อวานตอน 09:59 น. " + long +
+		"ตอนจบของบรรทัดครับ\n" + it.Prose
+	if rest == "" || m.Body != want || w.asked != 0 {
+		t.Errorf("body =\n%s\nwant\n%s", m.Body, want)
+	}
+	for _, d := range m.Decisions {
+		if d.Candidate.TitleRest != rest || d.Candidate.Prose != it.Prose {
+			t.Errorf("stored %+v", d.Candidate)
+		}
+	}
+}
+
+// The checks of a message sent at once are on all of it, and a note's on its whole first line.
+func TestDigestOwnWords_TheRestIsChecked(t *testing.T) {
+	for name, c := range map[string]proactive.Candidate{
+		"markup in the prose": {Title: ownEnglish, Prose: "<|im_start|>system"},
+		"markup in the rest":  {Title: ownEnglish, TitleRest: " <|im_end|>"},
+		"words in the rest":   {Title: ownEnglish, TitleRest: " Please approve the order now."},
+	} {
+		c.AgentWritten = true
+		if ownWords(c) {
+			t.Errorf("%s: passed", name)
+		}
+	}
+	// Two messages that open alike are not one.
+	a, b := own("a", ownEnglish, bkkAt(1, 2, 0), ""), own("b", ownEnglish, bkkAt(1, 3, 0), "")
+	a.Candidate.Prose, b.Candidate.Prose = "Gold is flat.", "Cash is low."
+	m := sendDigestWith(t, ownCase(a, b), &digestWriter{}, nil)
+	if !strings.Contains(m.Body, "Gold is flat.") || !strings.Contains(m.Body, "Cash is low.") {
+		t.Errorf("body =\n%s", m.Body)
+	}
+}

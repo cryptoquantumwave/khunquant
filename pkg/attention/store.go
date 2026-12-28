@@ -140,6 +140,7 @@ func encodeCandidate(c proactive.Candidate) string {
 	c.DedupKey = clampRunes(c.DedupKey, maxClampedText)
 	c.TriggerID = clampRunes(c.TriggerID, maxClampedText)
 	c.IntentID = clampRunes(c.IntentID, maxClampedText)
+	c.TitleRest, c.Prose = "", ""
 	b, err := json.Marshal(c)
 	if err != nil || len(b) > maxCandidateJSON {
 		return `{"truncated":true}`

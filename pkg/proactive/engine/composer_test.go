@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"context"
 	"errors"
 	"fmt"
@@ -417,5 +418,17 @@ func TestComposer_ProtectiveCriticalIsNeverComposed(t *testing.T) {
 	}
 	if c.Stats().Protective != 1 {
 		t.Fatalf("stats = %+v", c.Stats())
+	}
+}
+
+// The further text of a message of the agent's is withheld like its title, explaining or not.
+func TestForModel_NoFurtherText(t *testing.T) {
+	for _, explain := range []bool{false, true} {
+		cands, _ := forModel([]attention.Item{{AgentWritten: true, Candidate: proactive.Candidate{
+			Trust: proactive.TrustUntrusted, Title: "t", TitleRest: "Quietfalcon", Prose: "Quietfalcon", AgentWritten: true,
+		}}}, explain)
+		if b, _ := json.Marshal(cands); strings.Contains(string(b), "Quietfalcon") {
+			t.Errorf("explain %v: %s", explain, b)
+		}
 	}
 }

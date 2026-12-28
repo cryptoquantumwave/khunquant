@@ -105,7 +105,7 @@ func forModel(items []attention.Item, explain bool) (cands []proactive.Candidate
 	cands = make([]proactive.Candidate, len(items))
 	for i, it := range items {
 		c := it.Candidate
-		c.Quote = ""
+		c.Quote, c.TitleRest, c.Prose = "", "", ""
 		if !explain && c.Trust == proactive.TrustUntrusted {
 			c.Subject, c.Facts, c.Title = "", "", withheldOutside
 			if it.AgentWritten {

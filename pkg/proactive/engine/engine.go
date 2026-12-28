@@ -453,6 +453,7 @@ func (e *Engine) process(ctx context.Context, ev events.Event) {
 	var decided, unheard []string
 	for _, c := range cands {
 		c.Trust = proactive.MinTrust(c.Trust, evTrust)
+		c.AgentWritten, c.TitleRest, c.Prose = false, "", "" // only attention.Outbox.Submit sets these
 		e.c.candidates.Add(1)
 		e.publish(stageEvent(events.KindTriggerCandidate, ev, c, ev.Severity))
 		if e.at == nil {

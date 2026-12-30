@@ -272,9 +272,10 @@ func buildParams(
 	}
 
 	// Extended Thinking / Adaptive Thinking
-	// The thinking_level value directly determines the API parameter format:
-	//   "adaptive" → {thinking: {type: "adaptive"}} + output_config.effort
-	//   "low/medium/high/xhigh" → {thinking: {type: "enabled", budget_tokens: N}}
+	// The thinking_level value and the model determine the API parameter format:
+	//   "adaptive" → {thinking: {type: "adaptive"}} + output_config.effort "high"
+	//   "low/medium/high/xhigh", newer than 4.6 → adaptive + output_config.effort of that level
+	//   "low/medium/high/xhigh", otherwise → {thinking: {type: "enabled", budget_tokens: N}}
 	if level, ok := options["thinking_level"].(string); ok && level != "" && level != "off" {
 		applyThinkingConfig(&params, level)
 	}
@@ -282,9 +283,10 @@ func buildParams(
 	return params, nil
 }
 
-// applyThinkingConfig sets thinking parameters based on the level value.
-// "adaptive" uses the adaptive thinking API (Claude 4.6+).
-// All other levels use budget_tokens which is universally supported.
+// applyThinkingConfig sets thinking parameters based on the level value and params.Model.
+// "adaptive" uses the adaptive thinking API (Claude 4.6+) at effort "high".
+// The other levels become output_config.effort with adaptive thinking on models that reject a
+// token budget (newer than 4.6), and budget_tokens on the rest.
 //
 // Anthropic API constraint: temperature must not be set when thinking is enabled.
 // budget_tokens must be strictly less than max_tokens.
@@ -297,10 +299,13 @@ func applyThinkingConfig(params *anthropic.MessageNewParams, level string) {
 	params.Temperature = anthropic.MessageNewParams{}.Temperature
 
 	if level == "adaptive" {
-		adaptive := anthropic.ThinkingConfigAdaptiveParam{}
-		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
-		params.OutputConfig = anthropic.OutputConfigParam{
-			Effort: anthropic.OutputConfigEffortHigh,
+		setAdaptiveThinking(params, anthropic.OutputConfigEffortHigh)
+		return
+	}
+
+	if !common.ClaudeTakesThinkingBudget(params.Model) {
+		if effort := levelToEffort(level); effort != "" {
+			setAdaptiveThinking(params, effort)
 		}
 		return
 	}
@@ -321,6 +326,28 @@ func applyThinkingConfig(params *anthropic.MessageNewParams, level string) {
 	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(budget)
 }
 
+func setAdaptiveThinking(params *anthropic.MessageNewParams, effort anthropic.OutputConfigEffort) {
+	adaptive := anthropic.ThinkingConfigAdaptiveParam{}
+	params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
+	params.OutputConfig = anthropic.OutputConfigParam{Effort: effort}
+}
+
+// levelToEffort maps a thinking level to output_config.effort, or "" for a level that sets none.
+func levelToEffort(level string) anthropic.OutputConfigEffort {
+	switch level {
+	case "low":
+		return anthropic.OutputConfigEffortLow
+	case "medium":
+		return anthropic.OutputConfigEffortMedium
+	case "high":
+		return anthropic.OutputConfigEffortHigh
+	case "xhigh":
+		return anthropic.OutputConfigEffortXhigh
+	default:
+		return ""
+	}
+}
+
 // levelToBudget maps a thinking level to budget_tokens.
 // Values are based on Anthropic's recommendations and community best practices:
 //
@@ -329,7 +356,7 @@ func applyThinkingConfig(params *anthropic.MessageNewParams, level string) {
 //	high   = 32,000  — complex architecture, deep analysis (diminishing returns above this)
 //	xhigh  = 64,000  — extreme reasoning, research problems, benchmarks
 //
-// Note: For Claude 4.6+, prefer adaptive thinking over manual budget_tokens.
+// Used only for models that take a budget; see common.ClaudeTakesThinkingBudget.
 func levelToBudget(level string) int {
 	switch level {
 	case "low":

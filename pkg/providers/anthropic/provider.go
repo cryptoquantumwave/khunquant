@@ -11,6 +11,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/protocoltypes"
 )
@@ -163,7 +164,7 @@ func (p *Provider) sendStreaming(
 }
 
 func (p *Provider) GetDefaultModel() string {
-	return "claude-sonnet-4.6"
+	return config.DefaultAnthropicAPIModel
 }
 
 func (p *Provider) BaseURL() string {

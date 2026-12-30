@@ -66,8 +66,8 @@ func TestClaudeProvider_ChatRoundTrip(t *testing.T) {
 
 func TestClaudeProvider_GetDefaultModel(t *testing.T) {
 	p := NewClaudeProvider("test-token")
-	if got := p.GetDefaultModel(); got != "claude-sonnet-4.6" {
-		t.Errorf("GetDefaultModel() = %q, want %q", got, "claude-sonnet-4.6")
+	if got := p.GetDefaultModel(); got != "claude-sonnet-5-6" {
+		t.Errorf("GetDefaultModel() = %q, want %q", got, "claude-sonnet-5-6")
 	}
 }
 

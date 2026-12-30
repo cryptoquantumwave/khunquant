@@ -8,7 +8,7 @@ func TestDefaultModelForProvider(t *testing.T) {
 		want     string
 	}{
 		{oauthProviderOpenAI, "openai/gpt-6.1-sol"},
-		{oauthProviderAnthropic, "anthropic/claude-sonnet-5-5"},
+		{oauthProviderAnthropic, "anthropic/claude-sonnet-5-6"},
 		{oauthProviderGoogleAntigravity, "antigravity/gemini-4-hydrogen-medium"},
 		{oauthProviderGoogleGemini, "gemini-code-assist/gemini-2.5-flash"},
 		{"unknown", ""},

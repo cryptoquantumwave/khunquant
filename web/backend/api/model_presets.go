@@ -13,7 +13,7 @@ import "github.com/cryptoquantumwave/khunquant/pkg/config"
 //   anthropic/    → Anthropic API
 //   antigravity/  → Google Antigravity (cloudcode-pa.googleapis.com)
 //
-// Last verified: 2026-12-07
+// Last verified: 2026-12-30
 // ─────────────────────────────────────────────────────────────────────────────
 
 // oauthProviderModelPresets defines the clickable model chips shown on each
@@ -37,14 +37,17 @@ var oauthProviderModelPresets = map[string][]oauthModelPreset{
 	},
 
 	// ── Anthropic ─────────────────────────────────────────────────────────────
-	// Claude 5.5 generation, released late 2026.
-	// claude-opus-5-5   = flagship long-running agentic coding & knowledge work ($5/$25/MTok)
-	// claude-sonnet-5-5 = recommended production default workhorse ($2/$10/MTok)
-	// claude-haiku-5-5  = high-volume, low-latency, fast sub-agents ($1/$5/MTok)
+	// Claude 5.6 is the current Opus and Sonnet generation; Haiku is still 5.5.
+	// claude-opus-5-6   = long-running agentic coding & knowledge work ($4/$20/MTok)
+	// claude-sonnet-5-6 = recommended production default workhorse ($2/$10/MTok)
+	// claude-haiku-5-5  = high-volume, low-latency, fast sub-agents (from $0.10/$0.50/MTok)
+	// The 5.5 Opus and Sonnet are still served, so they stay selectable.
 	oauthProviderAnthropic: {
-		{Label: "Claude Opus 5.5", ModelID: "anthropic/claude-opus-5-5"},
-		{Label: "Claude Sonnet 5.5", ModelID: config.DefaultAnthropicModel},
+		{Label: "Claude Opus 5.6", ModelID: "anthropic/claude-opus-5-6"},
+		{Label: "Claude Sonnet 5.6", ModelID: config.DefaultAnthropicModel},
 		{Label: "Claude Haiku 5.5", ModelID: "anthropic/claude-haiku-5-5"},
+		{Label: "Claude Opus 5.5", ModelID: "anthropic/claude-opus-5-5"},
+		{Label: "Claude Sonnet 5.5", ModelID: "anthropic/claude-sonnet-5-5"},
 	},
 
 	// ── Google Antigravity ────────────────────────────────────────────────────

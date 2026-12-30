@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/common"
 	"github.com/cryptoquantumwave/khunquant/pkg/providers/protocoltypes"
 )
@@ -159,7 +160,7 @@ func (p *Provider) send(ctx context.Context, requestBody map[string]any) ([]byte
 
 // GetDefaultModel returns the default model for this provider.
 func (p *Provider) GetDefaultModel() string {
-	return "claude-sonnet-4.6"
+	return config.DefaultAnthropicAPIModel
 }
 
 // buildRequestBody converts internal message format to Anthropic Messages API format.

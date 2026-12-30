@@ -55,7 +55,7 @@ The switch is the field `web_search` of the model's entry in `model_list`, and a
 by default because every search is billed:
 
 ```json
-{ "model_name": "claude", "model": "anthropic-messages/claude-sonnet-5-5", "api_key": "...", "web_search": true }
+{ "model_name": "claude", "model": "anthropic-messages/claude-sonnet-5-6", "api_key": "...", "web_search": true }
 ```
 
 With `tools.web.enabled` set to `false` no model searches. A scheduled job can search only until it has read

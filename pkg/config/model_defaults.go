@@ -13,8 +13,9 @@ package config
 const (
 	DefaultOpenAIModelName      = "gpt-6.1-sol"
 	DefaultOpenAIModel          = "openai/" + DefaultOpenAIModelName
-	DefaultAnthropicModelName   = "claude-sonnet-5.5"
-	DefaultAnthropicModel       = "anthropic/claude-sonnet-5-5"
+	DefaultAnthropicModelName   = "claude-sonnet-5.6"
+	DefaultAnthropicAPIModel    = "claude-sonnet-5-6"
+	DefaultAnthropicModel       = "anthropic/" + DefaultAnthropicAPIModel
 	DefaultAntigravityModelName = "gemini-4-hydrogen-medium"
 	DefaultAntigravityModel     = "antigravity/" + DefaultAntigravityModelName
 	DefaultGeminiModelName      = "gemini-flash-codeassist"

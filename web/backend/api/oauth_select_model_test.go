@@ -85,7 +85,7 @@ func TestDefaultModelConfigForProvider(t *testing.T) {
 		wantName   string
 	}{
 		{oauthProviderOpenAI, "oauth", "openai/gpt-6.1-sol", "gpt-6.1-sol"},
-		{oauthProviderAnthropic, "token", "anthropic/claude-sonnet-5-5", "claude-sonnet-5.5"},
+		{oauthProviderAnthropic, "token", "anthropic/claude-sonnet-5-6", "claude-sonnet-5.6"},
 		{oauthProviderGoogleAntigravity, "oauth", "antigravity/gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium"},
 	}
 	for _, tc := range cases {

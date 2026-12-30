@@ -5,7 +5,8 @@ import "strings"
 // ThinkingLevel controls how the provider sends thinking parameters.
 //
 //   - "adaptive": sends {thinking: {type: "adaptive"}} + output_config.effort (Claude 4.6+)
-//   - "low"/"medium"/"high"/"xhigh": sends {thinking: {type: "enabled", budget_tokens: N}} (all models)
+//   - "low"/"medium"/"high"/"xhigh": Claude newer than 4.6 gets adaptive thinking with that
+//     output_config.effort; older models get {thinking: {type: "enabled", budget_tokens: N}}
 //   - "off": disables thinking
 type ThinkingLevel string
 

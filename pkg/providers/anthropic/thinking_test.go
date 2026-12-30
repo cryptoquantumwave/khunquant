@@ -94,6 +94,132 @@ func TestApplyThinkingConfig_UnknownLevel(t *testing.T) {
 	}
 }
 
+// thinkingRequest builds a request for the model and returns the thinking-related part of the
+// JSON that would be sent.
+func thinkingRequest(t *testing.T, model, level string, maxTokens int) (got struct {
+	Thinking *struct {
+		Type         string `json:"type"`
+		BudgetTokens int    `json:"budget_tokens"`
+	} `json:"thinking"`
+	OutputConfig *struct {
+		Effort string `json:"effort"`
+	} `json:"output_config"`
+	Temperature *float64 `json:"temperature"`
+	MaxTokens   int      `json:"max_tokens"`
+},
+) {
+	t.Helper()
+	params, err := buildParams([]Message{{Role: "user", Content: "hello"}}, nil, model, map[string]any{
+		"max_tokens":     maxTokens,
+		"temperature":    0.7,
+		"thinking_level": level,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestBuildParams_ThinkingByModelGeneration(t *testing.T) {
+	levels := map[string]int{"low": 4096, "medium": 16384, "high": 32000, "xhigh": 64000}
+
+	newer := []string{
+		"claude-opus-4-7",
+		"claude-opus-4.8",
+		"claude-sonnet-5",
+		"claude-sonnet-5.5",
+		"claude-haiku-5-5",
+		"claude-fable-5-1",
+	}
+	for _, model := range newer {
+		for level := range levels {
+			t.Run(model+"/"+level, func(t *testing.T) {
+				got := thinkingRequest(t, model, level, 200000)
+
+				if got.Thinking == nil || got.Thinking.Type != "adaptive" {
+					t.Fatalf("thinking = %+v, want type adaptive", got.Thinking)
+				}
+				if got.Thinking.BudgetTokens != 0 {
+					t.Errorf("budget_tokens = %d, want none", got.Thinking.BudgetTokens)
+				}
+				if got.OutputConfig == nil || got.OutputConfig.Effort != level {
+					t.Errorf("output_config = %+v, want effort %q", got.OutputConfig, level)
+				}
+				if got.Temperature != nil {
+					t.Errorf("temperature = %v, want none", *got.Temperature)
+				}
+			})
+		}
+	}
+
+	older := []string{
+		"claude-3-5-sonnet-20241022",
+		"claude-sonnet-4-20250514",
+		"claude-haiku-4-5-20251001",
+		"claude-sonnet-4.6",
+		"claude-opus-4-6",
+		"claude-mythos-preview",
+	}
+	for _, model := range older {
+		for level, budget := range levels {
+			t.Run(model+"/"+level, func(t *testing.T) {
+				got := thinkingRequest(t, model, level, 200000)
+
+				if got.Thinking == nil || got.Thinking.Type != "enabled" {
+					t.Fatalf("thinking = %+v, want type enabled", got.Thinking)
+				}
+				if got.Thinking.BudgetTokens != budget {
+					t.Errorf("budget_tokens = %d, want %d", got.Thinking.BudgetTokens, budget)
+				}
+				if got.OutputConfig != nil {
+					t.Errorf("output_config = %+v, want none", got.OutputConfig)
+				}
+				if got.Temperature != nil {
+					t.Errorf("temperature = %v, want none", *got.Temperature)
+				}
+			})
+		}
+	}
+}
+
+func TestBuildParams_ThinkingOnNewerModel(t *testing.T) {
+	const model = "claude-sonnet-5-5"
+
+	t.Run("adaptive stays at effort high", func(t *testing.T) {
+		got := thinkingRequest(t, model, "adaptive", 16000)
+		if got.Thinking == nil || got.Thinking.Type != "adaptive" {
+			t.Fatalf("thinking = %+v, want type adaptive", got.Thinking)
+		}
+		if got.OutputConfig == nil || got.OutputConfig.Effort != "high" {
+			t.Errorf("output_config = %+v, want effort high", got.OutputConfig)
+		}
+	})
+
+	t.Run("max_tokens below the old budget", func(t *testing.T) {
+		got := thinkingRequest(t, model, "high", 4096)
+		if got.Thinking == nil || got.Thinking.Type != "adaptive" || got.Thinking.BudgetTokens != 0 {
+			t.Fatalf("thinking = %+v, want adaptive with no budget", got.Thinking)
+		}
+		if got.MaxTokens != 4096 {
+			t.Errorf("max_tokens = %d, want 4096", got.MaxTokens)
+		}
+	})
+
+	t.Run("unknown level", func(t *testing.T) {
+		got := thinkingRequest(t, model, "unknown", 16000)
+		if got.Thinking != nil || got.OutputConfig != nil {
+			t.Errorf("thinking = %+v, output_config = %+v, want neither", got.Thinking, got.OutputConfig)
+		}
+	})
+}
+
 func TestLevelToBudget(t *testing.T) {
 	tests := []struct {
 		name  string

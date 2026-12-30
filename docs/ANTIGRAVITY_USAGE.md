@@ -64,10 +64,14 @@ If you are deploying via Coolify or Docker, follow these steps to test:
 
 ## 5. Summary of Working Models
 
-Verified with live chat calls on a consumer account (2026-12-07):
+Verified with live chat calls on a consumer account (Hydrogen 2026-12-07, Helium 2026-12-30):
 *   `gemini-4-hydrogen-medium` (Default)
 *   `gemini-4-hydrogen-low`
 *   `gemini-4-hydrogen-high`
 *   `gemini-4-hydrogen-xhigh`
+*   `gemini-helium-high`
+*   `gemini-helium-xhigh`
+*   `gemini-helium-medium`
+*   `gemini-helium-low`
 
 Paid plans may offer more models. Run `khunquant auth models` to see what your account has; IDs ending in `-disabled` are not available to it.

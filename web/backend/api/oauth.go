@@ -959,6 +959,12 @@ func defaultModelConfigForProvider(provider, authMethod string) config.ModelConf
 }
 
 func modelNameFromPreset(provider, modelID string) string {
+	// An Antigravity Gemini model is saved under its API ID, not its label: Google
+	// renames the labels ("Gemini 4 Hydrogen" is now "Gemini Hydrogen"), and the
+	// saved name must keep matching config.DefaultAntigravityModelName.
+	if id, ok := strings.CutPrefix(modelID, "antigravity/"); ok && strings.HasPrefix(id, "gemini-") {
+		return id
+	}
 	for _, p := range oauthProviderModelPresets[provider] {
 		if p.ModelID == modelID {
 			slug := strings.ToLower(p.Label)

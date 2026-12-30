@@ -56,25 +56,29 @@ var oauthProviderModelPresets = map[string][]oauthModelPreset{
 	// The list covers every subscription tier, so keep a model while Antigravity
 	// still offers it to some plan, even if your own account cannot call it.
 	//
-	// Verification (2026-12-07): the Hydrogen IDs answered a live call on a
-	// consumer account. Carbon and Neon are paid-plan models whose IDs follow the
-	// same naming (Google documents gemini-4-neon-xhigh); they and the remaining
-	// entries could not be called from that account.
+	// Verification: the Hydrogen (2026-12-07) and Helium (2026-12-30) IDs answered
+	// a live call on a consumer account. Carbon and Neon are paid-plan models
+	// whose IDs follow the same naming (Google documents gemini-4-neon-xhigh);
+	// they and the remaining entries could not be called from that account.
 	oauthProviderGoogleAntigravity: {
-		{Label: "Gemini 4 Hydrogen (Medium)", ModelID: config.DefaultAntigravityModel},
-		{Label: "Gemini 4 Hydrogen (High)", ModelID: "antigravity/gemini-4-hydrogen-high"},
-		{Label: "Gemini 4 Hydrogen (XHigh)", ModelID: "antigravity/gemini-4-hydrogen-xhigh"},
-		{Label: "Gemini 4 Hydrogen (Low)", ModelID: "antigravity/gemini-4-hydrogen-low"},
-		{Label: "Gemini 4 Carbon (High)", ModelID: "antigravity/gemini-4-carbon-high"},
-		{Label: "Gemini 4 Carbon (Medium)", ModelID: "antigravity/gemini-4-carbon-medium"},
-		{Label: "Gemini 4 Carbon (Low)", ModelID: "antigravity/gemini-4-carbon-low"},
-		{Label: "Gemini 4 Neon (XHigh)", ModelID: "antigravity/gemini-4-neon-xhigh"},
-		{Label: "Gemini 4 Neon (High)", ModelID: "antigravity/gemini-4-neon-high"},
-		{Label: "Gemini 4 Neon (Medium)", ModelID: "antigravity/gemini-4-neon-medium"},
-		{Label: "Gemini 4 Neon (Low)", ModelID: "antigravity/gemini-4-neon-low"},
-		{Label: "Gemini 4 Argon (High)", ModelID: "antigravity/gemini-4-argon-high"},
-		{Label: "Gemini 4 Argon (Medium)", ModelID: "antigravity/gemini-4-argon-medium"},
-		{Label: "Gemini 4 Argon (Low)", ModelID: "antigravity/gemini-4-argon-low"},
+		{Label: "Gemini Hydrogen (Medium)", ModelID: config.DefaultAntigravityModel},
+		{Label: "Gemini Hydrogen (High)", ModelID: "antigravity/gemini-4-hydrogen-high"},
+		{Label: "Gemini Hydrogen (XHigh)", ModelID: "antigravity/gemini-4-hydrogen-xhigh"},
+		{Label: "Gemini Hydrogen (Low)", ModelID: "antigravity/gemini-4-hydrogen-low"},
+		{Label: "Gemini Helium (High)", ModelID: "antigravity/gemini-helium-high"},
+		{Label: "Gemini Helium (XHigh)", ModelID: "antigravity/gemini-helium-xhigh"},
+		{Label: "Gemini Helium (Medium)", ModelID: "antigravity/gemini-helium-medium"},
+		{Label: "Gemini Helium (Low)", ModelID: "antigravity/gemini-helium-low"},
+		{Label: "Gemini Carbon (High)", ModelID: "antigravity/gemini-4-carbon-high"},
+		{Label: "Gemini Carbon (Medium)", ModelID: "antigravity/gemini-4-carbon-medium"},
+		{Label: "Gemini Carbon (Low)", ModelID: "antigravity/gemini-4-carbon-low"},
+		{Label: "Gemini Neon (XHigh)", ModelID: "antigravity/gemini-4-neon-xhigh"},
+		{Label: "Gemini Neon (High)", ModelID: "antigravity/gemini-4-neon-high"},
+		{Label: "Gemini Neon (Medium)", ModelID: "antigravity/gemini-4-neon-medium"},
+		{Label: "Gemini Neon (Low)", ModelID: "antigravity/gemini-4-neon-low"},
+		{Label: "Gemini Argon (High)", ModelID: "antigravity/gemini-4-argon-high"},
+		{Label: "Gemini Argon (Medium)", ModelID: "antigravity/gemini-4-argon-medium"},
+		{Label: "Gemini Argon (Low)", ModelID: "antigravity/gemini-4-argon-low"},
 		{Label: "Claude Sonnet 5.5 (High)", ModelID: "antigravity/claude-sonnet-5-5-high"},
 		{Label: "Claude Sonnet 5.5 (Medium)", ModelID: "antigravity/claude-sonnet-5-5-medium"},
 		{Label: "Claude Opus 5.5 (High)", ModelID: "antigravity/claude-opus-5-5-high"},

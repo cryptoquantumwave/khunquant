@@ -57,6 +57,11 @@ func TestModelNameFromPreset(t *testing.T) {
 		{oauthProviderAnthropic, "anthropic/claude-opus-5-5", "claude-opus-5.5"},
 		{oauthProviderAnthropic, "anthropic/claude-sonnet-5-5", "claude-sonnet-5.5"},
 		{oauthProviderGoogleAntigravity, "antigravity/gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium"},
+		// Antigravity Gemini → API ID, whatever the label says
+		{oauthProviderGoogleAntigravity, "antigravity/gemini-4-carbon-high", "gemini-4-carbon-high"},
+		{oauthProviderGoogleAntigravity, "antigravity/gemini-helium-xhigh", "gemini-helium-xhigh"},
+		// Antigravity non-Gemini → label slug
+		{oauthProviderGoogleAntigravity, "antigravity/claude-opus-5-5-high", "claude-opus-5.5-high"},
 		// Not in presets → suffix after last /
 		{oauthProviderOpenAI, "openai/future-model", "future-model"},
 		// No / → returned as-is

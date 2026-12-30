@@ -421,12 +421,12 @@ func GetChannelAllowFrom(ch any) []string {
 
 func (c *OpenClawConfig) GetDefaultModel() (provider, model string) {
 	if c.Agents == nil || c.Agents.Defaults == nil || c.Agents.Defaults.Model == nil {
-		return "anthropic", "claude-sonnet-4-20250514"
+		return "anthropic", config.DefaultAnthropicAPIModel
 	}
 
 	primary := c.Agents.Defaults.Model.GetPrimary()
 	if primary == "" {
-		return "anthropic", "claude-sonnet-4-20250514"
+		return "anthropic", config.DefaultAnthropicAPIModel
 	}
 
 	parts := strings.Split(primary, "/")

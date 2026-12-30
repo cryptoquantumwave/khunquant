@@ -565,8 +565,8 @@ func TestGetDefaultModelWithNoDefaults(t *testing.T) {
 	if provider != "anthropic" {
 		t.Errorf("expected default provider 'anthropic', got '%s'", provider)
 	}
-	if model != "claude-sonnet-4-20250514" {
-		t.Errorf("expected default model 'claude-sonnet-4-20250514', got '%s'", model)
+	if model != "claude-sonnet-5-6" {
+		t.Errorf("expected default model 'claude-sonnet-5-6', got '%s'", model)
 	}
 }
 

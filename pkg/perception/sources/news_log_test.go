@@ -2,10 +2,13 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 )
 
 func TestNews_ARunSaysWhatCameOfEveryPage(t *testing.T) {
@@ -60,5 +63,53 @@ func TestNewsRunLog_IsBounded(t *testing.T) {
 	l.write()
 	if tap.count("+7 more") != 1 || tap.count(strings.Repeat("d", newsLogDomain+1)) != 0 || tap.count("irrelevant") != newsLogPages {
 		t.Errorf("unbounded line")
+	}
+}
+
+// A search and a parse that fail are named with why, and with nothing the provider said.
+func TestNews_ARunSaysWhatCameOfEverySearch(t *testing.T) {
+	tap := tapNews(t)
+	m := &fakeModel{err: &NewsCallError{Class: "rate_limit", Cause: errors.New("SECRET")}, links: map[string][]string{}}
+	r := newRig(t, oneAsset, func(o *NewsOptions) { o.Model = m })
+	r.article("BTC", "https://news.example.com/a", "x")
+	r.llm.reply = func(string) (string, error) { return "", &NewsCallError{Class: "deadline"} }
+	r.src.Run(context.Background(), r.out)
+
+	m.err = fmt.Errorf("%w (SECRET)", proactive.ErrTurnSkipped)
+	r.search.err = ErrNewsSearchRefused
+	r.src.Run(context.Background(), r.out)
+
+	m.err = errors.New("SECRET")
+	r.search.err = errors.New("SECRET")
+	r.llm.reply = func(string) (string, error) { return "", &NewsCallError{Class: "SECRET text of a provider"} }
+	r.src.Run(context.Background(), r.out)
+	m.err, r.search.err = nil, nil
+	m.links["BTC"] = []string{"https://other.sample.org/b"}
+	r.fetch.pages["https://other.sample.org/b"] = "y"
+	r.src.Run(context.Background(), r.out)
+
+	for _, want := range []string{
+		"BTC model failed:rate_limit; BTC engine ok links=1", "example.com parse_failed:deadline",
+		"BTC model failed:no_budget; BTC engine failed:refused", "BTC model failed:failed; BTC engine failed:failed",
+		"BTC model ok links=1", "sample.org parse_failed:failed",
+	} {
+		if tap.count(want) == 0 {
+			t.Errorf("no %q in the log", want)
+		}
+	}
+	if tap.count("SECRET") != 0 {
+		t.Error("the provider's text is in the log")
+	}
+}
+
+func TestNewsRunLog_SearchesAreBounded(t *testing.T) {
+	tap := tapNews(t)
+	l := newsRunLog{maxSearches: 3}
+	for range 5 {
+		l.search("BTC", "engine", "ok links=1")
+	}
+	l.write()
+	if tap.count("BTC engine") != 3 || tap.count("+2 more") != 1 {
+		t.Errorf("unbounded searches")
 	}
 }

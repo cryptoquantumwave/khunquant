@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/cognition"
@@ -99,11 +100,13 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 	ensureNewsSpec(ctx, rt.triggers)
 
 	cfg := d.Cfg.Proactive.News
+	// One warning a run: the calls of a run are all within its run limit of each other.
+	failures := &newsFailures{now: d.Shared.clk().Now, window: time.Duration(cfg.RunSeconds) * time.Second}
 	src := sources.NewNews(sources.NewsOptions{
-		Model:    newsModel{sched: d.Cognition.sched, can: d.AgentLoop.CanSearchNews, run: d.AgentLoop.SearchNewsLinks},
+		Model:    newsModel{sched: d.Cognition.sched, can: d.AgentLoop.CanSearchNews, run: d.AgentLoop.SearchNewsLinks, failures: failures},
 		Search:   newsEngine(search),
 		Fetch:    newsFetcher{t: fetch},
-		Complete: newsCompleter{sched: d.Cognition.sched, run: d.AgentLoop.CompleteLight},
+		Complete: newsCompleter{sched: d.Cognition.sched, run: d.AgentLoop.CompleteLight, failures: failures},
 		Seen:     store,
 		Assets:   rt.newsAssets(prof),
 		Active:   newsActive(prof),
@@ -216,12 +219,16 @@ func (f newsFetcher) Fetch(ctx context.Context, rawURL string, maxChars int) (st
 type newsCompleter struct {
 	sched *cognition.Scheduler
 	run   func(ctx context.Context, system, prompt string, maxTokens int) (string, providers.UsageInfo, error)
+
+	failures *newsFailures
 }
 
 func (c newsCompleter) Complete(ctx context.Context, system, prompt string, maxTokens int) (string, error) {
-	return newsJob(ctx, c.sched, turnNewsParse, newsParseDeadline, func(jctx context.Context) (string, providers.UsageInfo, error) {
-		return c.run(jctx, system, prompt, maxTokens)
-	})
+	reply, err := newsJob(ctx, c.sched, turnNewsParse, newsParseDeadline,
+		func(jctx context.Context) (string, providers.UsageInfo, error) {
+			return c.run(jctx, system, prompt, maxTokens)
+		})
+	return reply, c.failures.classify(turnNewsParse, err)
 }
 
 // newsModel is the search by the owner's own model (AgentLoop.SearchNewsLinks), a budgeted
@@ -230,14 +237,77 @@ type newsModel struct {
 	sched *cognition.Scheduler
 	can   func() bool
 	run   func(ctx context.Context, symbol, eventType string) ([]string, providers.UsageInfo, error)
+
+	failures *newsFailures
 }
 
 func (m newsModel) Available() bool { return m.can() }
 
 func (m newsModel) SearchNews(ctx context.Context, symbol, eventType string) ([]string, error) {
-	return newsJob(ctx, m.sched, turnNewsSearch, newsSearchDeadline, func(jctx context.Context) ([]string, providers.UsageInfo, error) {
-		return m.run(jctx, symbol, eventType)
-	})
+	links, err := newsJob(ctx, m.sched, turnNewsSearch, newsSearchDeadline,
+		func(jctx context.Context) ([]string, providers.UsageInfo, error) {
+			return m.run(jctx, symbol, eventType)
+		})
+	return links, m.failures.classify(turnNewsSearch, err)
+}
+
+// newsErrorLen bounds the provider's error text in the warning.
+const newsErrorLen = 500
+
+// newsFailures turns the error of a failed news model call into what the source may be
+// told, its class alone, and warns with the provider's error (the logger redacts the
+// registered secrets), once in a window.
+type newsFailures struct {
+	now    func() time.Time
+	window time.Duration
+
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (f *newsFailures) classify(kind proactive.TurnKind, err error) error {
+	// A call that was not made keeps its own error.
+	if err == nil || errors.Is(err, proactive.ErrTurnSkipped) {
+		return err
+	}
+	class := newsErrorClass(err)
+	if f != nil && !errors.Is(err, context.Canceled) && f.due() {
+		// Redacted before the cut, which could otherwise leave part of a secret.
+		text := logger.Redact(err.Error())
+		if len(text) > newsErrorLen {
+			text = strings.ToValidUTF8(text[:newsErrorLen], "")
+		}
+		logger.WarnCF("perception", "A news model call failed",
+			map[string]any{"call": string(kind), "class": class, "error": text})
+	}
+	return &sources.NewsCallError{Class: class, Cause: err}
+}
+
+func (f *newsFailures) due() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.now()
+	if !f.last.IsZero() && now.Sub(f.last) < f.window {
+		return false
+	}
+	f.last = now
+	return true
+}
+
+// newsErrorClass is one word for why a model call failed: "deadline", the providers'
+// failover reason, or "failed".
+func newsErrorClass(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline"
+	}
+	var failover *providers.FailoverError
+	if !errors.As(err, &failover) {
+		failover = providers.ClassifyError(err, "", "")
+	}
+	if failover == nil || failover.Reason == providers.FailoverUnknown {
+		return "failed"
+	}
+	return string(failover.Reason)
 }
 
 // newsJob runs one model call as a budgeted job of the given kind and returns its result.

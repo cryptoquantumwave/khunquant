@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,6 +113,19 @@ type NewsModelSearcher interface {
 	// eventType is "" for news of any kind.
 	SearchNews(ctx context.Context, symbol, eventType string) ([]string, error)
 }
+
+// NewsCallError is a NewsModelSearcher's or NewsCompleter's error for a model call that
+// failed. Class is one word of the caller's own for why, such as "rate_limit" or
+// "deadline". Its text holds nothing of what the provider said; Cause is there to be matched
+// with errors.Is and is never printed here.
+type NewsCallError struct {
+	Class string
+	Cause error
+}
+
+func (e *NewsCallError) Error() string { return "news: the model call failed (" + e.Class + ")" }
+
+func (e *NewsCallError) Unwrap() error { return e.Cause }
 
 // NewsPageError is a NewsFetcher's error for a page that answered, but not with something
 // to read. It holds the status and nothing of the page.
@@ -452,6 +466,7 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 	b.dayLeft = n.o.MaxParsesPerDay - used
 
 	assets := n.pickAssets(n.o.Assets(ctx))
+	b.log.maxSearches = len(assets) + 2
 	sum := newsSearches{assets: len(assets), engine: n.o.Search != nil, model: n.o.Model != nil && n.o.Model.Available()}
 	byModel := map[string]bool{}
 	if sum.model {
@@ -601,22 +616,23 @@ func (n *News) emitHealth(out perception.Emitter, now time.Time, p SourceHealthP
 // find returns the links for one asset and adds what came of the searches to sum: the
 // model's when it is this asset's turn, else, and when that brought none, our engine's. An
 // engine that refused is not asked again in the run.
-func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, day string, sum *newsSearches) []string {
+func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, b *runBudget, sum *newsSearches) []string {
 	if byModel {
 		urls, err := n.o.Model.SearchNews(ctx, a.Symbol, "")
+		b.log.search(a.Symbol, "model", modelOutcome(len(urls), err))
 		if errors.Is(err, proactive.ErrTurnSkipped) {
 			n.budgetSkipped.Add(1) // no call was made: it neither failed nor counts, and the asset keeps its turn
 		} else {
 			n.turn++
 			n.modelTurn[a.Symbol] = n.turn
-			n.modelSearched(ctx, day, err, sum)
+			n.modelSearched(ctx, b.day, err, sum)
 		}
 		if err == nil && len(urls) > 0 {
 			sum.links += len(urls)
 			return urls
 		}
 	}
-	return n.engine(ctx, a.Symbol+" news", sum)
+	return n.engine(ctx, a.Symbol, a.Symbol+" news", b, sum)
 }
 
 // modelSearched counts a search the model was asked to make.
@@ -633,8 +649,9 @@ func (n *News) modelSearched(ctx context.Context, day string, err error, sum *ne
 	sum.modelAnswered++
 }
 
-// engine asks our search engine, when there is one that has not refused in this run.
-func (n *News) engine(ctx context.Context, query string, sum *newsSearches) []string {
+// engine asks our search engine about asset, when there is one that has not refused in this
+// run.
+func (n *News) engine(ctx context.Context, asset, query string, b *runBudget, sum *newsSearches) []string {
 	if n.o.Search == nil || sum.refused > 0 || ctx.Err() != nil {
 		return nil
 	}
@@ -642,11 +659,15 @@ func (n *News) engine(ctx context.Context, query string, sum *newsSearches) []st
 	urls, err := n.o.Search.Search(ctx, query, NewsSearchCount)
 	if err != nil {
 		n.searchFailed.Add(1)
+		why := "failed"
 		if errors.Is(err, ErrNewsSearchRefused) {
 			sum.refused++
+			why = "refused"
 		}
+		b.log.search(asset, "engine", "failed:"+why)
 		return nil
 	}
+	b.log.search(asset, "engine", "ok links="+strconv.Itoa(len(urls)))
 	n.searched.Add(1)
 	sum.answered++
 	sum.links += len(urls)
@@ -666,7 +687,7 @@ func (n *News) followUp(ctx context.Context, g newsGroup, b *runBudget, sum *new
 	var urls []string
 	engine := n.o.Search != nil && sum.refused == 0
 	if engine {
-		urls = n.engine(ctx, g.asset+" "+g.eventType+" news", sum)
+		urls = n.engine(ctx, g.asset, g.asset+" "+g.eventType+" news", b, sum)
 	}
 	asked := engine
 	if !n.elsewhere(ctx, g, urls) && ctx.Err() == nil && n.o.Model != nil && n.o.Model.Available() && b.parses >= 2 {
@@ -675,6 +696,7 @@ func (n *News) followUp(ctx context.Context, g newsGroup, b *runBudget, sum *new
 			n.storeFailed.Add(1)
 		} else if used < n.o.MaxParsesPerDay {
 			found, err := n.o.Model.SearchNews(ctx, g.asset, g.eventType)
+			b.log.search(g.asset, "model", modelOutcome(len(found), err))
 			if errors.Is(err, proactive.ErrTurnSkipped) {
 				n.budgetSkipped.Add(1)
 			} else {
@@ -802,7 +824,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 	if !followUp() { // b.want is set here only by a group carried over
 		return
 	}
-	urls := n.find(ctx, a, byModel, b.day, sum)
+	urls := n.find(ctx, a, byModel, b, sum)
 	b.log.links += len(urls)
 	if !read(urls) || !followUp() {
 		return
@@ -838,7 +860,7 @@ func (n *News) read(ctx context.Context, out perception.Emitter, a NewsAsset, li
 		// Not marked: a call that failed (or ran out of time) may work next hour. The
 		// day's count already holds it, so a page that always fails cannot loop.
 		n.discarded.Add(1)
-		b.log.page(domain, "parse_failed")
+		b.log.page(domain, "parse_failed:"+newsCallClass(err))
 		return ctx.Err() == nil
 	}
 	n.parsed.Add(1)

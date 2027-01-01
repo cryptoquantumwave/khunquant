@@ -76,3 +76,34 @@ override `agents.defaults`:
 
 Set `context_window` to what the server can really serve in memory, not the model's theoretical maximum (a 262144-token model may only be run with 131072). A smaller `max_tokens` frees window for the conversation. Nothing asks the server for its context
 length, so a model that is not listed here uses the defaults above.
+
+## Finding out what happened (gateway log file)
+
+The web console's Logs page shows only the last 200 lines and starts empty after a restart. The web
+launcher also writes the gateway's output to `logs/gateway.log` in the KhunQuant home
+(`~/.khunquant/logs/gateway.log`, or `$KHUNQUANT_HOME/logs/gateway.log`).
+
+- Each line starts with the date and time. Lines starting `---- launcher:` mark a launcher start or
+  stop and a gateway start or exit.
+- At 5 MB the file is renamed to `gateway.log.1`, and so on; 4 files are kept (about 20 MB).
+- The directory and files are readable by their owner only. Registered credentials and common token
+  shapes are hidden, and full tool results (`result_b64`) are left out. The log still holds account
+  data and parts of your conversations, so read it through before you share it.
+- "Clear" on the Logs page clears the page, not the file.
+- If the disk is full or read-only, the launcher warns once and tries again later; the gateway keeps
+  running.
+
+To resize or switch it off, edit `launcher-config.json` (next to your `config.json`) and restart the
+launcher:
+
+```json
+{
+  "gateway_log": { "enabled": true, "max_size_mb": 5, "max_files": 4 }
+}
+```
+
+`"enabled": false` stops new writes; it does not delete files already there.
+
+Only output the launcher receives is written. `khunquant gateway` started by hand or by a service
+manager prints to its own terminal or journal and writes nothing here. The same applies to a gateway
+that was already running when the launcher started.

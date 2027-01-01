@@ -86,6 +86,7 @@ type proactiveState struct {
 // Close releases the launcher's handle on the shared proactive database. It is
 // safe to call more than once and on a handler that never opened it.
 func (h *Handler) Close() error {
+	h.gatewayLog.Close()
 	h.proactive.closeStreams() // the launcher's shutdown hook for the live streams
 	h.proactive.storeMu.Lock()
 	h.proactive.stores = nil

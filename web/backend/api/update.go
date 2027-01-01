@@ -170,12 +170,20 @@ func findLauncherBinary() (string, error) {
 func (h *Handler) launcherRestart(launcherPath string) error {
 	gateway.mu.Lock()
 	previousCmd := gateway.cmd
+	outputDone := gateway.outputDone
 	gateway.mu.Unlock()
-	if previousCmd != nil {
-		_ = stopGatewayProcessForRestart(previousCmd)
+	if previousCmd != nil && stopGatewayProcessForRestart(previousCmd) == nil && outputDone != nil {
+		// The process is gone but its last lines may still be on the way.
+		select {
+		case <-outputDone:
+		case <-time.After(gatewayRestartForceKillWindow):
+		}
 	}
 	// Replace the current process with the new launcher binary.
 	// os.Args preserves flags like -port, -public, config path.
+	// Exec runs nothing of this process again, so put the log on disk first.
+	h.gatewayLog.Markerf("restarting the launcher after an update")
+	h.gatewayLog.Flush()
 	return syscall.Exec(launcherPath, os.Args, os.Environ())
 }
 

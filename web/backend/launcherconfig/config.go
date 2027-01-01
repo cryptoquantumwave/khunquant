@@ -36,6 +36,42 @@ type Config struct {
 	// reverse proxy. An explicit setting, not X-Forwarded-Proto: that header
 	// is written by the client unless a proxy overwrites it.
 	BehindTLSProxy bool `json:"behind_tls_proxy,omitempty"`
+	// GatewayLog sets the file the launcher keeps the gateway's output in.
+	// Absent means on, with the default size.
+	GatewayLog *GatewayLog `json:"gateway_log,omitempty"`
+}
+
+// GatewayLog is the gateway_log setting. Zero values mean the default.
+type GatewayLog struct {
+	Enabled   *bool `json:"enabled,omitempty"`
+	MaxSizeMB int   `json:"max_size_mb,omitempty"` // per file
+	MaxFiles  int   `json:"max_files,omitempty"`   // the current file included
+}
+
+const (
+	defaultGatewayLogSizeMB = 5
+	maxGatewayLogSizeMB     = 100
+	defaultGatewayLogFiles  = 4
+	maxGatewayLogFiles      = 20
+)
+
+// GatewayLogSettings resolves GatewayLog. Out-of-range sizes are clamped, not
+// rejected: a config that fails to load is replaced by the defaults and saved
+// over, which would lose the access settings.
+func (c Config) GatewayLogSettings() (enabled bool, maxBytes int64, maxFiles int) {
+	var g GatewayLog
+	if c.GatewayLog != nil {
+		g = *c.GatewayLog
+	}
+	size, files := g.MaxSizeMB, g.MaxFiles
+	if size <= 0 {
+		size = defaultGatewayLogSizeMB
+	}
+	if files <= 0 {
+		files = defaultGatewayLogFiles
+	}
+	size, files = min(size, maxGatewayLogSizeMB), min(files, maxGatewayLogFiles)
+	return g.Enabled == nil || *g.Enabled, int64(size) << 20, files
 }
 
 // Default returns default launcher settings.

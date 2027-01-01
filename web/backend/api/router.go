@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/web/backend/gatewaylog"
 	"github.com/cryptoquantumwave/khunquant/web/backend/launcherconfig"
 	"github.com/cryptoquantumwave/khunquant/web/backend/middleware"
 )
@@ -29,6 +30,12 @@ type Handler struct {
 	sessions                   *middleware.SessionStore
 	dashboardPasswordHash      string
 	proactive                  proactiveState
+	gatewayLog                 *gatewaylog.Sink // nil when switched off
+}
+
+// SetGatewayLog keeps the gateway's output in sink as well.
+func (h *Handler) SetGatewayLog(sink *gatewaylog.Sink) {
+	h.gatewayLog = sink
 }
 
 // NewHandler creates an instance of the API handler.

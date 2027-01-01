@@ -392,7 +392,7 @@ func (c *Composer) ask(ctx context.Context, m attention.Message, items []attenti
 	if err != nil {
 		return "", err
 	}
-	return note, attention.CheckVoice(note, items)
+	return note, attention.CheckVoice(note, items, c.Thai != nil && c.Thai())
 }
 
 // maxFactLines and maxOutside bound a message of code's that the agent may write.

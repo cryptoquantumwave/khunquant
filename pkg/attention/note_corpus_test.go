@@ -74,7 +74,7 @@ func TestCheckVoice_RealTexts(t *testing.T) {
 		if c.direction == already {
 			cand.Evidence = map[string]any{"direction": "above", proactive.EvidenceAlready: true}
 		}
-		if err := CheckVoice(c.note, []Item{{Candidate: cand}}); BrokenRule(err) != c.rule || (err != nil) != (c.rule != "") {
+		if err := CheckVoice(c.note, []Item{{Candidate: cand}}, false); BrokenRule(err) != c.rule || (err != nil) != (c.rule != "") {
 			t.Errorf("%s\nrefused: %v, want rule %q", c.note, err, c.rule)
 		}
 	}
@@ -145,7 +145,7 @@ func TestCheckVoice_InTheStyleOfTheRealTexts(t *testing.T) {
 		if c.say != nil {
 			it.Say = [][]string{c.say}
 		}
-		if err := CheckVoice(c.note, []Item{it}); BrokenRule(err) != c.rule || (err != nil) != (c.rule != "") {
+		if err := CheckVoice(c.note, []Item{it}, false); BrokenRule(err) != c.rule || (err != nil) != (c.rule != "") {
 			t.Errorf("%s\nrefused: %v, want rule %q", c.note, err, c.rule)
 		}
 	}
@@ -214,12 +214,13 @@ func TestRules_HaveAPhrase(t *testing.T) {
 		"code: ABCD", "K7QF", "www.example.com", "it is 7", "it is eighty", "ETH is over", "it fell", "it just crossed",
 		"it was so at 04:59", "it is over", "it was sold",
 	} {
-		r := BrokenRule(CheckVoice(note, item))
+		r := BrokenRule(CheckVoice(note, item, false))
 		seen[r] = true
 		if r == "" || r.Phrase() == "" || strings.Contains(r.Phrase(), "ABCD") {
 			t.Errorf("%q: rule %q, phrase %q", note, r, r.Phrase())
 		}
 	}
+	seen[BrokenRule(CheckVoice("ของ 稳定", item, true))] = true
 	for r := range rulePhrases {
 		if !seen[r] {
 			t.Errorf("no text here breaks %q", r)

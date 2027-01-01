@@ -49,7 +49,7 @@ var endings = []struct {
 
 func check(note string, m wording.Message) error {
 	return attention.CheckVoice(note, []attention.Item{{Say: m.Say, Candidate: proactive.Candidate{Title: m.Facts, Facts: m.Facts,
-		Evidence: map[string]any{proactive.EvidenceOutcome: m.Outcome}}}})
+		Evidence: map[string]any{proactive.EvidenceOutcome: m.Outcome}}}}, false)
 }
 
 // What code says of each ending, pinned.

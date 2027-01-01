@@ -24,14 +24,20 @@ import (
 // A text that fails is refused whole and never repaired; the template goes out instead.
 
 // CheckVoice says whether note may lead a message about items. It is CheckNote and the
-// comparison with the items' facts. An empty note passes.
-func CheckVoice(note string, items []Item) error {
+// comparison with the items' facts. thai says that the owner is written to in Thai, which
+// also limits the scripts of the note (checkScript). An empty note passes.
+func CheckVoice(note string, items []Item, thai bool) error {
 	if err := CheckNote(note); err != nil {
 		return err
 	}
 	note = strings.TrimSpace(note)
 	if note == "" {
 		return nil
+	}
+	if thai {
+		if err := checkScript(note, items); err != nil {
+			return err
+		}
 	}
 	facts := itemsText(items)
 	noteRest, factsRest, err := checkMoments(asciiDigits(note), asciiDigits(facts))
@@ -54,6 +60,29 @@ func CheckVoice(note string, items []Item) error {
 		return err
 	}
 	return checkSaid(note, items)
+}
+
+// checkScript refuses, in a note to an owner written to in Thai, a word with letters of a
+// script other than Thai and Latin, unless the model was given that word. Common and
+// Inherited letters (µ, ℹ, a length mark) belong to no script.
+func checkScript(note string, items []Item) error {
+	var told strings.Builder
+	for _, it := range items {
+		if it.Candidate.Trust != proactive.TrustUntrusted {
+			told.WriteString(it.Candidate.Subject + "\n" + it.Candidate.Title + "\n" + it.Candidate.Facts + "\n")
+		}
+	}
+	foreign := func(r rune) bool {
+		return unicode.IsLetter(r) && !unicode.In(r, unicode.Thai, unicode.Latin, unicode.Common, unicode.Inherited)
+	}
+	words := strings.FieldsFunc(note, func(r rune) bool { return !foreign(r) && !unicode.IsMark(r) })
+	for _, w := range words {
+		w = strings.TrimLeftFunc(w, unicode.IsMark) // the mark of a Thai letter before the word
+		if w != "" && !strings.Contains(told.String(), w) {
+			return refuse(RuleScript, "note has a word of another script (%s)", w)
+		}
+	}
+	return nil
 }
 
 // itemsText is all the code's text about items. The Quote is not in it: it came from

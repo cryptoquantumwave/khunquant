@@ -640,7 +640,7 @@ func noWords(err error) {
 func (o *Outbox) takeWords(m Message, items []Item, composed Message, lead func(note string) Message) (Message, wording.Reason, bool) {
 	// The compose step ran: a refused note leaves the template, as a silent turn does.
 	note, why := strings.TrimSpace(composed.Note), composed.Why
-	if err := CheckVoice(note, items); err != nil {
+	if err := CheckVoice(note, items, o.thai()); err != nil {
 		// A note that could pass for system text or a card, or that says what the facts do
 		// not, never reaches the owner, whatever the composer was: the message goes out as
 		// the code wrote it.

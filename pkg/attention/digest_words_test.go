@@ -186,7 +186,7 @@ func TestDigestWords_ADueRunIsNoPurchase(t *testing.T) {
 	for note, ok := range map[string]bool{
 		"DCA plan 3 was due last evening.": true, "DCA plan 3 bought BTC last evening.": false, "แผน DCA 3 ซื้อ BTC แล้วเมื่อคืนครับ": false,
 	} {
-		if err := CheckVoice(note, w.items); (err == nil) != ok {
+		if err := CheckVoice(note, w.items, false); (err == nil) != ok {
 			t.Errorf("%q: %v", note, err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestDigestWords_Check(t *testing.T) {
 		{owners.items, "Webull ยังอ่านไม่ได้ครับ", RuleLeftOut},
 		{owners.items, "SET Main กับ Webull ยังอ่านไม่ได้ครับ", ""},
 	} {
-		if err := CheckVoice(tc.note, tc.items); BrokenRule(err) != tc.rule || (err != nil) != (tc.rule != "") {
+		if err := CheckVoice(tc.note, tc.items, false); BrokenRule(err) != tc.rule || (err != nil) != (tc.rule != "") {
 			t.Errorf("%q: %v, want %q", tc.note, err, tc.rule)
 		}
 	}
@@ -337,7 +337,7 @@ func TestDigestWords_AccountNames(t *testing.T) {
 		{[]string{"Savings (Bitkub)"}, "อ่านบัญชีบิทคับไม่ได้ครับ", true},
 		{[]string{"Bitkub"}, "I can't read Bitkub.", true},
 	} {
-		if err := CheckVoice(tc.note, digestOf(tc.labels...).items); (err == nil) != tc.ok {
+		if err := CheckVoice(tc.note, digestOf(tc.labels...).items, false); (err == nil) != tc.ok {
 			t.Errorf("%v, %q: %v", tc.labels, tc.note, err)
 		}
 	}

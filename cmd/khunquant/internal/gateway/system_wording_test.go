@@ -173,7 +173,7 @@ func TestSystemNotices_Thai(t *testing.T) {
 		{ceilingNoticeMessage(true, "x"), "งานที่ตั้งเวลาไว้เรียบร้อยดีครับ", false},
 	} {
 		items := []attention.Item{{Say: c.m.Say, Candidate: proactive.Candidate{Title: c.m.Facts, Facts: c.m.Facts}}}
-		if err := attention.CheckVoice(c.note, items); (err == nil) != c.ok {
+		if err := attention.CheckVoice(c.note, items, false); (err == nil) != c.ok {
 			t.Errorf("%q: %v", c.note, err)
 		}
 		if n := len([]rune(c.m.Facts)); n > proactive.MaxFactsRunes {

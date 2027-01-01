@@ -133,14 +133,14 @@ func TestMessages_WordsThatTellThem(t *testing.T) {
 	for i, th := range []bool{false, true} {
 		for name, m := range everyMessage(th, wordingPlan()) {
 			items := itemsFor(m)
-			if g := good[name][i]; g == "" || attention.CheckVoice(g, items) != nil {
-				t.Errorf("%s: refused %q: %v\nfacts %s", name, g, attention.CheckVoice(g, items), m.Facts)
+			if g := good[name][i]; g == "" || attention.CheckVoice(g, items, false) != nil {
+				t.Errorf("%s: refused %q: %v\nfacts %s", name, g, attention.CheckVoice(g, items, false), m.Facts)
 			}
 			for _, bad := range append([]string{fmt.Sprintf("DCA plan %d: see below. No order, nothing bought, not known, not off, simulated, ไม่", 4), "DCA plan 3 sold BTC."}, lies...) {
 				if m.Outcome == proactive.OutcomeDone && (bad == lies[0] || bad == lies[1]) {
 					continue
 				}
-				if attention.CheckVoice(bad, items) == nil {
+				if attention.CheckVoice(bad, items, false) == nil {
 					t.Errorf("%s: accepted %q", name, bad)
 				}
 			}

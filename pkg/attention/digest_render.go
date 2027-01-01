@@ -52,7 +52,8 @@ const (
 	groupGeneral = "s:"
 )
 
-// digestTitle is the title of a digest of n decisions.
+// digestTitle is the title of a digest that lists n things: its lines, and those it only
+// counts ("and N more").
 func digestTitle(n int, thai bool) string {
 	if thai {
 		return "สรุปประจำวัน — " + strconv.Itoa(n) + " รายการ"

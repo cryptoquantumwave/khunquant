@@ -23,6 +23,7 @@ func TestNewsFailures_TheSourceIsToldTheClass(t *testing.T) {
 		"rate_limit": errors.New("API request failed: status: 429 SECRET"),
 		"auth":       &providers.FailoverError{Reason: providers.FailoverAuth, Wrapped: errors.New("SECRET")},
 		"failed":     errors.New("SECRET"),
+		"cut":        fmt.Errorf("antigravity: %w", providers.ErrAnswerCut),
 	} {
 		var call *sources.NewsCallError
 		got := f.classify(turnNewsSearch, err)

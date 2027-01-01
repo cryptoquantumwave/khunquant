@@ -483,7 +483,7 @@ type antigravityJSONResponse struct {
 			} `json:"parts"`
 			Role string `json:"role"`
 		} `json:"content"`
-		FinishReason      string            `json:"finishReason"`
+		FinishReason      string           `json:"finishReason"`
 		GroundingMetadata geminiGroundings `json:"groundingMetadata"`
 	} `json:"candidates"`
 	// PromptFeedback is what a refused prompt gets, with no candidate at all.
@@ -603,6 +603,12 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		found.AddSearch("") // pages, but no word of the query: it searched all the same
 	}
 
+	// Cut before it said anything: not one word, call or page to show for it. The same call
+	// would be cut again.
+	if finishReason == "MAX_TOKENS" && len(contentParts) == 0 && len(toolCalls) == 0 && len(found.Citations()) == 0 {
+		return nil, fmt.Errorf("antigravity: %w", ErrAnswerCut)
+	}
+
 	if len(contentParts) == 0 && len(toolCalls) == 0 && len(found.Searches) == 0 {
 		switch finishReason {
 		case "", "STOP", "FINISH_REASON_UNSPECIFIED": // none of these explains it
@@ -630,6 +636,11 @@ func (p *AntigravityProvider) parseSSEResponse(body string) (*LLMResponse, error
 		Citations:      found.Citations(),
 	}, nil
 }
+
+// ErrAnswerCut is the error of a call whose output cap, thoughts counted, was used up
+// before there was anything to show. Its words keep clear of those that mean the prompt was
+// too long (contextOverflowPatterns): compressing the history would not help.
+var ErrAnswerCut = errors.New("the answer was cut before it began: its output cap was used up")
 
 // emptyAnswer is the error of an HTTP 200 with no text, tool call or search. A stream that
 // was simply empty is worth another try; one that says why is not.

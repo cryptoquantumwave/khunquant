@@ -61,7 +61,7 @@ func TestSearchNewsLinks_TellsTheSymbolAndReturnsOnlyLinks(t *testing.T) {
 		m.messages[1].Role != "user" || m.messages[1].Content != "BTC news" {
 		t.Errorf("messages = %+v", m.messages)
 	}
-	if m.tools != nil || len(m.options) != 3 || m.options[sim.OptionNativeSearch] != true || m.options["max_tokens"] != newsSearchMaxTokens {
+	if m.tools != nil || len(m.options) != 3 || m.options[sim.OptionNativeSearch] != true || m.options["max_tokens"] != 4096 {
 		t.Errorf("tools %v, options %v", m.tools, m.options)
 	}
 	if line := logLine(logs, "The model searched the web itself"); !strings.Contains(line, "links=") {

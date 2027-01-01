@@ -11,15 +11,14 @@ func TestAntigravity_AnEmptyStreamIsMomentary(t *testing.T) {
 		body  string
 		again bool
 	}{
-		"nothing at all":        {"", true},
-		"no finish reason":      {sse(`{"candidates":[{"content":{"role":"model","parts":[]}}]}`), true},
-		"stop with no text":     {sse(`{"candidates":[{"content":{"role":"model"},"finishReason":"STOP"}]}`), true},
-		"unspecified":           {sse(`{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`), true},
-		"safety":                {sse(`{"candidates":[{"finishReason":"SAFETY"}]}`), false},
-		"recitation":            {sse(`{"candidates":[{"finishReason":"RECITATION"}]}`), false},
-		"max tokens":            {sse(`{"candidates":[{"finishReason":"MAX_TOKENS"}]}`), false},
-		"malformed tool call":   {sse(`{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`), false},
-		"blocked prompt":        {sse(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`), false},
+		"nothing at all":         {"", true},
+		"no finish reason":       {sse(`{"candidates":[{"content":{"role":"model","parts":[]}}]}`), true},
+		"stop with no text":      {sse(`{"candidates":[{"content":{"role":"model"},"finishReason":"STOP"}]}`), true},
+		"unspecified":            {sse(`{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`), true},
+		"safety":                 {sse(`{"candidates":[{"finishReason":"SAFETY"}]}`), false},
+		"recitation":             {sse(`{"candidates":[{"finishReason":"RECITATION"}]}`), false},
+		"malformed tool call":    {sse(`{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`), false},
+		"blocked prompt":         {sse(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`), false},
 		"an error in the stream": {"data: {\"error\":{\"code\":400,\"message\":\"x\"}}\r\n\r\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {

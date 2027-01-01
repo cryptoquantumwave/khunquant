@@ -294,11 +294,14 @@ func (f *newsFailures) due() bool {
 	return true
 }
 
-// newsErrorClass is one word for why a model call failed: "deadline", the providers'
-// failover reason, or "failed".
+// newsErrorClass is one word for why a model call failed: "deadline", "cut" (the token
+// limit), the providers' failover reason, or "failed".
 func newsErrorClass(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "deadline"
+	}
+	if errors.Is(err, providers.ErrAnswerCut) {
+		return "cut"
 	}
 	var failover *providers.FailoverError
 	if !errors.As(err, &failover) {

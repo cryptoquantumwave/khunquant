@@ -14,7 +14,11 @@ const (
 	newsSearchSystem = "Search the web for news of the last 24 hours about the financial asset (a coin, token, stock or fund) " +
 		"whose ticker symbol the user gives. When a kind of event follows the symbol, look for news of that kind. Search once, open no page. Then list at most five articles, one short line each, " +
 		"from different news sites, and cite the article in its line. No introduction, no opinion. If you find none, answer NONE."
-	newsSearchMaxTokens = 600
+	// newsSearchMaxTokens caps what the search may write. The answer needs few; the rest is
+	// for a model that thinks first, whose thoughts and search queries count too. Only the
+	// cited addresses leave the call, and it costs what is used. The Google and Claude
+	// logins raise a search call to as much whatever is asked for here.
+	newsSearchMaxTokens = 4096
 )
 
 var newsSearchSymbol = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)

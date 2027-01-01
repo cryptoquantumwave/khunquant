@@ -191,6 +191,19 @@ type NewsStats struct {
 	RunLimited    uint64 `json:"run_limited"`
 	RejectedURL   uint64 `json:"rejected_url"`
 	StoreFailed   uint64 `json:"store_failed"`
+	// Refused is the replies refused by each rule; Discarded counts them too.
+	Refused NewsRefusals `json:"refused"`
+}
+
+// NewsRefusals counts the parser's replies refused, by rule.
+type NewsRefusals struct {
+	NotJSON uint64 `json:"not_json"`
+	Asset   uint64 `json:"asset"`
+	Enum    uint64 `json:"enum"`
+	NoDate  uint64 `json:"no_date"`
+	Old     uint64 `json:"old"`
+	Future  uint64 `json:"future"`
+	Summary uint64 `json:"summary"`
 }
 
 // News finds articles about the owner's holdings and watches, has a tool-less model
@@ -222,6 +235,7 @@ type News struct {
 	runs, searched, searchFailed, seen, fetched, fetchFailed, parsed, discarded atomic.Uint64
 	irrelevant, emitted, budgetSkipped, dayLimited, runLimited, rejectedURL     atomic.Uint64
 	storeFailed                                                                 atomic.Uint64
+	refusedBy                                                                   [newsRules]atomic.Uint64
 }
 
 type newsGroup struct{ asset, direction, eventType string }
@@ -275,6 +289,12 @@ func (n *News) Stats() NewsStats {
 		Irrelevant: n.irrelevant.Load(), Emitted: n.emitted.Load(), BudgetSkipped: n.budgetSkipped.Load(),
 		DayLimited: n.dayLimited.Load(), RunLimited: n.runLimited.Load(), RejectedURL: n.rejectedURL.Load(),
 		StoreFailed: n.storeFailed.Load(),
+		Refused: NewsRefusals{
+			NotJSON: n.refusedBy[newsRuleNotJSON].Load(), Asset: n.refusedBy[newsRuleAsset].Load(),
+			Enum: n.refusedBy[newsRuleEnum].Load(), NoDate: n.refusedBy[newsRuleNoDate].Load(),
+			Old: n.refusedBy[newsRuleOld].Load(), Future: n.refusedBy[newsRuleFuture].Load(),
+			Summary: n.refusedBy[newsRuleSummary].Load(),
+		},
 	}
 }
 
@@ -360,6 +380,7 @@ type runBudget struct {
 	dayLeft int
 	// stopped is set when the cognition budget refused a parse: the run ends.
 	stopped bool
+	log     newsRunLog
 }
 
 // Run does one pass: search, fetch, parse, validate, emit. It is bounded by RunLimit
@@ -371,6 +392,8 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 	ctx, cancel := context.WithTimeout(parent, n.o.RunLimit)
 	defer cancel()
 	n.runs.Add(1)
+	var b runBudget
+	defer func() { b.log.write() }()
 
 	now := n.clock.Now()
 	if err := n.store(ctx, func(c context.Context) error { return n.o.Seen.Prune(c, now.Add(-NewsSeenKeep)) }); err != nil {
@@ -383,7 +406,7 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 		}
 	}
 
-	b := runBudget{parses: n.o.MaxParsesPerRun, fetches: n.o.MaxAssets * NewsFetchPerAsset, day: n.day(now)}
+	b.parses, b.fetches, b.day = n.o.MaxParsesPerRun, n.o.MaxAssets*NewsFetchPerAsset, n.day(now)
 	used, err := n.parsesToday(ctx, b.day)
 	if err != nil {
 		// An unreadable counter is a spent one: fail closed on cost.
@@ -580,6 +603,8 @@ func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, day string, 
 // doAsset searches for one asset and reads its unseen top results.
 func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, byModel bool, b *runBudget, sum *newsSearches) {
 	urls := n.find(ctx, a, byModel, b.day, sum)
+	b.log.assets++
+	b.log.links += len(urls)
 	if len(urls) > NewsSearchCount {
 		urls = urls[:NewsSearchCount]
 	}
@@ -601,6 +626,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		}
 		if _, refused := n.refused[hash]; refused || seen {
 			n.seen.Add(1)
+			b.log.seen++
 			continue
 		}
 		fetched++
@@ -608,6 +634,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		text, err := n.o.Fetch.Fetch(ctx, clean, NewsArticleChars)
 		if err != nil {
 			n.fetchFailed.Add(1)
+			b.log.page(domain, newsFetchOutcome(err))
 			if newsRefused(err) {
 				if len(n.refused) < newsMaxRefused {
 					n.refused[hash] = n.clock.Now()
@@ -630,10 +657,12 @@ func (n *News) read(ctx context.Context, out perception.Emitter, a NewsAsset, li
 	nonce := n.o.Nonce()
 	if nonce == "" {
 		n.discarded.Add(1)
+		b.log.page(domain, "not_parsed")
 		return true
 	}
 	if err := n.store(ctx, func(c context.Context) error { return n.o.Seen.AddParse(c, b.day) }); err != nil {
 		n.storeFailed.Add(1)
+		b.log.page(domain, "not_parsed")
 		return false
 	}
 	b.parses--
@@ -643,11 +672,13 @@ func (n *News) read(ctx context.Context, out perception.Emitter, a NewsAsset, li
 	switch {
 	case errors.Is(err, proactive.ErrTurnSkipped):
 		n.budgetSkipped.Add(1)
+		b.log.page(domain, "no_budget")
 		return false
 	case err != nil:
 		// Not marked: a call that failed (or ran out of time) may work next hour. The
 		// day's count already holds it, so a page that always fails cannot loop.
 		n.discarded.Add(1)
+		b.log.page(domain, "parse_failed")
 		return ctx.Err() == nil
 	}
 	n.parsed.Add(1)
@@ -656,15 +687,23 @@ func (n *News) read(ctx context.Context, out perception.Emitter, a NewsAsset, li
 	switch {
 	case err != nil:
 		n.discarded.Add(1)
+		var no *newsRefusal
+		if errors.As(err, &no) {
+			n.refusedBy[no.rule].Add(1)
+			b.log.page(domain, "refused:"+newsRuleNames[no.rule])
+		}
 	case !p.Relevant:
 		n.irrelevant.Add(1)
+		b.log.page(domain, "irrelevant")
 	default:
-		n.emit(out, a, p, domain, link, now)
+		sites := n.emit(out, a, p, domain, link, now)
+		b.log.page(domain, fmt.Sprintf("relevant:%s/%s/%s sites=%d", p.Direction, p.EventType, p.Magnitude, sites))
 	}
 	return true
 }
 
-func (n *News) emit(out perception.Emitter, a NewsAsset, p NewsParsed, domain, link string, now time.Time) {
+// emit sends the item of one relevant article and returns how many sites its group has.
+func (n *News) emit(out perception.Emitter, a NewsAsset, p NewsParsed, domain, link string, now time.Time) int {
 	srcs := n.report(newsGroup{a.Symbol, p.Direction, p.EventType}, domain, link, now)
 	n.emitted.Add(1)
 	out.Emit(events.Event{
@@ -680,6 +719,7 @@ func (n *News) emit(out perception.Emitter, a NewsAsset, p NewsParsed, domain, l
 		Attrs: map[string]any{"subject": a.Symbol},
 		Trust: events.TrustPtr(proactive.TrustUntrusted),
 	})
+	return len(srcs)
 }
 
 // report adds one article to its group and returns the group's sources: one per

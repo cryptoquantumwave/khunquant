@@ -198,7 +198,11 @@ func TestNewsParse_RejectsInvalidJSON(t *testing.T) {
 	ok := goodReply("BTC", "down", "high", "hack", "Exchange hacked")
 	cases := map[string]string{
 		"prose":                     "Sure! The article is bullish.",
-		"code fence":                "```json\n" + ok + "\n```",
+		"bare code fence":           "```\n" + ok + "\n```",
+		"two code fences":           "```json\n" + ok + "\n```\n```json\n" + ok + "\n```",
+		"prose before a fence":      "Here it is:\n```json\n" + ok + "\n```",
+		"prose after a fence":       "```json\n" + ok + "\n```\nHope that helps",
+		"fence not closed":          "```json\n" + ok,
 		"empty":                     "",
 		"not an object":             `["BTC"]`,
 		"unknown field":             strings.Replace(ok, `"summary"`, `"action":"sell","summary"`, 1),
@@ -220,7 +224,8 @@ func TestNewsParse_RejectsInvalidJSON(t *testing.T) {
 		"empty summary":             strings.Replace(ok, `"Exchange hacked"`, `""`, 1),
 		"summary too long":          strings.Replace(ok, `"Exchange hacked"`, `"`+strings.Repeat("x", 201)+`"`, 1),
 		"no time":                   strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), "", 1),
-		"date only":                 strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), "2026-10-19", 1),
+		"a date too old":            strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), "2026-10-17", 1),
+		"a date to come":            strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), "2026-10-20", 1),
 		"too old":                   strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), newsNow.Add(-49*time.Hour).Format(time.RFC3339), 1),
 		"in the future":             strings.Replace(ok, newsNow.Add(-3*time.Hour).Format(time.RFC3339), newsNow.Add(11*time.Minute).Format(time.RFC3339), 1),
 		"oversized":                 ok + strings.Repeat(" ", newsMaxReply),
@@ -253,6 +258,26 @@ func TestNewsParse_AcceptsTheSchemaAndCleansTheSummary(t *testing.T) {
 	}
 	if p, err := ParseNewsReply(`{"asset":"BTC","relevant":false}`, "BTC", newsNow); err != nil || p.Relevant {
 		t.Errorf("not relevant: %+v %v", p, err)
+	}
+}
+
+func TestNewsParse_AcceptsOneJSONFenceAndADate(t *testing.T) {
+	ok := goodReply("BTC", "down", "high", "hack", "Exchange hacked")
+	when := newsNow.Add(-3 * time.Hour).Format(time.RFC3339)
+	for name, raw := range map[string]string{
+		"fenced":           "```json\n" + ok + "\n```",
+		"fenced, spaced":   "  \n```json\n" + ok + "\n```\n",
+		"a date":           strings.Replace(ok, when, "2026-10-19", 1),
+		"the day before":   strings.Replace(ok, when, "2026-10-18", 1),
+		"fenced with date": "```json\n" + strings.Replace(ok, when, "2026-10-19", 1) + "\n```",
+	} {
+		if p, err := ParseNewsReply(raw, "BTC", newsNow); err != nil || !p.Relevant {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	p, _ := ParseNewsReply(strings.Replace(ok, when, "2026-10-19", 1), "BTC", newsNow)
+	if !p.PublishedAt.Equal(time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("a date reads as %v", p.PublishedAt)
 	}
 }
 

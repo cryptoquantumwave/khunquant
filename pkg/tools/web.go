@@ -182,9 +182,9 @@ func (p *BraveSearchProvider) Search(ctx context.Context, query string, count in
 			if i >= count {
 				break
 			}
-			lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, item.Title, item.URL))
+			lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, resultLine(item.Title), resultLine(item.URL)))
 			if item.Description != "" {
-				lines = append(lines, fmt.Sprintf("   %s", item.Description))
+				lines = append(lines, fmt.Sprintf("   %s", resultLine(item.Description)))
 			}
 		}
 
@@ -297,9 +297,9 @@ func (p *TavilySearchProvider) Search(ctx context.Context, query string, count i
 			if i >= count {
 				break
 			}
-			lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, item.Title, item.URL))
+			lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, resultLine(item.Title), resultLine(item.URL)))
 			if item.Content != "" {
-				lines = append(lines, fmt.Sprintf("   %s", item.Content))
+				lines = append(lines, fmt.Sprintf("   %s", resultLine(item.Content)))
 			}
 		}
 
@@ -385,10 +385,20 @@ func (p *DuckDuckGoSearchProvider) extractResults(page string, count int, query 
 	return strings.Join(lines, "\n"), nil
 }
 
-// duckDuckGoText is a title or snippet as text. It is one line: a decoded line break could
-// otherwise pass for the next numbered result and its address.
+// resultLine keeps a provider's field on its own line of a result: a line break in a title or
+// a snippet could otherwise pass for the next numbered result and its address.
+func resultLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// duckDuckGoText is a title or snippet as text, on one line.
 func duckDuckGoText(fragment string) string {
-	return strings.Join(strings.Fields(html.UnescapeString(stripTags(fragment))), " ")
+	return resultLine(html.UnescapeString(stripTags(fragment)))
+}
+
+func isDuckDuckGo(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
 }
 
 // duckDuckGoTarget is the address a result's href leads to, and false when there is none to
@@ -401,8 +411,7 @@ func duckDuckGoTarget(href string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" || host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com") {
+	if u.Hostname() == "" || isDuckDuckGo(u) {
 		if u.Path != "/l/" {
 			return "", false
 		}
@@ -410,7 +419,7 @@ func duckDuckGoTarget(href string) (string, bool) {
 			return "", false
 		}
 	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (isDuckDuckGo(u) && u.Path == "/y.js") {
 		return "", false
 	}
 	out := u.String()
@@ -596,10 +605,10 @@ func (p *SearXNGSearchProvider) Search(ctx context.Context, query string, count 
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("Results for: %s (via SearXNG)\n", query))
 	for i, r := range result.Results {
-		b.WriteString(fmt.Sprintf("%d. %s\n", i+1, r.Title))
-		b.WriteString(fmt.Sprintf("   %s\n", r.URL))
+		b.WriteString(fmt.Sprintf("%d. %s\n", i+1, resultLine(r.Title)))
+		b.WriteString(fmt.Sprintf("   %s\n", resultLine(r.URL)))
 		if r.Content != "" {
-			b.WriteString(fmt.Sprintf("   %s\n", r.Content))
+			b.WriteString(fmt.Sprintf("   %s\n", resultLine(r.Content)))
 		}
 	}
 
@@ -690,9 +699,9 @@ func (p *GLMSearchProvider) Search(ctx context.Context, query string, count int,
 		if i >= count {
 			break
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, item.Title, item.Link))
+		lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, resultLine(item.Title), resultLine(item.Link)))
 		if item.Content != "" {
-			lines = append(lines, fmt.Sprintf("   %s", item.Content))
+			lines = append(lines, fmt.Sprintf("   %s", resultLine(item.Content)))
 		}
 	}
 

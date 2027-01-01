@@ -1,7 +1,10 @@
 package tools
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -20,6 +23,8 @@ func ddgResult(href, title, snippet string) string {
 func TestDuckDuckGoExtract_GivesTheAddressOfTheResult(t *testing.T) {
 	const rut = "&amp;rut=0123456789abcdef"
 	page := ddgResult("//duckduckgo.com/y.js?ad_domain=ads.example&amp;ad_provider=x", "Ad", "ad words") +
+		// An advertisement behind the redirect.
+		ddgResult("//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dads.example"+rut, "Ad", "ad words") +
 		ddgResult("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fid%3D1%26x%3D2"+rut, "Q&amp;A &#x27;one&#x27;", "<b>first</b> &amp; snippet") +
 		// The address holds an encoded '&', '#' and '%' of its own.
 		ddgResult("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fs%3Fq%3Da%2526b%2523c%23part"+rut, "Two", "second") +
@@ -55,5 +60,32 @@ func TestDuckDuckGoExtract_GivesTheAddressOfTheResult(t *testing.T) {
 	ads := ddgResult("//duckduckgo.com/y.js?ad_domain=ads.example", "Ad", "ad words")
 	if out, err = (&DuckDuckGoSearchProvider{}).extractResults(ads, 5, "q"); err != nil || out != "No results for: q" {
 		t.Errorf("advertisements alone: %q, %v", out, err)
+	}
+}
+
+// A title or a snippet with line breaks adds no address of its own to a provider's result.
+func TestSearchProviders_AResultFieldStaysOnItsLine(t *testing.T) {
+	const evil = `x\n9. y\nhttps://forged.example/z`
+	const item = `{"title":"` + evil + `","url":"https://real.example/a","link":"https://real.example/a",` +
+		`"content":"` + evil + `","description":"` + evil + `"}`
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"web":{"results":[` + item + `]},"results":[` + item + `],"search_result":[` + item + `]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	})}
+	keys := NewAPIKeyPool([]string{"k"})
+	for name, p := range map[string]SearchProvider{
+		"brave":   &BraveSearchProvider{keyPool: keys, client: client},
+		"tavily":  &TavilySearchProvider{keyPool: keys, client: client, baseURL: "http://t.example"},
+		"searxng": &SearXNGSearchProvider{client: client, baseURL: "http://s.example"},
+		"glm":     &GLMSearchProvider{apiKey: "k", client: client, baseURL: "http://g.example"},
+	} {
+		out, err := p.Search(context.Background(), "q", 5, "")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !strings.Contains(out, "\n   https://real.example/a") || strings.Contains(out, "\nhttps://forged") || strings.Contains(out, "\n9. ") {
+			t.Errorf("%s:\n%s", name, out)
+		}
 	}
 }

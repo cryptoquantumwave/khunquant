@@ -1,0 +1,56 @@
+# The daily digest for a Thai owner. The model's first words have a Chinese word that no fact
+# has; they are refused, it is asked once more, and only the second words reach the owner.
+version: 1
+scenario: digest-in-thai-without-another-script
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T21:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx]
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+profile:
+  language: th
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+llm_script:
+  - id: another-script
+    match: { turn: proactive, prompt_contains: ["the daily digest"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "เมื่อคืนผมอ่าน OKX ไม่ได้ครับ ตอนนี้ยังไม่稳定" } }
+    times: 1
+  - id: thai
+    match: { turn: proactive, prompt_contains: ["the daily digest"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "เมื่อคืนผมอ่าน OKX ไม่ได้ครับ" } }
+  - id: any-other
+    match: {}
+    respond: { text: "ok" }
+timeline:
+  - run_until: "+2h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-words-in-thai-then-the-facts
+    message: { to: owner, contains: ["เมื่อคืนผมอ่าน OKX ไม่ได้ครับ", "──────────", "OKX"], count: 1 }
+  - id: no-other-script
+    message: { to: owner, contains: ["稳定"], count: 0 }
+    within: { from: "+0m", to: "+11h15m" }
+  - id: one-message
+    message: { to: owner, count: 1 }
+  - id: asked-twice
+    llm: {}
+    count: 2

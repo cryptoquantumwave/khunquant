@@ -41,7 +41,10 @@ market:
 account:
   binance.spot: { balances: { USDT: 0, BTC: 1 } }
   okx: { balances: { USDT: 1000 } }
-  settrade: { balances: { THB: 35000 } }
+  # Settrade holds nothing of value (the lab seeds 100000 "USDT" into every venue, which here is
+  # a stock priced in baht): there is no rate for the baht, and an account that cannot be valued
+  # would not be read healthy before the faults.
+  settrade: { balances: { THB: 0, USDT: 0 } }
   webull: { balances: { USD: 1000 } }
 llm_script:
   - id: words
@@ -61,6 +64,12 @@ setup:
       name: set_price_alert
       args: { action: create, provider: binance, symbol: BTC/USDT, condition: above, threshold: 98500, recurring: false }
 timeline:
+  # Pin the start. At 09:01 the heartbeat sweep and the portfolio source's own schedule both
+  # collect, in an order set by wall time: one collection or two. Faults added before that would
+  # count one or two failures there, and the account notice would be made at 09:06 or 09:11, the
+  # first too early for the price alert to share its message. Past 09:01 the accounts have been
+  # read healthy, and the failures are 09:06, 09:11 and 09:16 in either order.
+  - run_until: "+2m"
   - fault.add:
       match: { venue: okx, path_prefix: /api/v5/ }
       effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
@@ -70,10 +79,15 @@ timeline:
   - fault.add:
       match: { venue: webull }
       effect: { status: 401, body: { error_code: "UNAUTHORIZED", message: "token expired" } }
-  - run_until: "+12m"
+  # The notice is made at 09:16 and grouped until 09:21: the price crosses well inside that.
+  - run_until: "+17m"
   - market.set: { symbol: BTC/USDT, price: 98600 }
   - run_until: "+130m"
 expect:
+  - id: every-account-was-read-before-the-faults
+    event: { kind: perception.portfolio.snapshot, fields: { event.payload.read_accounts: "settrade/main" } }
+    count: ">= 1"
+    within: { from: "+0m", to: "+2m" }
   - id: the-accounts-were-missing
     event: { kind: perception.portfolio.snapshot, fields: { event.payload.missing_accounts: "okx/main" } }
     count: ">= 1"

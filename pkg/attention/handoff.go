@@ -375,6 +375,7 @@ func (o *Outbox) pushOrdinaryLocked(group []buffered) {
 	}
 	h.ord = append(h.ord, laneJob{group: rest})
 	h.ordinaryHandOvers.Add(1)
+	o.queuedBehindLocked()
 	signal(h.ordWake)
 }
 
@@ -557,6 +558,11 @@ func (o *Outbox) shutdown(ctx context.Context, l *lanes) {
 			h.ord = append(h.ord, laneJob{group: rest})
 		}
 	}
+	if o.parked != nil {
+		// A digest waiting for its words goes out now, from the template.
+		h.ord = append(h.ord, laneJob{digest: o.parked})
+		o.parked = nil
+	}
 	o.mu.Unlock()
 
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownFlushTimeout)
@@ -653,7 +659,9 @@ func (o *Outbox) Idle() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	h := o.hand
-	if len(h.ord) != 0 || len(h.prot) != 0 || len(h.protRetry) != 0 || len(h.deferred) != 0 || h.inflight != 0 || o.digestBusy {
+	// A digest put aside until later is a timer, like a retry.
+	busy := o.digestBusy && (o.parked == nil || o.parkedDueLocked(o.clock()))
+	if len(h.ord) != 0 || len(h.prot) != 0 || len(h.protRetry) != 0 || len(h.deferred) != 0 || h.inflight != 0 || busy {
 		return false
 	}
 	// With no grouping (window <= 0) the next tick takes the buffer: a timer.
@@ -675,7 +683,6 @@ func (o *Outbox) ordinaryStep(ctx context.Context) bool {
 		return true
 	}
 	if j.digest != nil {
-		defer o.digestDone()
 		if err := o.sendDigest(ctx, j.digest); err != nil {
 			logger.WarnCF("attention", "digest bookkeeping failed", map[string]any{"error": err.Error()})
 		}

@@ -56,7 +56,7 @@ func TestCheckVoice_WhatBecameOfAnOrder(t *testing.T) {
 	} {
 		c := proactive.Candidate{Facts: "DCA plan 3 · buy BTC/THB · 0.5 BTC", Evidence: map[string]any{
 			proactive.EvidenceSide: tc.side, proactive.EvidenceOutcome: tc.outcome}}
-		err := CheckVoice(tc.note, []Item{{Candidate: c}})
+		err := CheckVoice(tc.note, []Item{{Candidate: c}}, false)
 		if (err == nil) != tc.ok || err != nil && BrokenRule(err) != RuleTrade {
 			t.Errorf("%s, %s, %q: %v", tc.side, tc.outcome, tc.note, err)
 		}

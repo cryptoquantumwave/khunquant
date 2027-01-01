@@ -28,7 +28,7 @@
     "Severity": "info"
   },
   "en, the owner's at eight": {
-    "Title": "Daily digest — 3 items",
+    "Title": "Daily digest — 4 items",
     "Body": "SUI/THB\n• 22:25 · RSI(14) 15m 63.64 · line 50 · Bitkub\nData sources\n• Portfolio data: back to normal at 20:00\n• Can't read: SET Main (Settrade) (as of 07:55), main (Webull) since 01:40\n• Can read again: OKX Main (OKX) since 22:00",
     "SessionBody": "",
     "TitleInBody": false,
@@ -70,7 +70,7 @@
     "Severity": "info"
   },
   "th, the owner's at eight": {
-    "Title": "สรุปประจำวัน — 3 รายการ",
+    "Title": "สรุปประจำวัน — 4 รายการ",
     "Body": "SUI/THB\n• 22:25 · RSI(14) 15m 63.64 · เส้น 50 · Bitkub\nแหล่งข้อมูล\n• ข้อมูลพอร์ต: กลับมาปกติตอน 20:00\n• อ่านไม่ได้: SET Main (Settrade) (ณ 07:55), main (Webull) ตั้งแต่ 01:40\n• กลับมาอ่านได้แล้ว: OKX Main (OKX) ตั้งแต่ 22:00",
     "SessionBody": "",
     "TitleInBody": false,

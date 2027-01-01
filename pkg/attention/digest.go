@@ -77,6 +77,8 @@ type Digest struct {
 	// Notices are the last decisions about data sources, oldest first, whatever became of
 	// them: what the Items about data sources alone do not say (see digest_sources.go).
 	Notices []Decision
+
+	wait digestWait // the outbox's, while the digest waits for its words
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It
@@ -445,8 +447,7 @@ func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody stri
 // write is render, and what the agent may tell of the same digest in its own words.
 func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody string, w digestWords) {
 	items, thai := dg.Items, dg.Thai
-	n := len(items)
-	if n == 0 {
+	if len(items) == 0 {
 		return "", "", "", w
 	}
 	var memory, reflect, others []Decision
@@ -460,8 +461,14 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 			others = append(others, d)
 		}
 	}
+	// What the title counts is what a reader sees: two notes about one source are one line.
+	listed := len(memory) + min(len(reflect), maxDigestReflection)
 	if len(others) > 0 {
 		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
+		listed += more
+		for _, l := range lines {
+			listed += len(l.text)
+		}
 		body = bulletLines(lines, more, thai)
 		w.facts, w.items = shortLines(lines, more, thai, dg.Now), toldItems(lines)
 		if inOwnWords(others) {
@@ -476,7 +483,7 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 		sessionBody = joinBlocks(w.firstInSession, body)
 		body = joinBlocks(w.first, body)
 	}
-	return digestTitle(n, thai), body, sessionBody, w
+	return digestTitle(listed, thai), body, sessionBody, w
 }
 
 // withItems is notices and those of items that are not among them.

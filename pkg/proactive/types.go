@@ -239,15 +239,29 @@ const (
 	// VoiceTotal bounds the turn that writes an ordinary message in the agent's voice, its
 	// wait for the model included: the owner's own price alert goes through it, and the
 	// message the code wrote is complete without it. VoiceQueueWait is the part of it that
-	// may go to waiting for the model slot; the rest is enough for one short call.
-	VoiceTotal     = 20 * time.Second
-	VoiceQueueWait = 8 * time.Second
+	// may go to waiting for the model slot; the rest is enough for one call of a model
+	// that thinks first.
+	VoiceTotal     = 45 * time.Second
+	VoiceQueueWait = 20 * time.Second
 	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
 	// is what the outbox allows one composition (composeTimeout), so a note that
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait
 	// to be written, and one that did not wait has DefaultTurnDeadline.
 	ComposeTotal = 90 * time.Second
+
+	// The daily digest is not urgent and may wait for its words: DigestQueueWait for the
+	// model slot (a scheduled job may hold it for minutes) and then DigestTurnDeadline
+	// for the turn. DigestVoiceTotal bounds all the tries of one hand-out together. With
+	// the delivery after it, it must stay well under the time the digest is handed out
+	// again (attention's digestRetry).
+	DigestQueueWait    = 5 * time.Minute
+	DigestTurnDeadline = 90 * time.Second
+	DigestVoiceTotal   = DigestQueueWait + DigestTurnDeadline
 )
+
+// ErrGaveWay says that a turn that may wait (the digest's) was ended because something
+// that may not wait wanted the model or the ordinary lane.
+var ErrGaveWay = errors.New("gave way to another message")
 
 // TurnKind classifies every LLM turn; tool ceilings and budgets key on it.
 type TurnKind string

@@ -89,6 +89,10 @@ type ProactiveTurnRequest struct {
 	// and its wait is bounded apart (see RunProactiveTurn). Zero means
 	// DefaultProactiveDeadline.
 	Deadline time.Duration
+	// QueueWait, on a Voice turn, says that its message may wait: it is how long the turn
+	// may wait for the model slot (at most proactive.DigestQueueWait), and Deadline is
+	// then held to proactive.DigestTurnDeadline. Zero is the short wait of any message.
+	QueueWait time.Duration
 	// Model is the model tier the turn runs on. The zero value is the normal
 	// model; proactive.ModelTierLight runs it on the agent's light model when it
 	// has one and on the normal model when it does not. An unknown tier is an
@@ -232,6 +236,10 @@ func (al *AgentLoop) RunProactiveTurn(
 			return ProactiveTurnResult{}, fmt.Errorf("%w (cognition is off)", proactive.ErrTurnSkipped)
 		}
 		req = voiceRequest(req)
+		if req.QueueWait > 0 {
+			req.QueueWait = min(req.QueueWait, proactive.DigestQueueWait)
+			req.Deadline = min(req.Deadline, proactive.DigestTurnDeadline)
+		}
 	}
 	if al.scheduler() == nil || inScheduledJob(ctx) ||
 		(req.Kind != proactive.TurnProactive && req.Kind != proactive.TurnHeartbeatLegacy) {
@@ -262,6 +270,9 @@ func (al *AgentLoop) RunProactiveTurn(
 		spec.MaxQueueWait = proactiveQueueWait
 		if req.Voice {
 			spec.Optional, spec.MaxQueueWait = true, min(proactiveQueueWait, proactive.VoiceQueueWait)
+			if req.QueueWait > 0 {
+				spec.MaxQueueWait = req.QueueWait
+			}
 		}
 	} else {
 		// The sweep's deadline bounds the whole turn, as it always did, so it starts

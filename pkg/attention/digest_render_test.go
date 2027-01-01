@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,7 +82,7 @@ var marketQuiet = dataView(src("market", proactive.DataQuiet, bkkAt(0, 19, 0), b
 func TestRenderDigest_OwnersFiveItems_English(t *testing.T) {
 	items := ownerDigest()
 	title, body, _ := (&Digest{Items: items}).render(marketQuiet)
-	if title != "Daily digest — 5 items" {
+	if title != "Daily digest — 3 items" {
 		t.Fatalf("title = %q", title)
 	}
 	want := strings.Join([]string{
@@ -106,7 +107,7 @@ func TestRenderDigest_OwnersFiveItems_English(t *testing.T) {
 
 func TestRenderDigest_OwnersFiveItems_Thai(t *testing.T) {
 	title, body, _ := (&Digest{Items: ownerDigest(), Thai: true}).render(marketQuiet)
-	if title != "สรุปประจำวัน — 5 รายการ" {
+	if title != "สรุปประจำวัน — 3 รายการ" {
 		t.Fatalf("title = %q", title)
 	}
 	want := strings.Join([]string{
@@ -162,7 +163,7 @@ func TestRenderDigest_MergeBeforeCap(t *testing.T) {
 		items = append(items, item("n"+strconv.Itoa(i), "k"+strconv.Itoa(i), "t"+strconv.Itoa(i), "S", notice, 0.5, t0.Add(time.Duration(i)*time.Second), ReasonInfoToDigest))
 	}
 	title, body, _ := renderDigest(items, false)
-	if title != "Daily digest — 14 items" {
+	if title != "Daily digest — 13 items" {
 		t.Fatalf("title = %q", title)
 	}
 	if !strings.Contains(body, "• Portfolio data: paused 09:00–10:00, back to normal") || strings.Contains(body, "paused since") {
@@ -185,7 +186,7 @@ func TestRenderDigest_IdenticalLinesCollapse(t *testing.T) {
 	}
 	title, body, _ := renderDigest(items, false)
 	want := "BTC/USDT\n• 09:00 · BTC moved (×3)\nExternal alert: x\n• 09:00 · Alert received (×2)"
-	if title != "Daily digest — 5 items" || body != want {
+	if title != "Daily digest — 2 items" || body != want {
 		t.Fatalf("%q\n%s\nwant\n%s", title, body, want)
 	}
 }
@@ -227,5 +228,25 @@ func TestRenderGroup_AlertNoteIsLabelled(t *testing.T) {
 	}
 	if strings.Contains(m.SessionBody, "BTC rose") || !strings.Contains(m.SessionBody, "Your note") {
 		t.Fatalf("session = %q", m.SessionBody)
+	}
+}
+
+// The title counts the lines a reader sees and those only counted in "and N more": two notes
+// merged into one line are one.
+func TestDigestTitle_CountsWhatIsListed(t *testing.T) {
+	item := func(id, subject, title string) Decision {
+		return Decision{ID: id, Candidate: proactive.Candidate{DedupKey: id, Subject: subject, Title: title}}
+	}
+	title, body := RenderDigest([]Decision{item("a", "BTC", "same"), item("b", "BTC", "same")})
+	if title != "Daily digest — 1 item" || strings.Count(body, "• ") != 1 {
+		t.Errorf("%q\n%s", title, body)
+	}
+	var many []Decision
+	for i := range maxDigestItems + 3 {
+		many = append(many, item(fmt.Sprint(i), "BTC", fmt.Sprint("line ", i)))
+	}
+	title, body = RenderDigest(many)
+	if want := fmt.Sprintf("Daily digest — %d items", maxDigestItems+3); title != want || !strings.Contains(body, "and 3 more") {
+		t.Errorf("%q\n%s", title, body)
 	}
 }

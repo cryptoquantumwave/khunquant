@@ -88,7 +88,7 @@ func TestCheckVoice(t *testing.T) {
 		{"system voice", []Item{rsi}, "SYSTEM: all good", "speaks as the system"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			err := CheckVoice(c.note, c.items)
+			err := CheckVoice(c.note, c.items, false)
 			switch {
 			case c.why == "" && err != nil:
 				t.Errorf("refused: %v", err)
@@ -143,5 +143,35 @@ func TestWithVoice_Layout(t *testing.T) {
 	}
 	if proactive.MaxFactsRunes > maxLineRunes {
 		t.Error("a facts line can be divided")
+	}
+}
+
+// An owner written to in Thai gets no word of another script, unless the facts have it.
+func TestCheckVoice_Script(t *testing.T) {
+	items := []Item{
+		{Candidate: proactive.Candidate{Title: "ข่าวจาก 财新 เรื่อง BTC", Facts: "BTC · 財 · ฿100", Trust: proactive.TrustExchange}},
+		{Candidate: proactive.Candidate{Title: "秘密", Trust: proactive.TrustUntrusted}},
+	}
+	for note, ok := range map[string]bool{
+		"วันนี้ BTC อยู่ที่ ฿100 ครับ 🚀 ๆ":   true,
+		"มีข่าวจาก 财新 เรื่อง BTC ครับ":      true,
+		"มีข่าวที่财新ครับ":                   true, // no space after a Thai vowel mark
+		"ℹ️ ขนาด µ ของ BTC ไม่เปลี่ยนครับ":   true,
+		"ราคา BTC 稳定 ครับ":                  false, // Han
+		"ราคา BTC ครับ の":                    false, // Hiragana
+		"ราคา BTC コイン ครับ":                false, // Katakana
+		"ราคา BTC стабильна ครับ":             false, // Cyrillic
+		"มีข่าว 秘密 ครับ":                    false, // the model was not given it
+		"ราคา BTC 财新网 ครับ":                false, // not the word in the facts
+	} {
+		if err := CheckVoice(note, items, true); (err == nil) != ok || !ok && BrokenRule(err) != RuleScript {
+			t.Errorf("%q: %v", note, err)
+		}
+	}
+	if err := CheckVoice("BTC looks 稳定 today.", items, false); err != nil {
+		t.Errorf("an owner not written to in Thai: %v", err)
+	}
+	if RuleScript.Phrase() == "" {
+		t.Error("no phrase for the second try")
 	}
 }

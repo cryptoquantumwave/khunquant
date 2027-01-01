@@ -255,6 +255,7 @@ func (o *Outbox) handOverDueRetries(now time.Time) {
 			signal(h.protWake)
 		default:
 			h.ord = append(h.ord, laneJob{retry: r})
+			o.queuedBehindLocked()
 			signal(h.ordWake)
 		}
 	}

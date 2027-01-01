@@ -239,9 +239,10 @@ const (
 	// VoiceTotal bounds the turn that writes an ordinary message in the agent's voice, its
 	// wait for the model included: the owner's own price alert goes through it, and the
 	// message the code wrote is complete without it. VoiceQueueWait is the part of it that
-	// may go to waiting for the model slot; the rest is enough for one short call.
-	VoiceTotal     = 20 * time.Second
-	VoiceQueueWait = 8 * time.Second
+	// may go to waiting for the model slot; the rest is enough for one call of a model
+	// that thinks first.
+	VoiceTotal     = 45 * time.Second
+	VoiceQueueWait = 20 * time.Second
 	// ComposeTotal bounds a whole compose call, the wait and the turn together. It
 	// is what the outbox allows one composition (composeTimeout), so a note that
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait

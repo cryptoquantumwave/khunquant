@@ -110,7 +110,7 @@ func TestOutbox_TheWordsHaveVoiceTotal(t *testing.T) {
 			t.Errorf("the model had %s, want %s", left, c.want)
 		}
 	}
-	if proactive.VoiceTotal > 20*time.Second {
+	if proactive.VoiceTotal > 45*time.Second {
 		t.Errorf("an alert may be %s late", proactive.VoiceTotal)
 	}
 }

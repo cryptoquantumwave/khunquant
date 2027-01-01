@@ -156,6 +156,12 @@ func TestNewsFetcher_RefusesWhatIsNotAReadablePage(t *testing.T) {
 			t.Errorf("%s was accepted: %q", u, text)
 		}
 	}
+	// The source is told the status, and nothing of the page.
+	_, err := f.Fetch(context.Background(), "http://gone.example.com/a", sources.NewsArticleChars)
+	var page *sources.NewsPageError
+	if !errors.As(err, &page) || page.Status != http.StatusNotFound || strings.Contains(err.Error(), "not found") {
+		t.Errorf("err = %v", err)
+	}
 }
 
 // The whole path: a search that returns poisoned links. Only the article that is

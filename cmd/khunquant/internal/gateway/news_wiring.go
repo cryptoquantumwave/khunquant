@@ -205,7 +205,7 @@ func (f newsFetcher) Fetch(ctx context.Context, rawURL string, maxChars int) (st
 		return "", errors.New("news: the page could not be read")
 	}
 	if page.Status < 200 || page.Status > 299 || (page.Extractor != "text" && page.Extractor != "markdown") {
-		return "", fmt.Errorf("news: not a readable page (status %d)", page.Status)
+		return "", &sources.NewsPageError{Status: page.Status}
 	}
 	return page.Text, nil
 }

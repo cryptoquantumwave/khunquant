@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
@@ -40,6 +41,9 @@ const (
 	newsMaxURLLen           = 2048
 	newsMaxGroups           = 256
 	newsMaxEntriesPerGroup  = 16
+	// newsRefusedKeep is how long a page that refused to be read is left alone.
+	newsRefusedKeep = 24 * time.Hour
+	newsMaxRefused  = 1024
 	newsDefaultInterval     = time.Hour
 	newsDefaultRunLimit     = 5 * time.Minute
 	newsDefaultAssets       = 8
@@ -92,6 +96,28 @@ type NewsModelSearcher interface {
 	// Available says whether the model in use can search now; it is asked on every run.
 	Available() bool
 	SearchNews(ctx context.Context, symbol string) ([]string, error)
+}
+
+// NewsPageError is a NewsFetcher's error for a page that answered, but not with something
+// to read. It holds the status and nothing of the page.
+type NewsPageError struct{ Status int }
+
+func (e *NewsPageError) Error() string {
+	return fmt.Sprintf("news: not a readable page (status %d)", e.Status)
+}
+
+// newsRefused says whether err is a page's own no: asking again soon gets the same, so the
+// address is left alone for newsRefusedKeep and its place goes to the next result.
+func newsRefused(err error) bool {
+	var page *NewsPageError
+	if !errors.As(err, &page) {
+		return false
+	}
+	switch page.Status {
+	case 401, 403, 404, 410, 429, 451:
+		return true
+	}
+	return false
 }
 
 // NewsFetcher returns the readable text of an http(s) page, at most maxChars of it. It
@@ -185,11 +211,12 @@ type News struct {
 	mu     sync.Mutex // recent
 	recent map[newsGroup][]newsReport
 
-	runMu     sync.Mutex // one run at a time; guards the four below
+	runMu     sync.Mutex // one run at a time; guards what is below
 	linkless  int        // runs in a row that asked and got no link
 	warned    map[string]bool
 	turn      uint64            // counts the model's searches
 	modelTurn map[string]uint64 // asset -> turn of its last search by the model
+	refused   map[string]time.Time // URL hash -> when the page refused
 	inflight  perception.InFlight
 
 	runs, searched, searchFailed, seen, fetched, fetchFailed, parsed, discarded atomic.Uint64
@@ -222,7 +249,7 @@ func NewNews(o NewsOptions) *News {
 	if o.Nonce == nil {
 		o.Nonce = newsNonce
 	}
-	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}, warned: map[string]bool{}, modelTurn: map[string]uint64{}}
+	n := &News{o: o, clock: o.Clock, recent: map[newsGroup][]newsReport{}, warned: map[string]bool{}, modelTurn: map[string]uint64{}, refused: map[string]time.Time{}}
 	n.health.expected = o.Interval
 	return n
 }
@@ -350,6 +377,11 @@ func (n *News) Run(parent context.Context, out perception.Emitter) {
 		n.fail(now, "news: housekeeping failed")
 	}
 	n.prune(now)
+	for hash, at := range n.refused {
+		if now.Sub(at) >= newsRefusedKeep {
+			delete(n.refused, hash)
+		}
+	}
 
 	b := runBudget{parses: n.o.MaxParsesPerRun, fetches: n.o.MaxAssets * NewsFetchPerAsset, day: n.day(now)}
 	used, err := n.parsesToday(ctx, b.day)
@@ -567,7 +599,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 			n.storeFailed.Add(1)
 			return
 		}
-		if seen {
+		if _, refused := n.refused[hash]; refused || seen {
 			n.seen.Add(1)
 			continue
 		}
@@ -576,6 +608,12 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		text, err := n.o.Fetch.Fetch(ctx, clean, NewsArticleChars)
 		if err != nil {
 			n.fetchFailed.Add(1)
+			if newsRefused(err) {
+				if len(n.refused) < newsMaxRefused {
+					n.refused[hash] = n.clock.Now()
+				}
+				fetched-- // the run's total (b.fetches) still counts the request
+			}
 			continue
 		}
 		n.fetched.Add(1)

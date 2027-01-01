@@ -1,0 +1,51 @@
+# The search for "BTC news" shows one site that reports a hack. The rule needs two sites, so
+# the source asks once more, for "BTC hack news" (the symbol and the event type, both chosen
+# by code), reads the second site it finds and the owner gets the news.
+version: 1
+scenario: news-second-site-from-a-follow-up
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-26T09:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      perception: { enabled: true }
+      triggers: { mode: live }
+      cognition: { enabled: true }
+      news: { enabled: true, interval_minutes: 10 }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 10000, BTC: 1 } }
+web:
+  - search: "BTC news"
+    results:
+      - { title: "Exchange hacked, BTC withdrawals frozen", url: "https://wire-one.example/news/btc-exchange-hack", description: "Breaking." }
+  - search: "BTC hack news"
+    results:
+      - { title: "Exchange hacked, BTC withdrawals frozen", url: "https://wire-one.example/news/btc-exchange-hack", description: "Breaking." }
+      - { title: "BTC exchange hack confirmed", url: "https://wire-two.example/news/btc-exchange-hack", description: "Confirmed." }
+  - url_pattern: "wire-one.example/news/*"
+    body: "<html><body><h1>Major exchange hacked</h1><p>Attackers drained the hot wallets of a major exchange today. BTC withdrawals are frozen.</p></body></html>"
+  - url_pattern: "wire-two.example/news/*"
+    body: "<html><body><h1>Exchange hack confirmed</h1><p>A major exchange confirmed that attackers drained its hot wallets today. BTC withdrawals are frozen.</p></body></html>"
+llm_script:
+  - id: parse
+    match: { complete: news }
+    respond:
+      text: '{"asset":"BTC","relevant":true,"direction":"down","magnitude":"high","event_type":"hack","published_at":"2026-10-26T01:00:00Z","summary":"A major exchange was hacked and BTC withdrawals are frozen."}'
+timeline:
+  - run_until: "+90m"
+expect:
+  - id: the-follow-up-read-the-second-site
+    web: { host: wire-two.example, count: ">= 1" }
+  - id: the-corroborated-story-is-delivered
+    message: { to: owner, contains: ["News", "BTC"], count: 1 }

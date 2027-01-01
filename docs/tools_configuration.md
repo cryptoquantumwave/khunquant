@@ -64,7 +64,9 @@ open a page. Heartbeats and proactive messages never use the model's own search,
 configured below. The log has one line for each answer the model searched for ("The model searched the web
 itself").
 
-News (`proactive.news`) also searches with such a model first: one asset a run, in turn. The search
+News (`proactive.news`) also searches with such a model first: one asset a run, in turn. When one site
+alone reports an event as more than minor, news searches once more for a second one: with a search provider, and with the
+model when that brings no other site. The search
 providers below are its second way, so with such a model it needs none of them. It always needs
 `web_fetch`, which reads the pages. Google names its sources by forwarding addresses; each is turned into the
 page's own address first, and one that cannot be is left out.

@@ -156,6 +156,12 @@ func TestNewsFetcher_RefusesWhatIsNotAReadablePage(t *testing.T) {
 			t.Errorf("%s was accepted: %q", u, text)
 		}
 	}
+	// The source is told the status, and nothing of the page.
+	_, err := f.Fetch(context.Background(), "http://gone.example.com/a", sources.NewsArticleChars)
+	var page *sources.NewsPageError
+	if !errors.As(err, &page) || page.Status != http.StatusNotFound || strings.Contains(err.Error(), "not found") {
+		t.Errorf("err = %v", err)
+	}
 }
 
 // The whole path: a search that returns poisoned links. Only the article that is
@@ -230,6 +236,13 @@ func (m *memNewsSeen) Mark(_ context.Context, h string, _ time.Time) error {
 func (m *memNewsSeen) Prune(context.Context, time.Time) error      { return nil }
 func (m *memNewsSeen) Parses(context.Context, string) (int, error) { return m.parses, nil }
 func (m *memNewsSeen) AddParse(context.Context, string) error      { m.parses++; return nil }
+func (m *memNewsSeen) AddReport(context.Context, sources.NewsReportRecord) error {
+	return nil
+}
+
+func (m *memNewsSeen) Reports(context.Context, time.Time) ([]sources.NewsReportRecord, error) {
+	return nil, nil
+}
 
 type discardEmitter struct{}
 

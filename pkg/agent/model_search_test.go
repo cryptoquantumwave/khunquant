@@ -207,7 +207,7 @@ func TestModelSearch_ABusySearchIsMadeAgain(t *testing.T) {
 func TestModelSearch_ABusyModelIsAskedAgain(t *testing.T) {
 	m := &apartModel{search: func(string) (*providers.LLMResponse, error) { return nil, errors.New("status 429: rate limit") }}
 	al, _ := ownerLoop(t, m, webOnly)
-	if _, _, err := al.SearchNewsLinks(context.Background(), "BTC"); err == nil {
+	if _, _, err := al.SearchNewsLinks(context.Background(), "BTC", ""); err == nil {
 		t.Fatal("no error")
 	}
 	if !al.CanSearchNews() {
@@ -257,7 +257,7 @@ func TestModelSearch_UnresolvedPagesAreAFailure(t *testing.T) {
 	if res := m.result(t, "s1"); !strings.Contains(res, "could be resolved") || strings.Contains(res, "No results") {
 		t.Errorf("chat was told %q", res)
 	}
-	if links, _, err := al.SearchNewsLinks(context.Background(), "BTC"); err == nil {
+	if links, _, err := al.SearchNewsLinks(context.Background(), "BTC", ""); err == nil {
 		t.Errorf("news was given %v and no error", links)
 	}
 	if line := logLine(logs, "no address of them could be resolved"); !strings.Contains(line, "links=") {

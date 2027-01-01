@@ -68,8 +68,42 @@ type newsReply struct {
 
 var errNewsReply = errors.New("news: reply refused")
 
-func refuse(format string, a ...any) error {
-	return fmt.Errorf("%w: %s", errNewsReply, fmt.Sprintf(format, a...))
+// The rules a reply can be refused by. They are all that is logged or counted of one.
+const (
+	newsRuleNotJSON = iota
+	newsRuleAsset
+	newsRuleEnum
+	newsRuleNoDate
+	newsRuleOld
+	newsRuleFuture
+	newsRuleSummary
+	newsRules
+)
+
+var newsRuleNames = [newsRules]string{"not_json", "asset", "enum", "no_date", "old", "future", "summary"}
+
+// newsRefusal is the error of a refused reply. Its text may quote the reply: log the rule.
+type newsRefusal struct {
+	rule int
+	why  string
+}
+
+func (e *newsRefusal) Error() string { return errNewsReply.Error() + ": " + e.why }
+func (e *newsRefusal) Unwrap() error { return errNewsReply }
+
+func refuse(rule int, format string, a ...any) error {
+	return &newsRefusal{rule: rule, why: fmt.Sprintf(format, a...)}
+}
+
+// unfenceNews takes the one ```json fence off a reply that is nothing but that fence.
+// Anything else is returned as it came.
+func unfenceNews(raw string) string {
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(raw), "```json"); ok {
+		if body, ok := strings.CutSuffix(rest, "```"); ok {
+			return body
+		}
+	}
+	return raw
 }
 
 // newsNonce is a fresh unguessable fence marker.
@@ -112,47 +146,51 @@ func CleanNewsText(s string) string {
 }
 
 // ParseNewsReply validates the parser's answer for asset at time now. Anything that is
-// not exactly one JSON object of the schema is refused: prose, a code fence, extra keys,
-// trailing data, a wrong asset, a value outside its enumeration. An answer with
+// not exactly one JSON object of the schema, alone or in one ```json fence, is refused:
+// prose, extra keys, trailing data, a wrong asset, a value outside its enumeration. A
+// published_at that is a date alone is read as the start of that day (UTC). An answer with
 // relevant=false is valid and carries nothing else.
 func ParseNewsReply(raw, asset string, now time.Time) (NewsParsed, error) {
 	if len(raw) > newsMaxReply {
-		return NewsParsed{}, refuse("reply is %d bytes", len(raw))
+		return NewsParsed{}, refuse(newsRuleNotJSON, "reply is %d bytes", len(raw))
 	}
-	dec := json.NewDecoder(strings.NewReader(raw))
+	dec := json.NewDecoder(strings.NewReader(unfenceNews(raw)))
 	dec.DisallowUnknownFields()
 	var r newsReply
 	if err := dec.Decode(&r); err != nil {
-		return NewsParsed{}, refuse("not the schema: %v", err)
+		return NewsParsed{}, refuse(newsRuleNotJSON, "not the schema: %v", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return NewsParsed{}, refuse("data after the object")
+		return NewsParsed{}, refuse(newsRuleNotJSON, "data after the object")
 	}
 	switch {
 	case r.Asset == nil || *r.Asset != asset:
-		return NewsParsed{}, refuse("asset is not the one asked about")
+		return NewsParsed{}, refuse(newsRuleAsset, "asset is not the one asked about")
 	case r.Relevant == nil:
-		return NewsParsed{}, refuse("relevant is missing")
+		return NewsParsed{}, refuse(newsRuleNotJSON, "relevant is missing")
 	case !*r.Relevant:
 		return NewsParsed{}, nil
 	}
 	if !perception.ValidNewsEnum(r.Direction, perception.NewsDirections) ||
 		!perception.ValidNewsEnum(r.Magnitude, perception.NewsMagnitudes) ||
 		!perception.ValidNewsEnum(r.EventType, perception.NewsEventTypes) {
-		return NewsParsed{}, refuse("direction, magnitude or event_type is outside its enumeration")
+		return NewsParsed{}, refuse(newsRuleEnum, "direction, magnitude or event_type is outside its enumeration")
 	}
 	at, err := time.Parse(time.RFC3339, r.PublishedAt)
+	if err != nil {
+		at, err = time.Parse(time.DateOnly, r.PublishedAt)
+	}
 	switch {
 	case err != nil:
-		return NewsParsed{}, refuse("published_at is not RFC3339")
+		return NewsParsed{}, refuse(newsRuleNoDate, "published_at is neither RFC3339 nor a date")
 	case at.After(now.Add(newsFutureSkew)):
-		return NewsParsed{}, refuse("published_at is in the future")
+		return NewsParsed{}, refuse(newsRuleFuture, "published_at is in the future")
 	case now.Sub(at) > NewsMaxAge:
-		return NewsParsed{}, refuse("published_at is older than %s", NewsMaxAge)
+		return NewsParsed{}, refuse(newsRuleOld, "published_at is older than %s", NewsMaxAge)
 	}
 	summary := perception.CleanNewsLine(r.Summary, 1<<10)
 	if summary == "" || utf8.RuneCountInString(summary) > NewsSummaryRunes {
-		return NewsParsed{}, refuse("summary is empty or over %d characters", NewsSummaryRunes)
+		return NewsParsed{}, refuse(newsRuleSummary, "summary is empty or over %d characters", NewsSummaryRunes)
 	}
 	return NewsParsed{
 		Relevant: true, Direction: r.Direction, Magnitude: r.Magnitude, EventType: r.EventType,

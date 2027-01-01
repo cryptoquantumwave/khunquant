@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -343,65 +344,81 @@ func (p *DuckDuckGoSearchProvider) Search(ctx context.Context, query string, cou
 	return p.extractResults(string(body), count, query)
 }
 
-func (p *DuckDuckGoSearchProvider) extractResults(html string, count int, query string) (string, error) {
-	// Simple regex based extraction for DDG HTML
-	// Strategy: Find all result containers or key anchors directly
-
-	// Try finding the result links directly first, as they are the most critical
-	// Pattern: <a class="result__a" href="...">Title</a>
-	// The previous regex was a bit strict. Let's make it more flexible for attributes order/content
-	matches := reDDGLink.FindAllStringSubmatch(html, count+5)
+func (p *DuckDuckGoSearchProvider) extractResults(page string, count int, query string) (string, error) {
+	// Simple regex based extraction for DDG HTML. A result is a "result__a" anchor, and
+	// its snippet is the one at the same position among the snippets. Every match is looked
+	// at, so that an entry left out does not use up one of the count.
+	matches := reDDGLink.FindAllStringSubmatch(page, -1)
 
 	if len(matches) == 0 {
-		if err := duckDuckGoNoLinks(html); err != nil {
+		if err := duckDuckGoNoLinks(page); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("No results for: %s", query), nil
 	}
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("Results for: %s (via DuckDuckGo)", query))
+	snippetMatches := reDDGSnippet.FindAllStringSubmatch(page, -1)
 
-	// Pre-compile snippet regex to run inside the loop
-	// We'll search for snippets relative to the link position or just globally if needed
-	// But simple global search for snippets might mismatch order.
-	// Since we only have the raw HTML string, let's just extract snippets globally and assume order matches (risky but simple for regex)
-	// Or better: Let's assume the snippet follows the link in the HTML
-
-	// A better regex approach: iterate through text and find matches in order
-	// But for now, let's grab all snippets too
-	snippetMatches := reDDGSnippet.FindAllStringSubmatch(html, count+5)
-
-	maxItems := min(len(matches), count)
-
-	for i := range maxItems {
-		urlStr := matches[i][1]
-		title := stripTags(matches[i][2])
-		title = strings.TrimSpace(title)
-
-		// URL decoding if needed
-		if strings.Contains(urlStr, "uddg=") {
-			if u, err := url.QueryUnescape(urlStr); err == nil {
-				_, after, ok := strings.Cut(u, "uddg=")
-				if ok {
-					urlStr = after
-				}
-			}
+	lines := []string{fmt.Sprintf("Results for: %s (via DuckDuckGo)", query)}
+	kept := 0
+	for i := range matches {
+		if kept >= count {
+			break
 		}
+		link, ok := duckDuckGoTarget(matches[i][1])
+		if !ok {
+			continue
+		}
+		kept++
+		lines = append(lines, fmt.Sprintf("%d. %s\n   %s", kept, duckDuckGoText(matches[i][2]), link))
 
-		lines = append(lines, fmt.Sprintf("%d. %s\n   %s", i+1, title, urlStr))
-
-		// Attempt to attach snippet if available and index aligns
 		if i < len(snippetMatches) {
-			snippet := stripTags(snippetMatches[i][1])
-			snippet = strings.TrimSpace(snippet)
-			if snippet != "" {
+			if snippet := duckDuckGoText(snippetMatches[i][1]); snippet != "" {
 				lines = append(lines, fmt.Sprintf("   %s", snippet))
 			}
 		}
 	}
+	if kept == 0 {
+		return fmt.Sprintf("No results for: %s", query), nil
+	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+// duckDuckGoText is a title or snippet as text. It is one line: a decoded line break could
+// otherwise pass for the next numbered result and its address.
+func duckDuckGoText(fragment string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(stripTags(fragment))), " ")
+}
+
+// duckDuckGoTarget is the address a result's href leads to, and false when there is none to
+// give. A result goes through "//duckduckgo.com/l/?uddg=<address>&rut=...": the address is
+// the uddg value alone. A direct href is itself. Any other link of DuckDuckGo's own, as the
+// y.js of an advertisement, is no result.
+func duckDuckGoTarget(href string) (string, bool) {
+	// The attribute is HTML: "&amp;" between the parameters is "&".
+	u, err := url.Parse(strings.TrimSpace(html.UnescapeString(href)))
+	if err != nil {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com") {
+		if u.Path != "/l/" {
+			return "", false
+		}
+		if u, err = url.Parse(u.Query().Get("uddg")); err != nil {
+			return "", false
+		}
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	out := u.String()
+	// The address has its own line in the result: it holds no space or control character.
+	if strings.IndexFunc(out, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		return "", false
+	}
+	return out, true
 }
 
 func stripTags(content string) string {

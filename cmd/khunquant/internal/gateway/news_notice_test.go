@@ -88,7 +88,9 @@ type newsRunModel struct {
 
 func (m *newsRunModel) Available() bool { return m != nil }
 
-func (m *newsRunModel) SearchNews(context.Context, string) ([]string, error) { return m.links, m.err }
+func (m *newsRunModel) SearchNews(context.Context, string, string) ([]string, error) {
+	return m.links, m.err
+}
 
 // Execute is the web_search tool.
 func (r *newsRun) Execute(context.Context, map[string]any) *tools.ToolResult { return r.answer }

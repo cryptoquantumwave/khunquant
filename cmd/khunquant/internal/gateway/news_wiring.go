@@ -229,14 +229,14 @@ func (c newsCompleter) Complete(ctx context.Context, system, prompt string, maxT
 type newsModel struct {
 	sched *cognition.Scheduler
 	can   func() bool
-	run   func(ctx context.Context, symbol string) ([]string, providers.UsageInfo, error)
+	run   func(ctx context.Context, symbol, eventType string) ([]string, providers.UsageInfo, error)
 }
 
 func (m newsModel) Available() bool { return m.can() }
 
-func (m newsModel) SearchNews(ctx context.Context, symbol string) ([]string, error) {
+func (m newsModel) SearchNews(ctx context.Context, symbol, eventType string) ([]string, error) {
 	return newsJob(ctx, m.sched, turnNewsSearch, newsSearchDeadline, func(jctx context.Context) ([]string, providers.UsageInfo, error) {
-		return m.run(jctx, symbol)
+		return m.run(jctx, symbol, eventType)
 	})
 }
 

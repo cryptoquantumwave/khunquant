@@ -46,14 +46,54 @@ func TestStore_SeenMarkPrune(t *testing.T) {
 	if ok, _ := s.Seen(ctx, "def"); !ok {
 		t.Error("a fresh entry was pruned")
 	}
-	// The table is the one the spec names: news_seen(url_hash PRIMARY KEY, at_ms), migration v1 of component news.
+	// The table is the one the spec names: news_seen(url_hash PRIMARY KEY, at_ms), migration of component news.
 	var comp string
 	var ver int
-	if err := db.QueryRow(`SELECT component, MAX(version) FROM schema_migrations WHERE component = 'news'`).Scan(&comp, &ver); err != nil || ver != 1 {
+	if err := db.QueryRow(`SELECT component, MAX(version) FROM schema_migrations WHERE component = 'news'`).Scan(&comp, &ver); err != nil || ver != 2 {
 		t.Errorf("migration = %q v%d (%v)", comp, ver, err)
 	}
 	if _, err := db.Exec(`INSERT INTO news_seen (url_hash, at_ms) VALUES ('def', 1)`); err == nil {
 		t.Error("url_hash is not a primary key")
+	}
+}
+
+func TestStore_Reports(t *testing.T) {
+	db := sqlitextest.Open(t)
+	ctx := context.Background()
+	s, err := newsstore.New(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := func(domain, magnitude string, at time.Time) sources.NewsReportRecord {
+		return sources.NewsReportRecord{
+			Asset: "BTC", Direction: "down", EventType: "hack", Domain: domain,
+			URL: "https://" + domain + "/a", Magnitude: magnitude, At: at,
+		}
+	}
+	for _, r := range []sources.NewsReportRecord{
+		rec("old.example.com", "high", now.Add(-25*time.Hour)),
+		rec("one.example.com", "medium", now.Add(-time.Hour)),
+		rec("one.example.com", "high", now.Add(-time.Hour)), // the same site again
+	} {
+		if err := s.AddReport(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Reports(ctx, now.Add(-24*time.Hour))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	want := rec("one.example.com", "high", now.Add(-time.Hour))
+	if !got[0].At.Equal(want.At) {
+		t.Errorf("at = %v", got[0].At)
+	}
+	got[0].At, want.At = time.Time{}, time.Time{}
+	if got[0] != want {
+		t.Errorf("got %+v, want %+v", got[0], want)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM news_reports`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d rows kept (%v)", n, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,6 +112,8 @@ type memSeen struct {
 	seen   map[string]time.Time
 	parses map[string]int
 	pruned []time.Time
+	// reports are the corroboration records.
+	reports []NewsReportRecord
 }
 
 func newMemSeen() *memSeen { return &memSeen{seen: map[string]time.Time{}, parses: map[string]int{}} }
@@ -143,6 +146,23 @@ func (m *memSeen) AddParse(_ context.Context, d string) error {
 	m.parses[d]++
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *memSeen) AddReport(_ context.Context, r NewsReportRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reports = slices.DeleteFunc(m.reports, func(o NewsReportRecord) bool {
+		return o.Asset == r.Asset && o.Direction == r.Direction && o.EventType == r.EventType && o.Domain == r.Domain
+	})
+	m.reports = append(m.reports, r)
+	return nil
+}
+
+func (m *memSeen) Reports(_ context.Context, since time.Time) ([]NewsReportRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reports = slices.DeleteFunc(m.reports, func(r NewsReportRecord) bool { return !r.At.After(since) })
+	return slices.Clone(m.reports), nil
 }
 
 func goodReply(asset, dir, mag, ev, summary string) string {
@@ -368,7 +388,8 @@ func TestNewsSource_EmitsUntrustedItems(t *testing.T) {
 	if len(ev.Attrs) != 1 || ev.Attrs["subject"] != "SOL" {
 		t.Errorf("attrs = %v", ev.Attrs)
 	}
-	if q := r.search.queries; len(q) != 1 || q[0] != "SOL news|5" {
+	// One source so far, so one follow-up for the second, by symbol and event type.
+	if q := r.search.queries; !slices.Equal(q, []string{"SOL news|5", "SOL partnership news|5"}) {
 		t.Errorf("queries = %v (the invalid symbol must not be searched)", q)
 	}
 }

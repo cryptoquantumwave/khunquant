@@ -247,7 +247,20 @@ const (
 	// waited the whole ComposeQueueWait still has ComposeTotal - ComposeQueueWait
 	// to be written, and one that did not wait has DefaultTurnDeadline.
 	ComposeTotal = 90 * time.Second
+
+	// The daily digest is not urgent and may wait for its words: DigestQueueWait for the
+	// model slot (a scheduled job may hold it for minutes) and then DigestTurnDeadline
+	// for the turn. DigestVoiceTotal bounds all the tries of one hand-out together. With
+	// the delivery after it, it must stay well under the time the digest is handed out
+	// again (attention's digestRetry).
+	DigestQueueWait    = 5 * time.Minute
+	DigestTurnDeadline = 90 * time.Second
+	DigestVoiceTotal   = DigestQueueWait + DigestTurnDeadline
 )
+
+// ErrGaveWay says that a turn that may wait (the digest's) was ended because something
+// that may not wait wanted the model or the ordinary lane.
+var ErrGaveWay = errors.New("gave way to another message")
 
 // TurnKind classifies every LLM turn; tool ceilings and budgets key on it.
 type TurnKind string

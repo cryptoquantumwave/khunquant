@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -129,9 +130,12 @@ type TurnRequest struct {
 	// ForcedSkills is the de-duplicated, capped union of the candidates' forced
 	// skills.
 	ForcedSkills []string
-	// Deadline and Model are left zero by the Composer: the turn's defaults apply.
-	Deadline time.Duration
-	Model    proactive.ModelTier
+	// Deadline and QueueWait are set for a message that may wait (attention.Message
+	// QueueWait and TurnDeadline) and left zero otherwise, as Model is: the turn's
+	// defaults apply.
+	Deadline  time.Duration
+	QueueWait time.Duration
+	Model     proactive.ModelTier
 	// DeliverNow is true when every decision behind the message is a notify or an
 	// escalate, in a message that is not the digest: attention has decided to put
 	// it in front of the owner now, so quiet hours were respected. InterventionID is
@@ -212,7 +216,9 @@ type ComposerStats struct {
 // class alert must not wait on a model call, nor be followed by a second message.
 //
 // One turn runs at a time: a second group waits for the first (and gives up if its
-// context ends first), whichever goroutine of the outbox it comes from.
+// context ends first), whichever goroutine of the outbox it comes from. A turn that may
+// wait (attention.Message.QueueWait, the digest's) is ended with proactive.ErrGaveWay as
+// soon as any other is asked for.
 type Composer struct {
 	// Thai, when set, says whether the owner is written to in Thai, at the time the turn
 	// is asked for a note: the note is asked for in Thai then. Nil means English. It must
@@ -221,6 +227,10 @@ type Composer struct {
 
 	run TurnRunner
 	sem chan struct{}
+
+	mu      sync.Mutex
+	waiting int                     // turns that may not wait, not yet started
+	giveWay context.CancelCauseFunc // ends the running turn that may wait
 
 	composed, silent, failed, refused, retried, skipped, protective atomic.Uint64
 }
@@ -248,13 +258,12 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 			return m, nil // the template goes out as it is
 		}
 	}
-	select {
-	case c.sem <- struct{}{}:
-		defer func() { <-c.sem }()
-	case <-ctx.Done():
+	ctx, done, err := c.take(ctx, m.QueueWait > 0)
+	if err != nil {
 		c.failed.Add(1)
-		return m, fmt.Errorf("compose: waiting for the previous turn: %w", ctx.Err())
+		return m, fmt.Errorf("compose: waiting for the previous turn: %w", err)
 	}
+	defer done()
 
 	note, err := c.ask(ctx, m, items, wantsExplanation(m), "")
 	if rule := attention.BrokenRule(err); rule != "" {
@@ -283,6 +292,9 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 		return m, fmt.Errorf("compose: %w", err)
 	case err != nil:
 		c.failed.Add(1)
+		if errors.Is(context.Cause(ctx), proactive.ErrGaveWay) {
+			return m, fmt.Errorf("compose: %w", proactive.ErrGaveWay)
+		}
 		return m, fmt.Errorf("compose: %w", err)
 	case note == "":
 		c.silent.Add(1)
@@ -295,6 +307,45 @@ func (c *Composer) Compose(ctx context.Context, m attention.Message, items []att
 	out.Note = note
 	c.composed.Add(1)
 	return out, nil
+}
+
+// take waits for the one turn. A turn that may wait is given a ctx that ends when another
+// wants to run; done must be called when the turn is over.
+func (c *Composer) take(ctx context.Context, mayWait bool) (context.Context, func(), error) {
+	wanted := func(by int) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.waiting += by
+		if by > 0 && c.giveWay != nil {
+			c.giveWay(proactive.ErrGaveWay)
+		}
+	}
+	if !mayWait {
+		wanted(1)
+		defer wanted(-1)
+	}
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx, nil, context.Cause(ctx)
+	}
+	if !mayWait {
+		return ctx, func() { <-c.sem }, nil
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.giveWay = cancel
+	if c.waiting > 0 {
+		cancel(proactive.ErrGaveWay)
+	}
+	return ctx, func() {
+		c.mu.Lock()
+		c.giveWay = nil
+		c.mu.Unlock()
+		cancel(nil)
+		<-c.sem
+	}, nil
 }
 
 // logRefused says which rule a text broke, and nothing of the text.
@@ -324,6 +375,8 @@ func (c *Composer) ask(ctx context.Context, m attention.Message, items []attenti
 		Candidates:     cands,
 		InterventionID: m.InterventionID,
 		Voice:          !explain,
+		QueueWait:      m.QueueWait,
+		Deadline:       m.TurnDeadline,
 	}
 	if broke != "" {
 		req.Prompt += fmt.Sprintf(againPrompt, broke.Phrase())

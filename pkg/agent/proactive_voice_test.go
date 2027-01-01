@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/cognition"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
@@ -210,5 +211,70 @@ func TestProactiveTurn_AVoiceTurnCostsWhatThePageSays(t *testing.T) {
 	const answer = 150 // tokens of three sentences and the call around them
 	if got := fc.total/4 + answer; config.VoiceTokensPerNotice < got || config.VoiceTokensPerNotice > got*5/4 {
 		t.Errorf("a notice costs about %d tokens and the page says %d", got, config.VoiceTokensPerNotice)
+	}
+}
+
+// A message that may wait (the digest) has its own limits, held to what the digest may
+// have, and is still optional.
+func TestProactiveTurn_AMessageThatMayWait(t *testing.T) {
+	al := proactiveLoop(t, script())
+	rec := &jobRecorder{}
+	al.sched.Store(&schedulerHolder{s: rec})
+	req := voiceReq()
+	req.QueueWait, req.Deadline = time.Hour, time.Hour
+	if _, err := al.RunProactiveTurn(context.Background(), req); err == nil {
+		t.Fatal("no error from a job that was dropped")
+	}
+	if j := rec.jobs[0]; !j.Optional || j.MaxQueueWait != proactive.DigestQueueWait || j.Deadline != proactive.DigestTurnDeadline {
+		t.Errorf("job = optional %v, wait %s, deadline %s", j.Optional, j.MaxQueueWait, j.Deadline)
+	}
+}
+
+// With the model's one slot taken, an ordinary message gives up its wait and the digest
+// stays in the queue until the slot is free.
+func TestProactiveTurn_TheDigestOutwaitsATakenSlot(t *testing.T) {
+	prev := proactiveQueueWait
+	proactiveQueueWait = 20 * time.Millisecond
+	t.Cleanup(func() { proactiveQueueWait = prev })
+
+	al := proactiveLoop(t, script(respondResponse(map[string]any{"decision": "notify", "text": "Here it is."})))
+	s, _ := startScheduler(t, config.CognitionConfig{MaxConcurrentLLM: 1, TokensPerDay: 1_000_000, WakesPerHour: 100})
+	al.sched.Store(&schedulerHolder{s: s})
+	taken, release := make(chan struct{}), make(chan struct{})
+	held, err := s.Submit(context.Background(), cognition.Job{
+		Kind: proactive.TurnCronLegacy, Priority: cognition.PriScheduled,
+		Run: func(context.Context) (cognition.Usage, error) {
+			close(taken)
+			<-release
+			return cognition.Usage{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-taken
+
+	if _, err := al.RunProactiveTurn(context.Background(), voiceReq()); !errors.Is(err, proactive.ErrModelBusy) {
+		t.Fatalf("an ordinary message: %v", err)
+	}
+	req := voiceReq()
+	req.QueueWait, req.Deadline = proactive.DigestQueueWait, proactive.DigestTurnDeadline
+	done := make(chan error, 1)
+	var res ProactiveTurnResult
+	go func() {
+		var err error
+		res, err = al.RunProactiveTurn(context.Background(), req)
+		done <- err
+	}()
+	// Longer than the ordinary message waited.
+	select {
+	case err := <-done:
+		t.Fatalf("the digest did not wait: %v", err)
+	case <-time.After(5 * proactiveQueueWait):
+	}
+	close(release)
+	<-held
+	if err := <-done; err != nil || len(res.Decisions) != 1 {
+		t.Fatalf("%v, %+v", err, res)
 	}
 }

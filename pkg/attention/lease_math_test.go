@@ -43,3 +43,11 @@ func TestLeaseMath_LongestDeliveryStaysInsideThePendingLease(t *testing.T) {
 		t.Errorf("longest decision-to-delivery is %s, was 9m0s", worst)
 	}
 }
+
+// A digest that waits as long as it may for its words, and then takes the longest delivery,
+// is done well before it would be handed out again.
+func TestLeaseMath_TheDigestIsNotHandedOutTwice(t *testing.T) {
+	if worst := proactive.DigestVoiceTotal + deliverTimeout + bookkeepTimeout; worst+time.Minute > digestRetry {
+		t.Errorf("the digest can take %s of the %s before it is handed out again", worst, digestRetry)
+	}
+}

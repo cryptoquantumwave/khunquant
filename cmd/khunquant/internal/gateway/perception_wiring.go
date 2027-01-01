@@ -54,8 +54,9 @@ var perceptionSources = func(d assemblyDeps) (srcs []perception.Source, devicesT
 }
 
 // agentTurnRunner adapts the agent loop to engine.TurnRunner: pkg/proactive/engine
-// must not import pkg/agent, so the gateway does it. Model, tools and deadline are
-// left at the turn's defaults; the forced skills of the candidates go through.
+// must not import pkg/agent, so the gateway does it. Model and tools are left at the
+// turn's defaults; the forced skills of the candidates and the limits of a message that
+// may wait go through.
 type agentTurnRunner struct{ run proactiveRunner }
 
 func (a agentTurnRunner) RunProactiveTurn(ctx context.Context, req engine.TurnRequest) (engine.TurnResult, error) {
@@ -65,6 +66,7 @@ func (a agentTurnRunner) RunProactiveTurn(ctx context.Context, req engine.TurnRe
 		Candidates:     req.Candidates,
 		ForcedSkills:   req.ForcedSkills,
 		Deadline:       req.Deadline,
+		QueueWait:      req.QueueWait,
 		Model:          req.Model,
 		DeliverNow:     req.DeliverNow,
 		InterventionID: req.InterventionID,

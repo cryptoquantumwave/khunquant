@@ -77,6 +77,8 @@ type Digest struct {
 	// Notices are the last decisions about data sources, oldest first, whatever became of
 	// them: what the Items about data sources alone do not say (see digest_sources.go).
 	Notices []Decision
+
+	wait digestWait // the outbox's, while the digest waits for its words
 }
 
 // PendingDigest reports whether a digest is due now and returns its items. It

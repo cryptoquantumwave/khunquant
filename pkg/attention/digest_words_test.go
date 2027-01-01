@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
 	"github.com/cryptoquantumwave/khunquant/pkg/triggers"
@@ -365,8 +364,8 @@ func TestDigestWords_AccountNames(t *testing.T) {
 	}
 }
 
-// Words wait for nothing: with a message behind the digest, or the outbox stopping, code
-// writes it.
+// With a message behind it the digest is put aside, and with the outbox stopping code
+// writes it: neither asks for words.
 func TestDigestWords_GiveWay(t *testing.T) {
 	for name, set := range map[string]func(*Outbox){
 		"a message behind it": func(o *Outbox) { o.hand.ord = append(o.hand.ord, laneJob{}) },
@@ -377,23 +376,16 @@ func TestDigestWords_GiveWay(t *testing.T) {
 		e.ob.Composer = w
 		set(e.ob)
 		_ = e.ob.sendDigest(context.Background(), caseOf(t, false, "one item").dg)
-		if m := e.del.messages()[0]; w.asked != 0 || m.Title == "" || m.TitleInBody {
-			t.Errorf("%s: asked %d times, %+v", name, w.asked, m)
+		msgs := e.del.messages()
+		switch {
+		case w.asked != 0:
+			t.Errorf("%s: asked %d times", name, w.asked)
+		case e.ob.closed:
+			if len(msgs) != 1 || msgs[0].Title == "" || msgs[0].TitleInBody {
+				t.Errorf("%s: %+v", name, msgs)
+			}
+		case len(msgs) != 0 || e.ob.parked == nil:
+			t.Errorf("%s: sent %+v", name, msgs)
 		}
-	}
-}
-
-// A digest is not held for the words longer than any other message.
-func TestDigestWords_HaveVoiceTotal(t *testing.T) {
-	e := newObEnv(t)
-	var left time.Duration
-	e.ob.Composer = &voiceComposer{fn: func(ctx context.Context, m Message) (Message, error) {
-		at, _ := ctx.Deadline()
-		left = time.Until(at)
-		return m, nil
-	}}
-	_ = e.ob.sendDigest(context.Background(), caseOf(t, false, "one item").dg)
-	if left > proactive.VoiceTotal || left < proactive.VoiceTotal-5*time.Second {
-		t.Errorf("the model had %s", left)
 	}
 }

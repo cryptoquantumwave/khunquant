@@ -1,11 +1,9 @@
 package api
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -19,8 +17,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/auth"
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/pkg/pid"
+	"github.com/cryptoquantumwave/khunquant/web/backend/gatewaylog"
 	"github.com/cryptoquantumwave/khunquant/web/backend/utils"
 )
 
@@ -37,6 +38,7 @@ func parseOrigin(origin string) (string, error) {
 var gateway = struct {
 	mu               sync.Mutex
 	cmd              *exec.Cmd
+	outputDone       chan struct{} // closed once cmd has exited and its output is logged
 	bootDefaultModel string
 	runtimeStatus    string
 	startupDeadline  time.Time
@@ -53,6 +55,7 @@ var (
 	gatewayRestartGracePeriod     = 5 * time.Second
 	gatewayRestartForceKillWindow = 3 * time.Second
 	gatewayRestartPollInterval    = 100 * time.Millisecond
+	gatewayOutputWaitDelay        = 2 * time.Second
 )
 
 var gatewayHealthGet = func(url string, timeout time.Duration) (*http.Response, error) {
@@ -78,6 +81,9 @@ func (h *Handler) TryAutoStartGateway() {
 	defer gateway.mu.Unlock()
 
 	if isGatewayProcessAliveLocked() {
+		if pid := adoptedGatewayPID(); pid != 0 {
+			h.gatewayLog.Markerf("gateway (PID %d) was already running; its output is not captured", pid)
+		}
 		return
 	}
 	if gateway.cmd != nil && gateway.cmd.Process != nil {
@@ -314,16 +320,6 @@ func (h *Handler) startGatewayLocked(initialStatus string) (int, error) {
 	// with -public says nothing about where the gateway should listen; the
 	// gateway binds per gateway.host, which an operator sets explicitly.
 
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return 0, fmt.Errorf("failed to create stdout pipe: %w", err)
-	}
-
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return 0, fmt.Errorf("failed to create stderr pipe: %w", err)
-	}
-
 	// Clear old logs for this new run
 	gateway.logs.Reset()
 
@@ -333,11 +329,32 @@ func (h *Handler) startGatewayLocked(initialStatus string) (int, error) {
 		// Non-fatal: gateway can still start without pico channel
 	}
 
+	// Capture stdout/stderr. exec copies them itself, so Wait returns only once
+	// the last lines (a crash trace) are in; WaitDelay bounds the wait for a
+	// grandchild that keeps a pipe open.
+	emit := func(line string) {
+		gateway.logs.Append(line)
+		h.gatewayLog.Line(line)
+	}
+	stdout, stderr := gatewaylog.NewLineWriter(emit), gatewaylog.NewLineWriter(emit)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.WaitDelay = gatewayOutputWaitDelay
+
+	if h.gatewayLog != nil {
+		// After ensurePicoChannel, which may have made a new token: loading the
+		// config registers its credentials for redaction.
+		registerLogSecrets(h.configPath)
+	}
+	h.gatewayLog.Markerf("starting gateway")
+
 	if err := cmd.Start(); err != nil {
+		h.gatewayLog.Markerf("gateway failed to start: %v", err)
 		return 0, fmt.Errorf("failed to start gateway: %w", err)
 	}
 
+	outputDone := make(chan struct{})
 	gateway.cmd = cmd
+	gateway.outputDone = outputDone
 	gateway.bootDefaultModel = defaultModelName
 	setGatewayRuntimeStatusLocked(initialStatus)
 	pid := cmd.Process.Pid
@@ -352,17 +369,21 @@ func (h *Handler) startGatewayLocked(initialStatus string) (int, error) {
 		RestartRequired:    false,
 	})
 
-	// Capture stdout/stderr in background
-	go scanPipe(stdoutPipe, gateway.logs)
-	go scanPipe(stderrPipe, gateway.logs)
-
 	// Wait for exit in background and clean up
 	go func() {
-		if err := cmd.Wait(); err != nil {
+		err := cmd.Wait()
+		stdout.Flush()
+		stderr.Flush()
+		// ErrWaitDelay: the gateway itself exited with success.
+		if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 			log.Printf("Gateway process exited: %v", err)
+			h.gatewayLog.Markerf("gateway (PID %d) exited: %v", pid, err)
 		} else {
 			log.Printf("Gateway process exited normally")
+			h.gatewayLog.Markerf("gateway (PID %d) exited normally", pid)
 		}
+		h.gatewayLog.Flush()
+		close(outputDone)
 
 		gateway.mu.Lock()
 		shouldBroadcastStopped := false
@@ -833,11 +854,22 @@ func (h *Handler) currentGatewayStatus() string {
 	return string(encoded)
 }
 
-// scanPipe reads lines from r and appends them to buf. Returns when r reaches EOF.
-func scanPipe(r io.Reader, buf *LogBuffer) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		buf.Append(scanner.Text())
+// registerLogSecrets tells the logger's redaction about the credentials on
+// disk: the config's (LoadConfig registers them) and the OAuth tokens.
+func registerLogSecrets(configPath string) {
+	_, _ = config.LoadConfig(configPath)
+	store, err := auth.LoadStore()
+	if err != nil {
+		return
+	}
+	for _, cred := range store.Credentials {
+		if cred == nil {
+			continue
+		}
+		for _, token := range []string{cred.AccessToken, cred.RefreshToken} {
+			if len(token) >= 8 { // a short one would blank unrelated text
+				logger.RegisterSecret(token)
+			}
+		}
 	}
 }

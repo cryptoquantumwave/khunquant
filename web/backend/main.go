@@ -20,12 +20,17 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
+	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/credential"
+	"github.com/cryptoquantumwave/khunquant/pkg/logger"
 	"github.com/cryptoquantumwave/khunquant/web/backend/api"
+	"github.com/cryptoquantumwave/khunquant/web/backend/gatewaylog"
 	"github.com/cryptoquantumwave/khunquant/web/backend/launcherconfig"
 	"github.com/cryptoquantumwave/khunquant/web/backend/middleware"
 	"github.com/cryptoquantumwave/khunquant/web/backend/utils"
@@ -181,6 +186,19 @@ func main() {
 	apiHandler.SetServerAccessOptions(launcherCfg.AllowLocalhostBypass, launcherCfg.TrustedProxyCIDRs)
 	apiHandler.RegisterRoutes(mux)
 
+	// The gateway's output also goes to a file, so it outlives a restart.
+	if enabled, maxBytes, maxFiles := launcherCfg.GatewayLogSettings(); enabled {
+		logger.RegisterSecret(launcherCfg.LauncherToken)
+		gatewayLog := gatewaylog.Open(gatewaylog.Options{
+			Dir:      filepath.Join(config.HomeDir(), "logs"),
+			MaxBytes: maxBytes,
+			MaxFiles: maxFiles,
+		})
+		gatewayLog.Markerf("launcher started")
+		apiHandler.SetGatewayLog(gatewayLog)
+		closeOnSignal(gatewayLog)
+	}
+
 	// Frontend Embedded Assets
 	registerEmbedRoutes(mux)
 
@@ -295,6 +313,35 @@ func main() {
 		_ = apiHandler.Close()
 		log.Fatalf("Server failed to start: %v", err)
 	}
+}
+
+// closeOnSignal flushes the gateway log when the launcher is told to stop, then
+// lets the signal end the process as it would have.
+func closeOnSignal(sink *gatewaylog.Sink) {
+	var watched []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) { // Notify would un-ignore it (nohup)
+			watched = append(watched, sig)
+		}
+	}
+	if len(watched) == 0 {
+		return
+	}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, watched...)
+	go func() {
+		sig := <-ch
+		sink.Markerf("launcher stopping (%s)", sig)
+		sink.Close()
+		signal.Reset(watched...)
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(sig)
+		}
+		if err != nil { // Windows cannot signal itself
+			os.Exit(1)
+		}
+	}()
 }
 
 func generateLauncherToken() string {

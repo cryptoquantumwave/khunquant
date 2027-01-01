@@ -128,3 +128,37 @@ func TestValidateRejectsCatchAllTrustedProxy(t *testing.T) {
 		t.Fatalf("a normal trusted proxy range was rejected: %v", err)
 	}
 }
+
+func TestGatewayLogSettings(t *testing.T) {
+	load := func(body string) Config {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), FileName)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path, Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	cases := []struct {
+		body    string
+		enabled bool
+		size    int64
+		files   int
+	}{
+		{`{}`, true, 5 << 20, 4},
+		{`{"gateway_log":{}}`, true, 5 << 20, 4},
+		{`{"gateway_log":{"enabled":false}}`, false, 5 << 20, 4},
+		{`{"gateway_log":{"max_size_mb":1,"max_files":2}}`, true, 1 << 20, 2},
+		{`{"gateway_log":{"max_size_mb":-1,"max_files":999}}`, true, 5 << 20, 20},
+		{`{"gateway_log":{"max_size_mb":100000}}`, true, 100 << 20, 4},
+	}
+	for _, c := range cases {
+		enabled, size, files := load(c.body).GatewayLogSettings()
+		if enabled != c.enabled || size != c.size || files != c.files {
+			t.Errorf("%s: %v %d %d", c.body, enabled, size, files)
+		}
+	}
+}

@@ -435,9 +435,10 @@ func renderDigest(items []Decision, thai bool) (title, body, sessionBody string)
 }
 
 // render is the title and body of the digest, plus the session form of the body. That is
-// non-empty only when the digest carries a memory suggestion: the suggested fact is shown
-// to the owner in the chat and is not kept in the session a model reads (SessionWithheld
-// stands in for it), so that a fact nobody approved is in no prompt. live is what is known
+// non-empty only when the digest carries a memory or reflection suggestion or the quote of
+// a news item: the suggested fact and the quote are shown to the owner in the chat and are
+// not kept in the session a model reads (SessionWithheld stands in for them), so that a
+// fact nobody approved, and text from outside, is in no prompt. live is what is known
 // of the data sources at this moment. With a zero Now no time is taken to be old.
 func (dg *Digest) render(live proactive.DataView) (title, body, sessionBody string) {
 	title, body, sessionBody, _ = dg.write(live)
@@ -463,16 +464,21 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 	}
 	// What the title counts is what a reader sees: two notes about one source are one line.
 	listed := len(memory) + min(len(reflect), maxDigestReflection)
+	var quotedBody func(n int) string
 	if len(others) > 0 {
 		lines, more := digestLines(others, newKnownData(withItems(dg.Notices, others), live), thai, dg.Now)
 		listed += more
 		for _, l := range lines {
 			listed += len(l.text)
 		}
-		body = bulletLines(lines, more, thai)
-		w.facts, w.items = shortLines(lines, more, thai, dg.Now), toldItems(lines)
+		w.quoted = rankQuotes(lines)
+		body = bulletLines(lines, more, thai, 0)
+		quotedBody = func(n int) string { return bulletLines(lines, more, thai, n) }
+		w.facts, w.items = shortLines(lines, more, thai, dg.Now, 0), toldItems(lines)
+		w.factsQuoting = func(n int) string { return shortLines(lines, more, thai, dg.Now, n) }
 		if inOwnWords(others) {
-			w.own = ownDigest(lines, more, thai, dg.Now)
+			w.own = ownDigest(lines, more, thai, dg.Now, 0)
+			w.ownQuoting = func(n int) string { return ownDigest(lines, more, thai, dg.Now, n) }
 		}
 	}
 	if len(memory)+len(reflect) > 0 {
@@ -482,6 +488,15 @@ func (dg *Digest) write(live proactive.DataView) (title, body, sessionBody strin
 		w.firstInSession = joinBlocks(renderMemoryBlock(memory, false), renderReflectionBlock(reflect, false), SessionWithheld)
 		sessionBody = joinBlocks(w.firstInSession, body)
 		body = joinBlocks(w.first, body)
+	}
+	if w.quoted > 0 {
+		chat, n := fitQuotes(w.quoted, func(n int) string { return joinBlocks(w.first, quotedBody(n)) })
+		if n > 0 {
+			if sessionBody == "" {
+				sessionBody = body
+			}
+			body, sessionBody = chat, joinBlocks(sessionBody, SessionWithheld)
+		}
 	}
 	return digestTitle(listed, thai), body, sessionBody, w
 }

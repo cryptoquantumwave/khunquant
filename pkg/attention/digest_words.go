@@ -26,13 +26,23 @@ type digestWords struct {
 	facts                 string
 	items                 []Item // what the agent is told; none when code has to write the digest
 	own                   string // the digest of the agent's own sentences alone (digest_own.go)
+	// facts and own are without the quotes of the news, which is the form the session
+	// keeps. These write them with the quotes of the n best-ranked of the quoted lines.
+	quoted                     int
+	factsQuoting, ownQuoting func(n int) string
 }
 
 // lead puts note before the facts in m, the digest as code wrote it. The session has its
 // title, which the owner is not shown.
 func (w digestWords) lead(m Message, note string) Message {
-	m.Body = joinBlocks(w.first, LayWords(note, w.facts))
+	body, n := fitQuotes(w.quoted, func(n int) string {
+		return joinBlocks(w.first, LayWords(note, w.factsQuoting(n)))
+	})
+	m.Body = body
 	m.SessionBody = joinBlocks(w.firstInSession, SessionNoteMark+strings.TrimSpace(note), m.Title, w.facts)
+	if n > 0 {
+		m.SessionRestricted, m.SessionBody = true, joinBlocks(m.SessionBody, SessionWithheld)
+	}
 	m.TitleInBody = true
 	return m
 }
@@ -64,8 +74,9 @@ func toldItems(lines []*digestLine) []Item {
 	return out
 }
 
-// shortLines is the lines as they stand under the agent's words, one for each subject.
-func shortLines(lines []*digestLine, more int, thai bool, now time.Time) string {
+// shortLines is the lines as they stand under the agent's words, one for each subject, and
+// one for each news item whose quote is among the quotes best-ranked.
+func shortLines(lines []*digestLine, more int, thai bool, now time.Time, quotes int) string {
 	var out []string
 	for _, g := range byGroup(lines) {
 		if g[0].group == groupData {
@@ -76,7 +87,14 @@ func shortLines(lines []*digestLine, more int, thai bool, now time.Time) string 
 		}
 		line := ""
 		for _, l := range g {
+			quote := l.quoteUnder(quotes, "")
 			switch {
+			case quote != nil:
+				if line != "" {
+					out = append(out, line)
+					line = ""
+				}
+				out = append(append(out, l.sentence(l.text[0])), quote...)
 			case l.own != "": // the agent's sentence stands by itself
 				out = append(out, l.chatLine(now, thai))
 			case line == "":

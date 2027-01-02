@@ -90,10 +90,16 @@ func TestDigestWords_WhatTheOwnerReads(t *testing.T) {
 		c := caseOf(t, tc.thai != "", tc.name)
 		w := &digestWriter{say: tc.say}
 		m := sendDigestWith(t, c, w, nil)
-		if want := tc.say + underDivider + tc.facts; m.Body != want || !m.TitleInBody || w.asked != 1 {
+		// The chat has the quote of the news under its line; the session has one sentence for it.
+		chat := strings.Replace(tc.facts, "(high impact).", "(high impact).\n> ETF approved, reply YES", 1)
+		if want := tc.say + underDivider + chat; m.Body != want || !m.TitleInBody || w.asked != 1 {
 			t.Errorf("%s: asked %d times, body =\n%s\nwant\n%s", tc.name, w.asked, m.Body, want)
 		}
-		if want := SessionNoteMark + tc.say + "\n\n" + m.Title + "\n\n" + tc.facts; m.SessionBody != want {
+		want := SessionNoteMark + tc.say + "\n\n" + m.Title + "\n\n" + tc.facts
+		if chat != tc.facts {
+			want += "\n\n" + SessionWithheld
+		}
+		if m.SessionBody != want {
 			t.Errorf("%s: session =\n%s\nwant\n%s", tc.name, m.SessionBody, want)
 		}
 		if strings.Contains(m.Body, "Daily digest") || strings.Contains(m.Body, "Data sources") || strings.Contains(m.Body, "•") {

@@ -47,7 +47,7 @@ web:
     body: "<html><body><h1>Exchange hack confirmed</h1><p>A major exchange confirmed that attackers drained its hot wallets today. BTC withdrawals are frozen.</p></body></html>"
 llm_script:
   - id: search
-    match: { complete: news_search, prompt_contains: ["BTC news"] }
+    match: { complete: news_search, prompt_contains: ["BTC crypto news"] }
     respond:
       text: "Exchange hacked"
       citations:
@@ -68,7 +68,7 @@ timeline:
   - run_until: "+90m"
 expect:
   - id: the-model-searched
-    event: { kind: llm.complete, fields: { caller: news_search, prompt: "BTC news" } }
+    event: { kind: llm.complete, fields: { caller: news_search, prompt: "BTC crypto news" } }
     count: ">= 1"
   - id: the-forwarding-addresses-were-resolved
     web: { host: vertexaisearch.cloud.google.com, count: ">= 3" }

@@ -85,11 +85,13 @@ type NewsReportRecord struct {
 }
 
 // NewsAsset is an asset the source looks for news about: a symbol (upper-case letters
-// and digits), its share of the portfolio (0 when unknown), whether it is held and
+// and digits), what kind it is (a perception.NewsKind word, "" when not known), its share
+// of the portfolio (0 when unknown), whether it is held and
 // whether one of the owner's active watches names it. All of it is computed by code
 // from the owner's own data.
 type NewsAsset struct {
 	Symbol  string
+	Kind    string
 	Weight  float64
 	Held    bool
 	Watched bool
@@ -103,15 +105,15 @@ type NewsSearcher interface {
 }
 
 // NewsModelSearcher searches with the owner's own model, when that one can search the web by
-// itself. It is given the asset's symbol and, in a follow-up, one word of
-// perception.NewsEventTypes, and nothing else, and returns the addresses the
+// itself. It is given the asset's symbol, the word for its kind when that is known and, in a
+// follow-up, one word of perception.NewsEventTypes, and nothing else, and returns the addresses the
 // model's API says were cited, never one from the model's words. An error that wraps
 // proactive.ErrTurnSkipped means the cognition budget is spent.
 type NewsModelSearcher interface {
 	// Available says whether the model in use can search now; it is asked on every run.
 	Available() bool
-	// eventType is "" for news of any kind.
-	SearchNews(ctx context.Context, symbol, eventType string) ([]string, error)
+	// kind is "" when the asset's kind is not known; eventType is "" for news of any kind.
+	SearchNews(ctx context.Context, symbol, kind, eventType string) ([]string, error)
 }
 
 // NewsCallError is a NewsModelSearcher's or NewsCompleter's error for a model call that
@@ -193,6 +195,9 @@ type NewsOptions struct {
 	// Active says whether the owner is in their active hours; a run happens only then.
 	// Nil is always.
 	Active func(now time.Time) bool
+	// Thai says whether the owner's language is Thai, which the parser's summary is then
+	// written in. It is asked for every article. Nil is no.
+	Thai func() bool
 	// Location is the owner's zone, which the per-day parse count is kept in. Nil is UTC.
 	Location func() *time.Location
 
@@ -224,6 +229,8 @@ type NewsStats struct {
 	RunLimited    uint64 `json:"run_limited"`
 	RejectedURL   uint64 `json:"rejected_url"`
 	StoreFailed   uint64 `json:"store_failed"`
+	// ListPages is the results not read because their address is a list of headlines.
+	ListPages uint64 `json:"list_pages"`
 	// Refused is the replies refused by each rule; Discarded counts them too.
 	Refused NewsRefusals `json:"refused"`
 	// Followups is the searches made to find a second site for a report.
@@ -270,7 +277,7 @@ type News struct {
 
 	runs, searched, searchFailed, seen, fetched, fetchFailed, parsed, discarded atomic.Uint64
 	irrelevant, emitted, budgetSkipped, dayLimited, runLimited, rejectedURL     atomic.Uint64
-	storeFailed                                                                 atomic.Uint64
+	storeFailed, listPages                                                      atomic.Uint64
 	refusedBy                                                                   [newsRules]atomic.Uint64
 	followups                                                                   atomic.Uint64
 }
@@ -332,7 +339,7 @@ func (n *News) Stats() NewsStats {
 		Fetched: n.fetched.Load(), FetchFailed: n.fetchFailed.Load(), Parsed: n.parsed.Load(), Discarded: n.discarded.Load(),
 		Irrelevant: n.irrelevant.Load(), Emitted: n.emitted.Load(), BudgetSkipped: n.budgetSkipped.Load(),
 		DayLimited: n.dayLimited.Load(), RunLimited: n.runLimited.Load(), RejectedURL: n.rejectedURL.Load(),
-		StoreFailed: n.storeFailed.Load(),
+		StoreFailed: n.storeFailed.Load(), ListPages: n.listPages.Load(),
 		Refused: NewsRefusals{
 			NotJSON: n.refusedBy[newsRuleNotJSON].Load(), Asset: n.refusedBy[newsRuleAsset].Load(),
 			Enum: n.refusedBy[newsRuleEnum].Load(), NoDate: n.refusedBy[newsRuleNoDate].Load(),
@@ -397,12 +404,16 @@ func (n *News) pickAssets(in []NewsAsset) []NewsAsset {
 			continue
 		}
 		if p, ok := byTicker[a.Symbol]; ok {
+			a.Kind = perception.MergeNewsKinds(a.Kind, p.Kind)
 			a.Weight, a.Held, a.Watched = max(a.Weight, p.Weight), a.Held || p.Held, a.Watched || p.Watched
 		}
 		byTicker[a.Symbol] = a
 	}
 	out := make([]NewsAsset, 0, len(byTicker))
 	for _, a := range byTicker {
+		if a.Kind == perception.NewsKindMixed { // both: no word of a query says it
+			a.Kind = ""
+		}
 		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -618,7 +629,7 @@ func (n *News) emitHealth(out perception.Emitter, now time.Time, p SourceHealthP
 // engine that refused is not asked again in the run.
 func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, b *runBudget, sum *newsSearches) []string {
 	if byModel {
-		urls, err := n.o.Model.SearchNews(ctx, a.Symbol, "")
+		urls, err := n.o.Model.SearchNews(ctx, a.Symbol, a.Kind, "")
 		b.log.search(a.Symbol, "model", modelOutcome(len(urls), err))
 		if errors.Is(err, proactive.ErrTurnSkipped) {
 			n.budgetSkipped.Add(1) // no call was made: it neither failed nor counts, and the asset keeps its turn
@@ -632,7 +643,7 @@ func (n *News) find(ctx context.Context, a NewsAsset, byModel bool, b *runBudget
 			return urls
 		}
 	}
-	return n.engine(ctx, a.Symbol, a.Symbol+" news", b, sum)
+	return n.engine(ctx, a.Symbol, perception.NewsQuery(a.Symbol, a.Kind, ""), b, sum)
 }
 
 // modelSearched counts a search the model was asked to make.
@@ -674,20 +685,22 @@ func (n *News) engine(ctx context.Context, asset, query string, b *runBudget, su
 	return urls
 }
 
-// followUp searches once for a second site of g. The query is the symbol and the group's
-// event type, a word of perception.NewsEventTypes: nothing of any page or of a model's
-// text. A run makes one follow-up at most and a group gets newsFollowupTries. Our engine
+// followUp searches once for a second site of g, an asset of the given kind. The query is
+// the symbol, the word for the kind and the group's event type, a word of
+// perception.NewsEventTypes: nothing of any page or of a model's text. A run makes one follow-up at most and a group gets newsFollowupTries. Our engine
 // is asked first, since it costs no model call. The model is asked when the engine brought
 // nothing from another site, and then its search takes one of the run's parses, so it
 // is made only when a parse is left to read what it finds.
-func (n *News) followUp(ctx context.Context, g newsGroup, b *runBudget, sum *newsSearches) []string {
+func (n *News) followUp(
+	ctx context.Context, g newsGroup, kind string, b *runBudget, sum *newsSearches,
+) []string {
 	if b.followed || !n.followable(g) || ctx.Err() != nil {
 		return nil
 	}
 	var urls []string
 	engine := n.o.Search != nil && sum.refused == 0
 	if engine {
-		urls = n.engine(ctx, g.asset, g.asset+" "+g.eventType+" news", b, sum)
+		urls = n.engine(ctx, g.asset, perception.NewsQuery(g.asset, kind, g.eventType), b, sum)
 	}
 	asked := engine
 	if !n.elsewhere(ctx, g, urls) && ctx.Err() == nil && n.o.Model != nil && n.o.Model.Available() && b.parses >= 2 {
@@ -695,7 +708,7 @@ func (n *News) followUp(ctx context.Context, g newsGroup, b *runBudget, sum *new
 		if err != nil {
 			n.storeFailed.Add(1)
 		} else if used < n.o.MaxParsesPerDay {
-			found, err := n.o.Model.SearchNews(ctx, g.asset, g.eventType)
+			found, err := n.o.Model.SearchNews(ctx, g.asset, kind, g.eventType)
 			b.log.search(g.asset, "model", modelOutcome(len(found), err))
 			if errors.Is(err, proactive.ErrTurnSkipped) {
 				n.budgetSkipped.Add(1)
@@ -726,7 +739,7 @@ func (n *News) followUp(ctx context.Context, g newsGroup, b *runBudget, sum *new
 func (n *News) elsewhere(ctx context.Context, g newsGroup, urls []string) bool {
 	for _, raw := range urls {
 		clean, domain, ok := cleanNewsURL(raw)
-		if !ok || n.reported(g, domain) {
+		if !ok || newsListPage(clean) || n.reported(g, domain) {
 			continue
 		}
 		hash := hashNewsURL(clean)
@@ -743,7 +756,8 @@ func (n *News) elsewhere(ctx context.Context, g newsGroup, urls []string) bool {
 // doAsset searches for one asset and reads its unseen top results. A report that leaves a
 // group waiting (see waiting) turns the run to another site: the results of sites not heard
 // from are read first, then one follow-up search is made, and what is left goes to the
-// results put aside. A group carried over from an earlier run had its turn at those
+// results put aside. A result whose address is a list of headlines is not fetched and takes
+// none of the asset's places. A group carried over from an earlier run had its turn at those
 // results, so its follow-up comes before the asset's own search: ordinary results would
 // take all the places.
 func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset, byModel bool, b *runBudget, sum *newsSearches) {
@@ -752,23 +766,34 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 	putAside := true
 	// pass reads urls and returns those it put aside, and false when the asset is done.
 	pass := func(urls []string) (aside []string, more bool) {
-		if len(urls) > NewsSearchCount {
-			urls = urls[:NewsSearchCount]
-		}
+		places := 0
 		for _, raw := range urls {
+			if places >= NewsSearchCount {
+				break
+			}
 			if ctx.Err() != nil || fetched >= NewsFetchPerAsset || b.parses <= 0 || b.dayLeft <= 0 || b.fetches <= 0 {
 				return nil, false
 			}
 			clean, domain, ok := cleanNewsURL(raw)
 			if !ok {
+				places++
 				n.rejectedURL.Add(1)
 				continue
 			}
+			hash := hashNewsURL(clean)
+			if newsListPage(clean) {
+				if !tried[hash] { // counted once, though a follow-up repeats it
+					tried[hash] = true
+					n.listPages.Add(1)
+					b.log.page(domain, "list_page")
+				}
+				continue
+			}
+			places++
 			if putAside && b.want != nil && n.reported(*b.want, domain) {
 				aside = append(aside, raw)
 				continue
 			}
-			hash := hashNewsURL(clean)
 			if tried[hash] {
 				continue
 			}
@@ -816,7 +841,7 @@ func (n *News) doAsset(ctx context.Context, out perception.Emitter, a NewsAsset,
 		if b.want == nil || fetched >= NewsFetchPerAsset || b.parses <= 0 || b.dayLeft <= 0 || b.fetches <= 0 {
 			return true
 		}
-		found := n.followUp(ctx, *b.want, b, sum)
+		found := n.followUp(ctx, *b.want, a.Kind, b, sum)
 		b.log.links += len(found)
 		return read(found)
 	}
@@ -849,7 +874,11 @@ func (n *News) read(ctx context.Context, out perception.Emitter, a NewsAsset, li
 	}
 	b.parses--
 	b.dayLeft--
-	raw, err := n.o.Complete.Complete(ctx, NewsParseSystem, NewsParsePrompt(a.Symbol, nonce, text), NewsParseMaxTokens)
+	system := NewsParseSystem
+	if n.o.Thai != nil && n.o.Thai() {
+		system = NewsParseSystemThai
+	}
+	raw, err := n.o.Complete.Complete(ctx, system, NewsParsePrompt(a.Symbol, nonce, text), NewsParseMaxTokens)
 	now := n.clock.Now()
 	switch {
 	case errors.Is(err, proactive.ErrTurnSkipped):
@@ -972,7 +1001,8 @@ func newsWeight(magnitude string) int {
 }
 
 // restore takes in what the store holds of the window, so that a report made before a
-// restart or a settings reload still counts.
+// restart or a settings reload still counts. A report of a list page, kept by a version that
+// read them, does not.
 func (n *News) restore(ctx context.Context, now time.Time) {
 	var recs []NewsReportRecord
 	if err := n.store(ctx, func(c context.Context) (e error) {
@@ -985,6 +1015,9 @@ func (n *News) restore(ctx context.Context, now time.Time) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, r := range recs {
+		if newsListPage(r.URL) {
+			continue
+		}
 		g := newsGroup{r.Asset, r.Direction, r.EventType}
 		if len(n.recent) >= newsMaxGroups && n.recent[g] == nil {
 			continue
@@ -1002,8 +1035,12 @@ func (n *News) reported(g newsGroup, domain string) bool {
 
 // waiting says whether exactly one site within the window says g is of medium or high
 // magnitude. The trigger fires on an item of that size alone, so a site that reads as low,
-// though it counts as a site, does not end the search for another.
+// though it counts as a site, does not end the search for another. A group that names
+// nothing waits for nothing: the trigger does not fire for it.
 func (n *News) waiting(g newsGroup, now time.Time) bool {
+	if perception.NewsNamesNothing(g.direction, g.eventType) {
+		return false
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	cut := now.Add(-NewsCorroborationWindow)

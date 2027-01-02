@@ -23,7 +23,10 @@ type fakeModel struct {
 
 func (m *fakeModel) Available() bool { return !m.off }
 
-func (m *fakeModel) SearchNews(_ context.Context, symbol, eventType string) ([]string, error) {
+func (m *fakeModel) SearchNews(_ context.Context, symbol, kind, eventType string) ([]string, error) {
+	if kind != "" {
+		symbol += " " + kind
+	}
 	if eventType != "" {
 		symbol += " " + eventType
 	}

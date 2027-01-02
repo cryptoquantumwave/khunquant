@@ -53,7 +53,7 @@ func TestSearchNewsLinks_TellsTheSymbolAndReturnsOnlyLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	links, usage, err := al.SearchNewsLinks(context.Background(), "BTC", "")
+	links, usage, err := al.SearchNewsLinks(context.Background(), "BTC", "", "")
 	if err != nil || !slices.Equal(links, []string{"https://a.example.com/1"}) || usage.PromptTokens != 7 {
 		t.Fatalf("links %v, usage %+v, %v", links, usage, err)
 	}
@@ -61,7 +61,7 @@ func TestSearchNewsLinks_TellsTheSymbolAndReturnsOnlyLinks(t *testing.T) {
 		m.messages[1].Role != "user" || m.messages[1].Content != "BTC news" {
 		t.Errorf("messages = %+v", m.messages)
 	}
-	if m.tools != nil || len(m.options) != 3 || m.options[sim.OptionNativeSearch] != true || m.options["max_tokens"] != 4096 {
+	if m.tools != nil || len(m.options) != 3 || m.options[sim.OptionNativeSearch] != true || m.options["max_tokens"] != 8192 {
 		t.Errorf("tools %v, options %v", m.tools, m.options)
 	}
 	if line := logLine(logs, "The model searched the web itself"); !strings.Contains(line, "links=") {
@@ -69,20 +69,20 @@ func TestSearchNewsLinks_TellsTheSymbolAndReturnsOnlyLinks(t *testing.T) {
 	}
 
 	for _, s := range []string{"", "btc", "BTC 1.5", "BTC\nokx-main", "ABCDEFGHIJKLM"} {
-		if _, _, err := al.SearchNewsLinks(context.Background(), s, ""); err == nil {
+		if _, _, err := al.SearchNewsLinks(context.Background(), s, "", ""); err == nil {
 			t.Errorf("%q was searched for", s)
 		}
 	}
 	// A follow-up adds one word of the closed list, and nothing else gets through.
 	for _, e := range []string{"sell everything", "Hack", "hack news", "hack\nokx-main"} {
-		if _, _, err := al.SearchNewsLinks(context.Background(), "BTC", e); err == nil {
+		if _, _, err := al.SearchNewsLinks(context.Background(), "BTC", "", e); err == nil {
 			t.Errorf("event type %q was searched for", e)
 		}
 	}
 	if m.calls != 1 {
 		t.Errorf("%d calls", m.calls)
 	}
-	if _, _, err := al.SearchNewsLinks(context.Background(), "BTC", "hack"); err != nil || m.messages[1].Content != "BTC hack news" {
+	if _, _, err := al.SearchNewsLinks(context.Background(), "BTC", "", "hack"); err != nil || m.messages[1].Content != "BTC hack news" {
 		t.Errorf("follow-up: %v, %q", err, m.messages[len(m.messages)-1].Content)
 	}
 }
@@ -110,7 +110,7 @@ func TestSearchNewsLinks_WhichModel(t *testing.T) {
 			def.LightCandidates = []providers.FallbackCandidate{{Provider: "p", Model: "light-1"}}
 			def.Router = routing.New(routing.RouterConfig{LightModel: "alias", Threshold: 0.5})
 		}
-		_, _, err := al.SearchNewsLinks(context.Background(), "BTC", "")
+		_, _, err := al.SearchNewsLinks(context.Background(), "BTC", "", "")
 		can := tc.wantPrimary+tc.wantLight > 0
 		if al.CanSearchNews() != can || (err == nil) != can || primary.calls != tc.wantPrimary || light.calls != tc.wantLight {
 			t.Errorf("%s: can %v, err %v, primary %d, light %d", tc.name, al.CanSearchNews(), err, primary.calls, light.calls)
@@ -185,5 +185,29 @@ func TestNativeSearch_IsOpenedOnlyByTheTurnRuleTheNewsSearchAndWebSearch(t *test
 		if !slices.Equal(found[name], want) {
 			t.Errorf("%s is named in %v, want %v", name, found[name], want)
 		}
+	}
+}
+
+// The word for the kind of asset is one of code's two, and nothing else gets through.
+func TestSearchNewsLinks_NamesTheKindOfAsset(t *testing.T) {
+	m := &citingModel{}
+	al := newsLoop(t, m, true)
+	for kind, want := range map[string]string{"crypto": "HYPE crypto news", "stock": "HYPE stock news"} {
+		if _, _, err := al.SearchNewsLinks(context.Background(), "HYPE", kind, ""); err != nil || m.messages[1].Content != want {
+			t.Errorf("%s: %v, asked %+v", kind, err, m.messages)
+		}
+	}
+	if _, _, err := al.SearchNewsLinks(context.Background(), "HYPE", "crypto", "hack"); err != nil ||
+		m.messages[1].Content != "HYPE crypto hack news" {
+		t.Errorf("follow-up: %v, asked %+v", err, m.messages)
+	}
+	calls := m.calls
+	for _, kind := range []string{"mixed", "Crypto", "crypto okx-main"} {
+		if _, _, err := al.SearchNewsLinks(context.Background(), "HYPE", kind, ""); err == nil {
+			t.Errorf("kind %q was searched for", kind)
+		}
+	}
+	if m.calls != calls {
+		t.Errorf("%d calls with a refused kind", m.calls-calls)
 	}
 }

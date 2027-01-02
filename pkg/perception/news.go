@@ -3,6 +3,7 @@ package perception
 import (
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The closed vocabularies of a news item. The parser (a tool-less model call) must
@@ -27,6 +28,58 @@ var (
 	NewsDirections = []string{NewsUp, NewsDown, NewsNeutral}
 	NewsMagnitudes = []string{NewsLow, NewsMedium, NewsHigh}
 )
+
+// NewsNamesNothing says that an event of kind "other" with a neutral effect names no event
+// and no effect: two sites that agree on it may tell of different things, and there is
+// nothing for the owner to act on.
+func NewsNamesNothing(direction, eventType string) bool {
+	return eventType == "other" && direction == NewsNeutral
+}
+
+// What kind of asset a symbol names, as code knows it from the owner's holdings and watches.
+// "" is not known. NewsKindMixed is what MergeNewsKinds says of a symbol known as both; no
+// query names it.
+const (
+	NewsKindCrypto = "crypto"
+	NewsKindStock  = "stock"
+	NewsKindMixed  = "mixed"
+)
+
+// NewsKindOfClass is the kind of a holding of class c, "" for cash and what is not known.
+func NewsKindOfClass(c AssetClass) string {
+	switch c {
+	case ClassCrypto:
+		return NewsKindCrypto
+	case ClassTHEquity, ClassUSEquity:
+		return NewsKindStock
+	}
+	return ""
+}
+
+// MergeNewsKinds joins what two sources say of one symbol, in any order.
+func MergeNewsKinds(a, b string) string {
+	switch {
+	case a == "" || a == b:
+		return b
+	case b == "":
+		return a
+	}
+	return NewsKindMixed
+}
+
+// NewsQuery is the text of a news search: the symbol, the word for the kind of asset when it
+// is crypto or stock, the kind of event when there is one, and "news". The caller has
+// validated the symbol and the event type: nothing else may go into a query.
+func NewsQuery(symbol, kind, eventType string) string {
+	q := symbol
+	if kind == NewsKindCrypto || kind == NewsKindStock {
+		q += " " + kind
+	}
+	if eventType != "" {
+		q += " " + eventType
+	}
+	return q + " news"
+}
 
 // NewsSource is one article behind a news item: the registrable domain it came from
 // and its link, both computed by code from the URL (never from the article).
@@ -81,7 +134,8 @@ func ValidNewsEnum(v string, allowed []string) bool {
 
 // CleanNewsLine reduces s to one line of at most limit characters: control, format,
 // bidirectional and unprintable characters are dropped, white space collapses, and a
-// cut ends with an ellipsis.
+// cut ends with an ellipsis and does not part a letter from its marks (Thai vowels and
+// tones).
 func CleanNewsLine(s string, limit int) string {
 	var b strings.Builder
 	for _, r := range strings.ToValidUTF8(s, "") {
@@ -96,7 +150,11 @@ func CleanNewsLine(s string, limit int) string {
 	}
 	out := strings.Join(strings.Fields(b.String()), " ")
 	if rs := []rune(out); len(rs) > limit {
-		out = strings.TrimRight(string(rs[:limit-1]), " ") + "…"
+		end := limit - 1
+		for end > 0 && unicode.Is(unicode.Mn, rs[end]) {
+			end--
+		}
+		out = strings.TrimRight(string(rs[:end]), " ") + "…"
 	}
 	return out
 }

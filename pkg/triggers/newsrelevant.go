@@ -65,6 +65,7 @@ func NewsRelevantFactoryFor(cfg CrossConfig) Factory {
 //
 //   - it fires only when two independent sites said it (corroboration >= 2), the
 //     magnitude is medium or high, and the asset is held or one the owner watches;
+//     never for an "other" event with a neutral effect, which names nothing;
 //   - the candidate is untrusted, never protective, never critical, severity info (the
 //     digest) or notice (a high magnitude on a holding of at least 10%), and composed
 //     from the template only: news cannot wake the model;
@@ -103,6 +104,7 @@ func (t newsRelevant) Evaluate(_ context.Context, v worldmodel.View, d worldmode
 	if !newsAssetRe.MatchString(it.Asset) || len(domains) < newsMinCorroboration ||
 		!perception.ValidNewsEnum(it.Direction, perception.NewsDirections) ||
 		!perception.ValidNewsEnum(it.EventType, perception.NewsEventTypes) ||
+		perception.NewsNamesNothing(it.Direction, it.EventType) ||
 		(it.Magnitude != perception.NewsMedium && it.Magnitude != perception.NewsHigh) {
 		return nil, nil
 	}

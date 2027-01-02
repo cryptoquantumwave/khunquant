@@ -120,7 +120,7 @@ The model passes for one that searches the web by itself, for the news source on
 
 ```yaml
   - id: search
-    match: { complete: news_search, prompt_contains: ["BTC news"] }
+    match: { complete: news_search, prompt_contains: ["BTC crypto news"] }
     respond: { text: "found", citations: ["https://wire-one.example/a"] }
 ```
 

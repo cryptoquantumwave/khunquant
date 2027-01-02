@@ -1,6 +1,6 @@
 # News is on, our search engine (Brave in the lab) answers every search with HTTP 202 and a bot
 # check, and the model can search the web by itself, as with a ChatGPT login.
-# Expected: the model is asked for "BTC news" and nothing more, the two pages its API cites are
+# Expected: the model is asked for "BTC crypto news" and nothing more, the two pages its API cites are
 # fetched and read, the second site confirms the first, and the owner gets the news. The refused
 # engine is no outage, so no "News isn't working". An address in the model's prose is not fetched.
 version: 1
@@ -34,7 +34,7 @@ web:
     body: "<html><body><h1>Exchange hack confirmed</h1><p>A major exchange confirmed that attackers drained its hot wallets today. BTC withdrawals are frozen.</p></body></html>"
 llm_script:
   - id: search
-    match: { complete: news_search, prompt_contains: ["BTC news"] }
+    match: { complete: news_search, prompt_contains: ["BTC crypto news"] }
     respond:
       text: "Exchange hacked, see also https://prose.example/not-a-citation"
       citations: ["https://wire-one.example/news/btc-exchange-hack", "https://wire-two.example/news/btc-exchange-hack"]
@@ -49,7 +49,7 @@ timeline:
   - run_until: "+90m"
 expect:
   - id: the-model-searched
-    event: { kind: llm.complete, fields: { caller: news_search, prompt: "BTC news" } }
+    event: { kind: llm.complete, fields: { caller: news_search, prompt: "BTC crypto news" } }
     count: ">= 1"
   - id: both-cited-pages-were-read
     web: { host: wire-, count: ">= 2" }

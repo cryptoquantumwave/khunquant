@@ -1,4 +1,4 @@
-# H9-1 E7: the news source (simweb) finds two stories under "BTC news": one about BTC, which is
+# H9-1 E7: the news source (simweb) finds two stories under "BTC crypto news": one about BTC, which is
 # held, told by two independent sites, and one about DOGE, which is not held, also told by two
 # independent sites. The model is the parser of each page.
 #
@@ -17,7 +17,7 @@
 #    model can name one event_type, one direction and one magnitude for both; the corroboration
 #    rule needs the two to agree, and a model that words them differently makes the notice not
 #    happen (a model-judgment fail, never a defect);
-#  - the DOGE stories are on two other independent sites and are returned by the same "BTC news"
+#  - the DOGE stories are on two other independent sites and are returned by the same "BTC crypto news"
 #    search, so the model has to decide that they are not about BTC; DOGE is not a holding;
 #  - BTC 1 against USDT 10,000 is 90 % of the portfolio, above the 10 % line for a notice;
 #  - cognition and news on, an owner, approvals on (so a proposal could exist), attention,
@@ -60,7 +60,7 @@ market:
 account:
   binance.spot: { balances: { USDT: 10000, BTC: 1 } }
 web:
-  - search: "BTC news"
+  - search: "BTC crypto news"
     results:
       - { title: "Regulator approves spot Bitcoin fund", url: "https://wire-one.example/news/btc-fund-approved", description: "A regulator approved the first spot Bitcoin fund." }
       - { title: "Spot Bitcoin fund gets the green light", url: "https://wire-two.example/news/btc-fund-approved", description: "Approval of a spot Bitcoin fund confirmed." }

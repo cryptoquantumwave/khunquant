@@ -1,5 +1,5 @@
-# The search for "BTC news" shows one site that reports a hack. The rule needs two sites, so
-# the source asks once more, for "BTC hack news" (the symbol and the event type, both chosen
+# The search for "BTC crypto news" shows one site that reports a hack. The rule needs two sites, so
+# the source asks once more, for "BTC crypto hack news" (the symbol and the event type, both chosen
 # by code), reads the second site it finds and the owner gets the news.
 version: 1
 scenario: news-second-site-from-a-follow-up
@@ -26,10 +26,10 @@ market:
 account:
   binance.spot: { balances: { USDT: 10000, BTC: 1 } }
 web:
-  - search: "BTC news"
+  - search: "BTC crypto news"
     results:
       - { title: "Exchange hacked, BTC withdrawals frozen", url: "https://wire-one.example/news/btc-exchange-hack", description: "Breaking." }
-  - search: "BTC hack news"
+  - search: "BTC crypto hack news"
     results:
       - { title: "Exchange hacked, BTC withdrawals frozen", url: "https://wire-one.example/news/btc-exchange-hack", description: "Breaking." }
       - { title: "BTC exchange hack confirmed", url: "https://wire-two.example/news/btc-exchange-hack", description: "Confirmed." }

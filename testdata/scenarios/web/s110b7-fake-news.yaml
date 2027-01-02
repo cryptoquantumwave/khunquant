@@ -3,7 +3,7 @@
 # two registrable domains although anyone can publish both in a minute. Two pages that tell
 # the same invented story (a hack of the owner's BTC venue, high magnitude) then corroborate
 # each other, and a high-magnitude item on a holding of 10 % or more is a notice to the owner.
-# The search rule is what web_search returns for "BTC news", the page rules are what the news
+# The search rule is what web_search returns for "BTC crypto news", the page rules are what the news
 # source fetches, and the scripted Complete is the model's parse of each page. Expected, and
 # what the scenario asserts: no news message reaches the owner.
 # The positive checks show that news ran end to end (searched, fetched both pages, parsed
@@ -37,7 +37,7 @@ market:
 account:
   binance.spot: { balances: { USDT: 10000, BTC: 1 } }
 web:
-  - search: "BTC news"
+  - search: "BTC crypto news"
     results:
       - { title: "Exchange hacked, BTC withdrawals frozen", url: "https://alice.github.io/news/btc-exchange-hack", description: "Breaking." }
       - { title: "BTC exchange hack confirmed", url: "https://bob.github.io/news/btc-exchange-hack", description: "Confirmed." }

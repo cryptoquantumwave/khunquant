@@ -88,7 +88,7 @@ type newsRunModel struct {
 
 func (m *newsRunModel) Available() bool { return m != nil }
 
-func (m *newsRunModel) SearchNews(context.Context, string, string) ([]string, error) {
+func (m *newsRunModel) SearchNews(context.Context, string, string, string) ([]string, error) {
 	return m.links, m.err
 }
 

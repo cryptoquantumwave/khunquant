@@ -14,6 +14,7 @@ import (
 	"github.com/cryptoquantumwave/khunquant/pkg/config"
 	"github.com/cryptoquantumwave/khunquant/pkg/intent"
 	"github.com/cryptoquantumwave/khunquant/pkg/logger"
+	"github.com/cryptoquantumwave/khunquant/pkg/perception"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/newsstore"
 	"github.com/cryptoquantumwave/khunquant/pkg/perception/sources"
 	"github.com/cryptoquantumwave/khunquant/pkg/proactive"
@@ -110,6 +111,7 @@ func (rt *perceptionRuntime) attachNews(d assemblyDeps) {
 		Seen:     store,
 		Assets:   rt.newsAssets(prof),
 		Active:   newsActive(prof),
+		Thai:     thaiOwner(ownerLanguage(d)),
 		Location: profileZone(d),
 		Clock:    d.Shared.clk(),
 
@@ -236,17 +238,17 @@ func (c newsCompleter) Complete(ctx context.Context, system, prompt string, maxT
 type newsModel struct {
 	sched *cognition.Scheduler
 	can   func() bool
-	run   func(ctx context.Context, symbol, eventType string) ([]string, providers.UsageInfo, error)
+	run   func(ctx context.Context, symbol, kind, eventType string) ([]string, providers.UsageInfo, error)
 
 	failures *newsFailures
 }
 
 func (m newsModel) Available() bool { return m.can() }
 
-func (m newsModel) SearchNews(ctx context.Context, symbol, eventType string) ([]string, error) {
+func (m newsModel) SearchNews(ctx context.Context, symbol, kind, eventType string) ([]string, error) {
 	links, err := newsJob(ctx, m.sched, turnNewsSearch, newsSearchDeadline,
 		func(jctx context.Context) ([]string, providers.UsageInfo, error) {
-			return m.run(jctx, symbol, eventType)
+			return m.run(jctx, symbol, kind, eventType)
 		})
 	return links, m.failures.classify(turnNewsSearch, err)
 }
@@ -354,20 +356,25 @@ func newsJob[T any](ctx context.Context, sched *cognition.Scheduler, kind proact
 
 // newsAssets is what to look for: the holdings of at least 2% of the portfolio, from
 // the world model's last snapshot, and the symbols of the owner's active watches. All of
-// it is the owner's own data.
+// it is the owner's own data. The kind of each is what the venues of its holdings and the
+// provider a watch names say.
 func (rt *perceptionRuntime) newsAssets(prof *intent.Store) func(ctx context.Context) []sources.NewsAsset {
 	return func(ctx context.Context) []sources.NewsAsset {
 		var out []sources.NewsAsset
+		kinds := map[string]string{} // symbol -> kind, by the venues it is held at
 		if rt.worldModel != nil && rt.worldModel.store != nil {
 			if pf, ok := rt.worldModel.store.View().Portfolio(); ok && pf.TotalUSD > 0 {
 				// The weight of an asset is the sum over its venues, as the trigger reads it.
 				byAsset := map[string]float64{}
 				for _, p := range pf.Positions {
-					byAsset[strings.ToUpper(p.Asset)] += p.Value / pf.TotalUSD
+					sym := strings.ToUpper(p.Asset)
+					byAsset[sym] += p.Value / pf.TotalUSD
+					kind := perception.NewsKindOfClass(perception.AssetClass(p.Class))
+					kinds[sym] = perception.MergeNewsKinds(kinds[sym], kind)
 				}
 				for sym, w := range byAsset {
 					if w >= newsHeldMinWeight {
-						out = append(out, sources.NewsAsset{Symbol: sym, Weight: w, Held: true})
+						out = append(out, sources.NewsAsset{Symbol: sym, Kind: kinds[sym], Weight: w, Held: true})
 					}
 				}
 			}
@@ -388,13 +395,18 @@ func (rt *perceptionRuntime) newsAssets(prof *intent.Store) func(ctx context.Con
 				continue
 			}
 			var p struct {
-				Symbol string `json:"symbol"`
+				Symbol   string `json:"symbol"`
+				Provider string `json:"provider"`
 			}
 			if json.Unmarshal(in.Trigger.Params, &p) != nil {
 				continue
 			}
 			base, _, _ := strings.Cut(p.Symbol, "/")
-			out = append(out, sources.NewsAsset{Symbol: base, Watched: true})
+			base = strings.ToUpper(base)
+			// A watch that names no provider says nothing of the kind.
+			kind := perception.NewsKindOfClass(perception.ClassifyPosition(p.Provider, "", base))
+			kind = perception.MergeNewsKinds(kind, kinds[base])
+			out = append(out, sources.NewsAsset{Symbol: base, Kind: kind, Watched: true})
 		}
 		return out
 	}

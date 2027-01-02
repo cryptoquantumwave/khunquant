@@ -411,6 +411,9 @@ func (n *News) pickAssets(in []NewsAsset) []NewsAsset {
 	}
 	out := make([]NewsAsset, 0, len(byTicker))
 	for _, a := range byTicker {
+		if a.Kind == perception.NewsKindMixed { // both: no word of a query says it
+			a.Kind = ""
+		}
 		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool {

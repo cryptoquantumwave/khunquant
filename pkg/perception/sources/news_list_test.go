@@ -173,3 +173,34 @@ func TestNews_TheSummaryIsAskedInThaiForAThaiOwner(t *testing.T) {
 		t.Errorf("systems were %d, not the English one then the Thai one", len(r.llm.systems))
 	}
 }
+
+// A symbol known both as crypto and as a share is of no kind, for the model too.
+func TestNews_AMixedKindIsNotNamedToTheModel(t *testing.T) {
+	r, m := modelRig(t, []NewsAsset{
+		{Symbol: "DUAL", Kind: perception.NewsKindCrypto, Weight: 0.5, Held: true},
+		{Symbol: "DUAL", Kind: perception.NewsKindStock, Watched: true},
+		{Symbol: "DUAL", Kind: perception.NewsKindCrypto, Watched: true},
+	}, noEngine)
+	r.src.Run(context.Background(), r.out)
+	if want := []string{"DUAL"}; !slices.Equal(m.asked, want) {
+		t.Errorf("the model was asked %q, want %q", m.asked, want)
+	}
+}
+
+// A list page of another site is not an unread page of it: the model is still asked.
+func TestNews_AListPageIsNoUnreadPageElsewhere(t *testing.T) {
+	r, m := modelRig(t, []NewsAsset{{Symbol: "BTC", Weight: 0.6, Held: true}}, nil)
+	first, second := "https://wire.example.com/news/btc-exchange-hack", "https://other.sample.org/news/btc-exchange-hack"
+	m.links["BTC"] = []string{first}
+	r.search.results["BTC hack"] = []string{"https://coinbird.com/cryptocurrencies/bitcoin/news"}
+	m.links["BTC hack"] = []string{second}
+	r.fetch.pages = map[string]string{first: "hacked", second: "hacked too"}
+	r.llm.reply = func(string) (string, error) { return goodReply("BTC", "down", "high", "hack", "Exchange hacked"), nil }
+	r.src.Run(context.Background(), r.out)
+	if want := []string{"BTC", "BTC hack"}; !slices.Equal(m.asked, want) {
+		t.Errorf("the model was asked %q, want %q", m.asked, want)
+	}
+	if !slices.Equal(r.fetch.calls, []string{first, second}) {
+		t.Errorf("fetched %v", r.fetch.calls)
+	}
+}

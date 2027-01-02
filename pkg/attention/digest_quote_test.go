@@ -2,6 +2,7 @@ package attention
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -247,6 +248,7 @@ func TestDigestNews_AFullDigestIsWhole(t *testing.T) {
 		if tc.w.say != "" && tc.w.asked == 1 && !strings.Contains(m.Body, note) {
 			t.Errorf("%s: no note:\n%s", name, m.Body)
 		}
+		worded := name == "own" || tc.w.say != "" && strings.Contains(name, "agent")
 		shown, ended := 0, false
 		for i, q := range lines {
 			if name == "own" && i == 11 {
@@ -254,6 +256,10 @@ func TestDigestNews_AFullDigestIsWhole(t *testing.T) {
 			}
 			if !strings.Contains(m.Body, fmt.Sprintf("AS%02d: เหตุการณ์ ซึ่งดูเป็นลบ (ผลกระทบปานกลาง) ครับ", i)) {
 				t.Errorf("%s: line %d is lost:\n%s", name, i, m.Body)
+			}
+			// In the agent's words too a news line is not run into the next, quoted or not.
+			if worded && !regexp.MustCompile(fmt.Sprintf(`(?m)^ข่าว · [0-9:]+ · AS%02d:`, i)).MatchString(m.Body) {
+				t.Errorf("%s: line %d does not start its own line:\n%s", name, i, m.Body)
 			}
 			switch {
 			case hasQuoteLines(m.Body, q...):
@@ -273,5 +279,25 @@ func TestDigestNews_AFullDigestIsWhole(t *testing.T) {
 		if strings.Contains(m.SessionBody, "a-news.com") {
 			t.Errorf("%s: session\n%s", name, m.SessionBody)
 		}
+	}
+}
+
+// Two news items in the agent's words, as the owner reads them and as the session keeps them.
+func TestDigestNews_TwoItemsInTheAgentsWords(t *testing.T) {
+	const sui = "SUI: an event that looks negative (medium impact)."
+	const suiSum = "A SUI bridge was paused."
+	a := newsAt("s", newsCand("SUI", "other", sui, quoteOf(newsHead, suiSum, newsLinkA)), bkkAt(1, 1, 38))
+	w := &digestWriter{say: "There is news on what you hold."}
+	m := sendDigestWith(t, newsCase(a, oneNews()), w, nil)
+	want := w.say + underDivider +
+		"News · 01:38 · " + sui + "\n> " + newsHead + "\n> " + suiSum + "\n> " + newsLinkA + "\n" +
+		"News · 07:42 · " + newsLine + "\n> " + newsHead + "\n> " + newsSummary + "\n> " + newsLinkA + "\n> " + newsLinkB
+	if m.Body != want {
+		t.Errorf("body =\n%s\nwant\n%s", m.Body, want)
+	}
+	want = SessionNoteMark + w.say + "\n\n" + m.Title + "\n\nNews · 01:38 · " + sui + "\nNews · 07:42 · " + newsLine +
+		"\n\n" + SessionWithheld
+	if m.SessionBody != want {
+		t.Errorf("session =\n%s\nwant\n%s", m.SessionBody, want)
 	}
 }

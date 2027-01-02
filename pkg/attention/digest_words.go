@@ -73,6 +73,7 @@ func toldItems(lines []*digestLine) []Item {
 		for _, it := range l.tell {
 			if l.news {
 				it.Candidate.Trust = proactive.TrustUntrusted
+				delete(it.Candidate.Evidence, "direction") // it is the article's too
 			}
 			tell = append(tell, it)
 		}

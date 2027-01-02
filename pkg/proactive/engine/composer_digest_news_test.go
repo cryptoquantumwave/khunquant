@@ -119,7 +119,7 @@ func TestDigestOfNews_IsWordedByTheAgentFromSymbolsAndACount(t *testing.T) {
 	if !strings.Contains(got, fact) || strings.Count(got, "News on") != 1 {
 		t.Errorf("request\n%s", got)
 	}
-	for _, out := range []string{"ข่าวเกี่ยวกับ", "แฮ็ก", "กฎระเบียบ", "เป็นลบ", "ผลกระทบ", "hack", "slid", "a-news.com", "ignore", "medium"} {
+	for _, out := range []string{"ข่าวเกี่ยวกับ", "แฮ็ก", "กฎระเบียบ", "เป็นลบ", "ผลกระทบ", "hack", "slid", "a-news.com", "ignore", "medium", "direction"} {
 		if strings.Contains(strings.ReplaceAll(got, req.Prompt, ""), out) {
 			t.Errorf("the model is told %q:\n%s", out, got)
 		}

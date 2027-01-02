@@ -9,9 +9,10 @@ import (
 )
 
 // A digest of the agent's own sentences (the hourly check's, kept for the morning), alone or
-// beside items from outside. No model may be told any of it, since the turn that wrote them may have read outside text, and
-// the owner is not to read them as a report: code puts a short lead before them, and neither
-// title, heading nor bullet. What the template says besides stays.
+// beside items from outside. No model is asked to word it: it may not be told the sentences,
+// since the turn that wrote them may have read outside text, and they are the words already,
+// news beside them or not. The owner is not to read them as a report: code puts a short lead
+// before them, and neither title, heading nor bullet. What the template says besides stays.
 
 // ownWords reports whether c is a message of the agent's that may stand as chat. All of it
 // passes what it passes when it is sent at once (markup); its first line, having no heading
@@ -47,8 +48,8 @@ func ownProse(c proactive.Candidate) string {
 }
 
 // inOwnWords reports whether items are a digest that code lays out as chat: at least one
-// sentence of the agent's that may stand so, and beside them only what came from outside, so
-// that there is nothing a model may be told.
+// sentence of the agent's that may stand so, and beside them only what came from outside, news
+// among it: no model is asked then.
 func inOwnWords(items []Decision) bool {
 	mine := false
 	for _, d := range items {

@@ -29,9 +29,12 @@ var (
 	// Movement that reUp and reDown leave out, since beside a figure it may be an opinion.
 	reMoving = regexp.MustCompile(`(?i)\b(?:rising|falling|dropping|surging|plunging|sliding|(?:is|are|was|were|went|gone) (?:up|down))\b|ราคา(?:ขึ้น|ลง)`)
 	// Words of place that point at the message and not at a price.
-	rePlace = regexp.MustCompile(`(?i)\b(?:above|below)\b|นอกเหนือ`)
+	rePlace = regexp.MustCompile(`(?i)\b(?:above|below)\b|นอกเหนือ|` +
+		// scrolling down to read, and news that has "come up"
+		`เลื่อนลง(?:ไป|มา)?|ลง(?:ไป|มา)(?:อ่าน|ดู)|` +
+		`ข่าว(?:ใหม่)?(?:\s?(?:ของ|เกี่ยวกับ))?(?:\s?(?:และ\s?|,\s?)?[A-Z0-9]+)*\s?ขึ้นมา`)
 	// What an account or a source that went away is said to be.
-	reLostTouch = regexp.MustCompile(`(?i)\blost\b|หลุด`)
+	reLostTouch = regexp.MustCompile(`(?i)\blost\b|\b(?:is|was|were|went|gone) down\b|หลุด`)
 )
 
 // checkUnseen refuses a note that says something of news the model was not told, unless

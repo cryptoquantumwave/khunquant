@@ -221,6 +221,7 @@ func TestRules_HaveAPhrase(t *testing.T) {
 		}
 	}
 	seen[BrokenRule(CheckVoice("ของ 稳定", item, true))] = true
+	seen[BrokenRule(CheckVoice("BTC has bullish news", []Item{tellNews([]string{"BTC"}, 1)}, false))] = true
 	for r := range rulePhrases {
 		if !seen[r] {
 			t.Errorf("no text here breaks %q", r)

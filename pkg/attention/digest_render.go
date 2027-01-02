@@ -85,6 +85,10 @@ type digestLine struct {
 	// own is the agent's sentence when every item of the line is one (see ownWords), and notes
 	// what code says of the item besides.
 	own, prose, notes string
+	// news marks the line of a news item, and asset is its asset when that is a plain
+	// symbol: all that the agent is told of it (see toldItems).
+	news  bool
+	asset string
 	// quote is what a news line shows under it, and quoteRank its place among the quotes.
 	quote     newsQuote
 	quoteRank int
@@ -143,6 +147,12 @@ func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (s
 		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at,
 			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)}, quote: quote,
 			own: own, prose: prose, notes: delayedNote(d, thai) + heldNote(d.Reason, thai)}
+		if strings.HasPrefix(d.Candidate.DedupKey, kindPrefixNews) {
+			l.news = true
+			if reNewsAsset.MatchString(d.Candidate.Subject) {
+				l.asset = d.Candidate.Subject
+			}
+		}
 		byText[key] = l
 		lines = append(lines, l)
 	}

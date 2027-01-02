@@ -115,7 +115,9 @@ func TestDigestWords_WhatTheAgentIsTold(t *testing.T) {
 	sendDigestWith(t, caseOf(t, false, "eight mixed"), w, nil)
 	want := "BTC/USDT|BTC/USDT · 21:05 · 98,600 · line 98,500 · Binance\nMarket data|Market data: paused since 04:59\n" +
 		"|ETH · 23:10 · +6.0% in 1h · usually 1.2%\n|02:30 · Portfolio · -6.2% from its 7-day high\n" +
-		"(withheld)\n(withheld)\n(withheld)\nmain (Webull)|Can't read: main (Webull) since 01:40\n"
+		// The external alert, then the news by code's own fact, then the sentence from outside.
+		"(withheld)\n|News on BTC (1 item). What the articles say is shown to the owner under your words and not to you: do not guess it.\n" +
+		"(withheld)\nmain (Webull)|Can't read: main (Webull) since 01:40\n"
 	if w.text != want {
 		t.Errorf("told\n%s\nwant\n%s", w.text, want)
 	}
@@ -134,7 +136,7 @@ func TestDigestWords_WhatTheAgentIsTold(t *testing.T) {
 	}, Agent: wording.Template{}, OwnerChat: func(string, string) bool { return true }}
 	w = &digestWriter{say: "ETH rose 6% and your portfolio is down 6.2%."}
 	m := sendDigestWith(t, caseOf(t, false, "eight mixed"), w, desk)
-	if strings.Contains(w.text, "BTC") || strings.Contains(w.text, "Webull") || strings.Contains(w.text, "04:59") || !strings.Contains(w.text, "ETH") {
+	if strings.Contains(w.text, "BTC/USDT") || strings.Contains(w.text, "Webull") || strings.Contains(w.text, "04:59") || !strings.Contains(w.text, "ETH") {
 		t.Errorf("told\n%s", w.text)
 	}
 	if !strings.HasPrefix(m.Body, w.say) || !strings.Contains(m.Body, "main (Webull) since 01:40") {

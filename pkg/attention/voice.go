@@ -56,6 +56,9 @@ func CheckVoice(note string, items []Item, thai bool) error {
 	if err := checkDirection(note, items); err != nil {
 		return err
 	}
+	if err := checkUnseen(note, items); err != nil {
+		return err
+	}
 	if err := checkTrade(note, items); err != nil {
 		return err
 	}
@@ -347,6 +350,9 @@ var (
 func checkDirection(note string, items []Item) error {
 	dir := 0
 	for _, it := range items {
+		if unseen(it.Candidate) {
+			continue // see checkUnseen
+		}
 		d := directionOf(it.Candidate)
 		if d == 0 || dir != 0 && d != dir {
 			return nil

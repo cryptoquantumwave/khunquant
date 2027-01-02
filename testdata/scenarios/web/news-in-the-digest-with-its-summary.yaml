@@ -29,7 +29,7 @@ account:
   binance.spot: { balances: { USDT: 0, BTC: 1 } }
   okx: { balances: { USDT: 1000 } }
 web:
-  - search: "BTC news"
+  - search: "BTC*news"
     results:
       - { title: "Large fund sells BTC", url: "https://wire-one.example/news/btc-fund-sale", description: "Markets." }
       - { title: "BTC slides after fund sale", url: "https://wire-two.example/news/btc-fund-sale", description: "Markets." }

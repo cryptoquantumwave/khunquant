@@ -75,7 +75,8 @@ func toldItems(lines []*digestLine) []Item {
 }
 
 // shortLines is the lines as they stand under the agent's words, one for each subject, and
-// one for each news item whose quote is among the quotes best-ranked.
+// one for each news item that has a quote, which follows it when it is among the quotes
+// best-ranked.
 func shortLines(lines []*digestLine, more int, thai bool, now time.Time, quotes int) string {
 	var out []string
 	for _, g := range byGroup(lines) {
@@ -87,14 +88,13 @@ func shortLines(lines []*digestLine, more int, thai bool, now time.Time, quotes 
 		}
 		line := ""
 		for _, l := range g {
-			quote := l.quoteUnder(quotes, "")
 			switch {
-			case quote != nil:
+			case len(l.quote.lines) > 0: // shown or not, so that the lines stay as they are
 				if line != "" {
 					out = append(out, line)
 					line = ""
 				}
-				out = append(append(out, l.sentence(l.text[0])), quote...)
+				out = append(append(out, l.sentence(l.text[0])), l.quoteUnder(quotes, "")...)
 			case l.own != "": // the agent's sentence stands by itself
 				out = append(out, l.chatLine(now, thai))
 			case line == "":

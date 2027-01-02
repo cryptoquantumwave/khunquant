@@ -153,7 +153,7 @@ func TestNewsTrigger_NeverAboveNotice(t *testing.T) {
 						cs := evalNews(t, e, heldAt("SOL", pct), it)
 						highHeld := mag == perception.NewsHigh && pct >= 10
 						medium := mag == perception.NewsMedium || mag == perception.NewsHigh
-						if !medium || (pct == 0 && !watched) {
+						if !medium || (pct == 0 && !watched) || perception.NewsNamesNothing(dir, ev) {
 							if len(cs) != 0 {
 								t.Fatalf("%s %s %s %v%% watched=%v fired", dir, mag, ev, pct, watched)
 							}
@@ -302,5 +302,23 @@ func TestNewsTrigger_FactoryTakesNoParameters(t *testing.T) {
 	}
 	if ks := tr.Kinds(); len(ks) != 1 || ks[0] != events.KindPerceptionNewsItem || len(tr.Demands()) != 0 {
 		t.Errorf("kinds %v demands %v", ks, tr.Demands())
+	}
+}
+
+// "other" with a neutral effect names no event and no effect, so nothing is told.
+func TestNewsRelevant_NothingNamedIsNotTold(t *testing.T) {
+	for _, c := range []struct {
+		dir, event string
+		want       int
+	}{
+		{"neutral", "other", 0},
+		{"up", "other", 1},
+		{"down", "other", 1},
+		{"neutral", "regulation", 1},
+	} {
+		got := evalNews(t, newsEnv(t), heldAt("XRP", 20), newsItem("XRP", c.dir, "high", c.event, "a.com", "b.com"))
+		if len(got) != c.want {
+			t.Errorf("%s/%s: %d candidates, want %d", c.dir, c.event, len(got), c.want)
+		}
 	}
 }

@@ -71,6 +71,12 @@ providers below are its second way, so with such a model it needs none of them. 
 `web_fetch`, which reads the pages. Google names its sources by forwarding addresses; each is turned into the
 page's own address first, and one that cannot be is left out.
 
+News searches for `<SYMBOL> crypto news` or `<SYMBOL> stock news` when it knows which the asset is, from the
+venues it is held at or the provider a watch names, and for `<SYMBOL> news` when it does not. It does not read
+a page that is clearly a list of headlines (a front page, `.../news`, `.../latest-updates`, a tag or category
+page), and it tells nothing about an event of no named kind with a neutral effect. For an owner whose language
+is Thai the line about an article is written in Thai.
+
 ### Brave
 
 | Config        | Type   | Default | Description               |

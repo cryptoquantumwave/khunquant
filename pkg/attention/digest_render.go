@@ -29,9 +29,8 @@ import (
 // out equal but for their time collapse into one with a count. Merging after the cut would
 // let a source's "back" fall below it and leave a line that says the source is still paused.
 //
-// An item's Quote is not rendered here. The digest has no session form for it (a
-// message with a Quote must carry one, see renderGroup), and the owner already got the
-// quote of anything that was delivered on its own.
+// A news item's Quote follows its line (digest_quote.go). The Quote of any other item is
+// not rendered here.
 
 const (
 	kindPrefixStale = "data_stale:"
@@ -86,6 +85,13 @@ type digestLine struct {
 	// own is the agent's sentence when every item of the line is one (see ownWords), and notes
 	// what code says of the item besides.
 	own, prose, notes string
+	// news marks the line of a news item, and asset is its asset when that is a plain
+	// symbol: all that the agent is told of it (see toldItems).
+	news  bool
+	asset string
+	// quote is what a news line shows under it, and quoteRank its place among the quotes.
+	quote     newsQuote
+	quoteRank int
 }
 
 // digestLines are the lines of the ordinary items, the first maxDigestItems of them, and how
@@ -117,7 +123,14 @@ func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (s
 				key += "\x00" + more // the same opening, and not the same message
 			}
 		}
+		var quote newsQuote
+		if strings.HasPrefix(d.Candidate.DedupKey, kindPrefixNews) {
+			quote = digestQuote(d.Candidate, itemTime(d))
+		}
 		if l := byText[key]; l != nil {
+			if quote.better(l.quote) {
+				l.quote = quote
+			}
 			if own == "" {
 				l.own, l.tell[0].AgentWritten = "", false
 			}
@@ -132,8 +145,14 @@ func digestLines(items []Decision, know *knownData, thai bool, now time.Time) (s
 			continue
 		}
 		l := &digestLine{group: group, heading: heading, text: []string{text}, decisions: 1, first: at, last: at,
-			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)},
+			whole: wholeLine(d.Candidate, group), tell: []Item{tellOf(d)}, quote: quote,
 			own: own, prose: prose, notes: delayedNote(d, thai) + heldNote(d.Reason, thai)}
+		if strings.HasPrefix(d.Candidate.DedupKey, kindPrefixNews) {
+			l.news = true
+			if reNewsAsset.MatchString(d.Candidate.Subject) {
+				l.asset = d.Candidate.Subject
+			}
+		}
 		byText[key] = l
 		lines = append(lines, l)
 	}
@@ -177,8 +196,9 @@ func byGroup(lines []*digestLine) [][]*digestLine {
 	return out
 }
 
-// bulletLines is the lines as code writes the digest, under their headings.
-func bulletLines(lines []*digestLine, more int, thai bool) string {
+// bulletLines is the lines as code writes the digest, under their headings, with the quotes
+// of the quotes best-ranked lines that have one.
+func bulletLines(lines []*digestLine, more int, thai bool, quotes int) string {
 	var out []string
 	for _, g := range byGroup(lines) {
 		out = append(out, g[0].heading)
@@ -186,6 +206,7 @@ func bulletLines(lines []*digestLine, more int, thai bool) string {
 			for _, text := range l.text {
 				out = append(out, "• "+text)
 			}
+			out = append(out, l.quoteUnder(quotes, "  ")...)
 		}
 	}
 	if more > 0 {

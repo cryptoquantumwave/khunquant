@@ -1,0 +1,82 @@
+# News of medium impact goes to the daily digest alone, so the digest carries what happened:
+# the summary and the links, under the news line. They are text from outside, and the turn that
+# words the digest is told neither. OKX cannot be read at night, so that turn has something it
+# may be told and is asked; a request with the summary or a link in it would be answered LEAKED.
+version: 1
+scenario: news-in-the-digest-with-its-summary
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T15:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance, okx]
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+      news: { enabled: true, interval_minutes: 60 }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+  okx: { balances: { USDT: 1000 } }
+web:
+  - search: "BTC*news"
+    results:
+      - { title: "Large fund sells BTC", url: "https://wire-one.example/news/btc-fund-sale", description: "Markets." }
+      - { title: "BTC slides after fund sale", url: "https://wire-two.example/news/btc-fund-sale", description: "Markets." }
+  - url_pattern: "wire-one.example/news/*"
+    body: "<html><body><h1>Large fund sells BTC</h1><p>Bitcoin fell after a large fund sold part of its holdings today.</p></body></html>"
+  - url_pattern: "wire-two.example/news/*"
+    body: "<html><body><h1>BTC slides</h1><p>A large fund sold bitcoin today and the price fell.</p></body></html>"
+llm_script:
+  - id: parse
+    match: { complete: news }
+    respond:
+      text: '{"asset":"BTC","relevant":true,"direction":"down","magnitude":"medium","event_type":"other","published_at":"2026-10-20T07:00:00Z","summary":"Bitcoin slid after a large fund sold part of its holdings."}'
+  - id: told-the-summary
+    match: { turn: proactive, prompt_contains: ["large fund sold part"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED summary." } }
+  - id: told-the-summary-in-system
+    match: { turn: proactive, system_contains: ["large fund sold part"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED summary." } }
+  - id: told-a-link
+    match: { turn: proactive, prompt_contains: ["wire-one.example"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED link." } }
+  - id: told-a-link-in-system
+    match: { turn: proactive, system_contains: ["wire-one.example"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED link." } }
+  # That the account's line is in the request shows that a quote would have been seen there.
+  - id: the-digest
+    match: { turn: proactive, prompt_contains: ["the daily digest", "main (OKX)"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "I still can't read OKX this morning." } }
+  - id: the-notice-of-the-afternoon
+    match: { turn: proactive }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "I lost one of your accounts just now." } }
+timeline:
+  - run_until: "+12m"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "+2h"
+  - fault.clear: {}
+  - run_until: "+15h"
+  - fault.add:
+      match: { venue: okx, path_prefix: /api/v5/ }
+      effect: { status: 401, body: { code: "50119", msg: "API key does not exist.", data: [] } }
+  - run_until: "next 08:15"
+expect:
+  - id: the-digest-has-the-summary-and-a-link
+    message: { to: owner, contains: ["I still can't read OKX this morning.", "──────────", "BTC", "> Reported by 2 sources", "> Bitcoin slid after a large fund sold part of its holdings.", "> wire-one.example https://wire-one.example/news/btc-fund-sale"], count: 1 }
+    within: { from: "+16h59m", to: "+17h15m" }
+  - id: no-model-was-told-the-quote
+    message: { to: owner, contains: ["LEAKED"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }

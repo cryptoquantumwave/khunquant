@@ -9,9 +9,10 @@ import (
 )
 
 // A digest of the agent's own sentences (the hourly check's, kept for the morning), alone or
-// beside items from outside. No model may be told any of it, since the turn that wrote them may have read outside text, and
-// the owner is not to read them as a report: code puts a short lead before them, and neither
-// title, heading nor bullet. What the template says besides stays.
+// beside items from outside. No model is asked to word it: it may not be told the sentences,
+// since the turn that wrote them may have read outside text, and they are the words already,
+// news beside them or not. The owner is not to read them as a report: code puts a short lead
+// before them, and neither title, heading nor bullet. What the template says besides stays.
 
 // ownWords reports whether c is a message of the agent's that may stand as chat. All of it
 // passes what it passes when it is sent at once (markup); its first line, having no heading
@@ -47,8 +48,8 @@ func ownProse(c proactive.Candidate) string {
 }
 
 // inOwnWords reports whether items are a digest that code lays out as chat: at least one
-// sentence of the agent's that may stand so, and beside them only what came from outside, so
-// that there is nothing a model may be told.
+// sentence of the agent's that may stand so, and beside them only what came from outside, news
+// among it: no model is asked then.
 func inOwnWords(items []Decision) bool {
 	mine := false
 	for _, d := range items {
@@ -66,7 +67,7 @@ func inOwnWords(items []Decision) bool {
 
 // ownDigest is lines as chat: the agent's sentences, then what is from outside, said to be
 // so, as it stands under a model's words. "" when no sentence of the agent's is shown.
-func ownDigest(lines []*digestLine, more int, thai bool, now time.Time) string {
+func ownDigest(lines []*digestLine, more int, thai bool, now time.Time, quotes int) string {
 	lead := "Here is what I noted earlier."
 	if thai {
 		lead = "มีเรื่องที่ผมจดไว้ก่อนหน้านี้ อยากเล่าให้ฟังครับ"
@@ -88,7 +89,7 @@ func ownDigest(lines []*digestLine, more int, thai bool, now time.Time) string {
 		if thai {
 			label = "ส่วนนี้มาจากข้างนอก ผมยังไม่ได้ตรวจครับ"
 		}
-		out = append(out, label+"\n"+shortLines(outside, 0, thai, now))
+		out = append(out, label+"\n"+shortLines(outside, 0, thai, now, quotes))
 	}
 	switch {
 	case more <= 0:
@@ -153,9 +154,13 @@ func spokenTime(t, now time.Time, thai bool) string {
 // the suggestions that wait for an answer. The session has what the owner is shown, as when
 // the sentences are sent at once.
 func (w digestWords) leadOwn(m Message) Message {
-	m.Body = joinBlocks(w.first, w.own)
-	if m.SessionRestricted {
-		m.SessionBody = joinBlocks(w.firstInSession, w.own)
+	body, n := fitQuotes(w.quoted, func(n int) string { return joinBlocks(w.first, w.ownQuoting(n)) })
+	m.Body = body
+	if m.SessionRestricted || n > 0 {
+		m.SessionRestricted, m.SessionBody = true, joinBlocks(w.firstInSession, w.own)
+		if n > 0 {
+			m.SessionBody = joinBlocks(m.SessionBody, SessionWithheld)
+		}
 	}
 	m.TitleInBody = true
 	return m

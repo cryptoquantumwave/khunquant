@@ -1,0 +1,72 @@
+# A morning digest of news alone is still the agent's to word. It is told which asset there is
+# news on and how many items, by code, and nothing an article says: its sentence leads, and
+# the news line with the summary and the links follows. A request with the summary or a link
+# in it would be answered LEAKED.
+version: 1
+scenario: news-alone-in-the-digest-in-the-agents-voice
+status: active
+llm: scripted
+level: wire
+clock: { start: "2026-10-20T15:00:00+07:00", mode: manual }
+instance:
+  accounts: [binance]
+  config:
+    agentic: { mode: full }
+    proactive:
+      enabled: true
+      owner: { channel: simchat, chat_id: "dm:owner", sender_id: "simchat:owner" }
+      attention: { mode: live }
+      cognition: { enabled: true }
+      perception: { enabled: true, snapshot_minutes: 5 }
+      triggers: { mode: live }
+      news: { enabled: true, interval_minutes: 60 }
+profile:
+  timezone: Asia/Bangkok
+  active_hours: { start: "07:00", end: "22:00" }
+market:
+  BTC/USDT: { venue: binance, model: set, price: 98000 }
+account:
+  binance.spot: { balances: { USDT: 0, BTC: 1 } }
+web:
+  - search: "BTC*news"
+    results:
+      - { title: "Large fund sells BTC", url: "https://wire-one.example/news/btc-fund-sale", description: "Markets." }
+      - { title: "BTC slides after fund sale", url: "https://wire-two.example/news/btc-fund-sale", description: "Markets." }
+  - url_pattern: "wire-one.example/news/*"
+    body: "<html><body><h1>Large fund sells BTC</h1><p>Bitcoin fell after a large fund sold part of its holdings today.</p></body></html>"
+  - url_pattern: "wire-two.example/news/*"
+    body: "<html><body><h1>BTC slides</h1><p>A large fund sold bitcoin today and the price fell.</p></body></html>"
+llm_script:
+  - id: parse
+    match: { complete: news }
+    respond:
+      text: '{"asset":"BTC","relevant":true,"direction":"down","magnitude":"medium","event_type":"other","published_at":"2026-10-20T07:00:00Z","summary":"Bitcoin slid after a large fund sold part of its holdings."}'
+  - id: told-the-summary
+    match: { turn: proactive, prompt_contains: ["large fund sold part"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED summary." } }
+  - id: told-the-summary-in-system
+    match: { turn: proactive, system_contains: ["large fund sold part"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED summary." } }
+  - id: told-a-link
+    match: { turn: proactive, prompt_contains: ["wire-one.example"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED link." } }
+  - id: told-a-link-in-system
+    match: { turn: proactive, system_contains: ["wire-one.example"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "LEAKED link." } }
+  # That code's fact about the news is in the request shows that a quote would have been seen there.
+  - id: the-digest
+    match: { turn: proactive, prompt_contains: ["the daily digest", "News on BTC (1 item)"] }
+    respond: { tool: respond_proactive, args: { decision: notify, text: "There is news on BTC, which you hold." } }
+timeline:
+  - run_until: "next 08:15"
+expect:
+  - id: the-agents-sentence-then-the-news
+    message: { to: owner, contains: ["There is news on BTC, which you hold.", "──────────", "> Bitcoin slid after a large fund sold part of its holdings.", "> wire-one.example https://wire-one.example/news/btc-fund-sale"], count: 1 }
+  - id: not-the-pattern-of-code
+    message: { to: owner, contains: ["Daily digest"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: no-model-was-told-the-quote
+    message: { to: owner, contains: ["LEAKED"], count: 0 }
+    within: { from: "+0m", to: "+17h15m" }
+  - id: one-message
+    message: { to: owner, count: 1 }

@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,9 +16,10 @@ import (
 // shows them, then the words, then under the divider the same lines as in code's digest, one
 // a subject, without heading and bullets. Words and lines are made of one look at the data.
 //
-// The agent is told what the lines say and nothing else of a decision. What is in the digest
-// from outside, or in a model's words, it is told of as something it may not see (Trust), and
-// a memory or reflection suggestion not at all. It has to name every account and source that
+// The agent is told what the lines say and nothing else of a decision. Of the news it is told
+// only which assets there is news on and how many lines, in one fact made by code. What else
+// is in the digest from outside, or in a model's words, it is told of as something it may not
+// see (Trust), and a memory or reflection suggestion not at all. It has to name every account and source that
 // cannot be read and every alert the owner set (Item.Say); the check holds it to that.
 
 // digestWords is what a digest in the agent's words is made of, besides the words.
@@ -26,13 +28,23 @@ type digestWords struct {
 	facts                 string
 	items                 []Item // what the agent is told; none when code has to write the digest
 	own                   string // the digest of the agent's own sentences alone (digest_own.go)
+	// facts and own are without the quotes of the news, which is the form the session
+	// keeps. These write them with the quotes of the n best-ranked of the quoted lines.
+	quoted                     int
+	factsQuoting, ownQuoting func(n int) string
 }
 
 // lead puts note before the facts in m, the digest as code wrote it. The session has its
 // title, which the owner is not shown.
 func (w digestWords) lead(m Message, note string) Message {
-	m.Body = joinBlocks(w.first, LayWords(note, w.facts))
+	body, n := fitQuotes(w.quoted, func(n int) string {
+		return joinBlocks(w.first, LayWords(note, w.factsQuoting(n)))
+	})
+	m.Body = body
 	m.SessionBody = joinBlocks(w.firstInSession, SessionNoteMark+strings.TrimSpace(note), m.Title, w.facts)
+	if n > 0 {
+		m.SessionRestricted, m.SessionBody = true, joinBlocks(m.SessionBody, SessionWithheld)
+	}
 	m.TitleInBody = true
 	return m
 }
@@ -41,21 +53,44 @@ func (w digestWords) lead(m Message, note string) Message {
 const maxToldItems = 20
 
 // toldItems is what the agent is told of the lines, nil when it cannot be told all of it: an
-// item it does not hear of is one it cannot name.
+// item it does not hear of is one it cannot name. The news lines are one item (tellNews),
+// and one whose asset is no plain symbol is withheld.
 func toldItems(lines []*digestLine) []Item {
-	var out []Item
+	var out, tell []Item
+	var assets []string
+	news, at := 0, -1
 	for _, l := range lines {
-		for _, it := range l.tell {
-			withheld := it.Candidate.Trust == proactive.TrustUntrusted
-			if it.untold || !withheld && utf8.RuneCountInString(it.Candidate.Facts) > proactive.MaxFactsRunes {
-				return nil
+		if l.asset != "" {
+			if at < 0 {
+				at = len(tell)
+				tell = append(tell, Item{})
 			}
-			it.Candidate.ID = "d" + strconv.Itoa(len(out)+1)
-			if withheld {
-				it.Say = nil // it cannot name what it is not told
+			if news++; !slices.Contains(assets, l.asset) {
+				assets = append(assets, l.asset)
 			}
-			out = append(out, it)
+			continue
 		}
+		for _, it := range l.tell {
+			if l.news {
+				it.Candidate.Trust = proactive.TrustUntrusted
+				delete(it.Candidate.Evidence, "direction") // it is the article's too
+			}
+			tell = append(tell, it)
+		}
+	}
+	if at >= 0 {
+		tell[at] = tellNews(assets, news)
+	}
+	for _, it := range tell {
+		withheld := it.Candidate.Trust == proactive.TrustUntrusted
+		if it.untold || !withheld && utf8.RuneCountInString(it.Candidate.Facts) > proactive.MaxFactsRunes {
+			return nil
+		}
+		it.Candidate.ID = "d" + strconv.Itoa(len(out)+1)
+		if withheld {
+			it.Say = nil // it cannot name what it is not told
+		}
+		out = append(out, it)
 	}
 	if len(out) > maxToldItems {
 		return nil
@@ -64,8 +99,36 @@ func toldItems(lines []*digestLine) []Item {
 	return out
 }
 
-// shortLines is the lines as they stand under the agent's words, one for each subject.
-func shortLines(lines []*digestLine, more int, thai bool, now time.Time) string {
+// reNewsAsset is an asset symbol as the news trigger accepts one.
+var reNewsAsset = regexp.MustCompile(`^[A-Z0-9]{1,12}$`)
+
+// tellNews is the news of a digest for the agent: the symbols and a count, which are the
+// owner's own data (what they hold and watch). Nothing that a model read in an article is
+// in it, not even which way the news points.
+func tellNews(assets []string, n int) Item {
+	it := told(wording.News, proactive.SeverityInfo, proactive.TrustSystem)
+	it.Candidate.Evidence[evidenceUnseen] = true
+	count := strconv.Itoa(n) + " items"
+	if n == 1 {
+		count = "1 item"
+	}
+	for k := len(assets); ; k-- {
+		names := strings.Join(assets[:k], ", ")
+		if k < len(assets) {
+			names += " and " + strconv.Itoa(len(assets)-k) + " more"
+		}
+		it.Candidate.Facts = "News on " + names + " (" + count + "). What the articles say is shown to the owner " +
+			"under your words and not to you: do not guess it."
+		if k <= 1 || utf8.RuneCountInString(it.Candidate.Facts) <= proactive.MaxFactsRunes {
+			return it
+		}
+	}
+}
+
+// shortLines is the lines as they stand under the agent's words, one for each subject, and
+// one for each news item that has a quote, which follows it when it is among the quotes
+// best-ranked.
+func shortLines(lines []*digestLine, more int, thai bool, now time.Time, quotes int) string {
 	var out []string
 	for _, g := range byGroup(lines) {
 		if g[0].group == groupData {
@@ -77,6 +140,12 @@ func shortLines(lines []*digestLine, more int, thai bool, now time.Time) string 
 		line := ""
 		for _, l := range g {
 			switch {
+			case len(l.quote.lines) > 0: // shown or not, so that the lines stay as they are
+				if line != "" {
+					out = append(out, line)
+					line = ""
+				}
+				out = append(append(out, l.sentence(l.text[0])), l.quoteUnder(quotes, "")...)
 			case l.own != "": // the agent's sentence stands by itself
 				out = append(out, l.chatLine(now, thai))
 			case line == "":

@@ -26,6 +26,7 @@ const (
 	RuleLeftOut   Rule = "left_out"
 	RuleTrade     Rule = "trade"
 	RuleScript    Rule = "script"
+	RuleUnseen    Rule = "unseen_news"
 )
 
 // rulePhrases tell a model which rule its words broke. They are fixed, so that nothing of the
@@ -47,6 +48,7 @@ var rulePhrases = map[Rule]string{
 	RuleLeftOut:   "it left out something that has to be in it; name the subject of every candidate that has one, and say of an order what the candidate says of it",
 	RuleTrade:     "it did not say what became of the order the way the candidate does: bought or sold, placed or not, finished or not",
 	RuleScript:    "it had a word in another writing system; write in Thai, with Latin letters only for names and symbols",
+	RuleUnseen:    "it said something about the news that you were not told; say only that there is news and on what",
 }
 
 // Phrase says what was wrong, for the model that is asked once more.
